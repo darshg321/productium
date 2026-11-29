@@ -59,7 +59,7 @@ jobs:
 
   code-changed:
     # main releases only when app code changed since the last release tag (a merge of docs, scripts, VERSION or
-    # source.json alone doesn't). dev always builds.
+    # source.json alone doesn't). dev builds when a push changes app code. Test-only changes never build.
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.diff.outputs.build }}
@@ -68,12 +68,17 @@ jobs:
         with: { fetch-depth: 0 }
       - id: diff
         run: |
-          last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
-          if [ "$GITHUB_REF" != refs/heads/main ] || [ -z "$last" ] \
-             || ! git diff --quiet "$last" HEAD -- App Shared Packages Widgets project.yml; then
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            last=${{ github.event.before }}
+            git cat-file -e "$last^{commit}" 2>/dev/null || last=
+          fi
+          if [ -z "${last:-}" ] \
+             || ! git diff --quiet "$last" HEAD -- App Shared Packages Widgets project.yml ':(exclude,glob)Packages/*/Tests/**'; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
-            echo "No code change since $last: no release."
+            echo "No app code change since $last: no build."
             echo "build=false" >> "$GITHUB_OUTPUT"
           fi
 
