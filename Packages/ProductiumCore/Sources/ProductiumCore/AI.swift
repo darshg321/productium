@@ -243,6 +243,10 @@ public struct WeeklyReview: Codable, Hashable, Sendable {
         self.wins = wins
         self.suggestions = suggestions
     }
+
+    public var cleaned: WeeklyReview {
+        WeeklyReview(headline: ModelText.clean(headline), wins: ModelText.bullets(wins), suggestions: ModelText.bullets(suggestions))
+    }
 }
 
 public enum Schemas {

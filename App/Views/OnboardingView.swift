@@ -15,6 +15,8 @@ struct OnboardingView: View {
     /// A1: templates you unticked (title keys).
     @State private var unticked: Set<String> = []
     /// The apps you scroll on (ticked on the Less Scrolling page).
+    @State private var studentType = "High school"
+    @State private var hasTimetable = true
     @State private var scrollApps: Set<String> = []
     @State private var otherApp = ""
     /// H2: a backup found in the folder remembered from before a reinstall.
@@ -29,7 +31,7 @@ struct OnboardingView: View {
     }
 
     private var pages: [Page] {
-        updating ? [.welcome, .scrolling, .backup] : Page.allCases
+        updating ? [.welcome, .backup] : Page.allCases
     }
 
     var body: some View {
@@ -93,8 +95,13 @@ struct OnboardingView: View {
     }
 
     private func advance() {
+        if page == .week, !hasTimetable {
+            model.state.prefs.schoolDays = []
+            model.state.prefs.assumeRoutines = false
+            model.state.prefs.wakeAlarms = false
+            model.state.prefs.prompts[.wake] = .off
+        }
         if page == pages.last, updating {
-            model.setScrollingApps(scrollApps)
             model.finishSetup()
         } else if page == pages.last {
             model.seedGrid(skipping: unticked)
@@ -133,7 +140,7 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 14) {
                 reason("Screen Time for every app", "One Shortcuts automation, and your day fills itself in with the apps you use.", "apps.iphone", .teal)
                 reason("Your scrolling apps", "Pick the apps you scroll on. Each gets its own place under Scrolling.", "hourglass", .pink)
-                reason("Backups by themselves", "A backup is saved every day, with nothing to set up.", "externaldrive.fill", .blue)
+                reason("Backups by themselves", "Back up twice a day and keep copies outside the app.", "externaldrive.fill", .blue)
             }
         }
     }
@@ -190,8 +197,8 @@ struct OnboardingView: View {
     private var backup: some View {
         VStack(alignment: .leading, spacing: 16) {
             IconTile(symbol: "externaldrive.fill", color: .blue, size: 56)
-            Text("Daily Backups").font(.largeTitle.weight(.bold))
-            Text("Productium saves a backup twice a day by itself, and a sealed copy on the Productium server that only this API key can open. Pick a folder in iCloud Drive to keep the files too.").lineSpacing(3)
+            Text("Keep Your Backups").font(.largeTitle.weight(.bold))
+            Text("Pick or create a Productium folder in iCloud Drive. Productium saves a backup twice a day. Without an external folder, uninstalling deletes the backup files on this phone.").lineSpacing(3)
             List { DailyBackupSection() }
                 .listStyle(.insetGrouped)
                 .scrollDisabled(true)
@@ -223,7 +230,15 @@ struct OnboardingView: View {
     private var week: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Your Week").font(.largeTitle.weight(.bold))
-            Text("Write your school hours, your activities and anything coming up. A screenshot of your timetable works too. For example: “school mon–fri 8:30 to 3, soccer mon and wed 4–5:30, chem test thursday, college essay due dec 1”.")
+            Picker("School type", selection: $studentType) {
+                ForEach(["High school", "University", "Other"], id: \.self) { Text($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: studentType) { _, type in hasTimetable = type == "High school" }
+            Toggle("I Have a Timetable", isOn: $hasTimetable)
+            Text(hasTimetable
+                 ? "Tell Productium your class times, or attach a screenshot of your timetable."
+                 : "Without a timetable, Productium plans around what you log instead of assuming school hours.")
                 .lineSpacing(3)
             DumpBox()
             let known = model.state.entries.filter {

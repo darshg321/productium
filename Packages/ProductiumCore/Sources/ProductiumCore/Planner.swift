@@ -24,6 +24,7 @@ public struct PlannerInput: Sendable {
     public var habits: [Habit] = []
     /// v1.2 H3: tasks like ones you usually drop (`TaskHistory.atRisk`): a starter session first, early, and weighted up.
     public var atRisk: Set<UUID> = []
+    public var pullForwardMinutes = 0
 
     public init(now: Date, calendar: Calendar = .current, items: [WorkItem],
                 preferences: Preferences = Preferences(),
@@ -124,7 +125,7 @@ public enum Planner {
         var value: Double { Double(item.importance) * (1 + 0.15 * Double(item.difficulty)) }
     }
 
-    enum Mode { case normal(span: Int), wide, crunch }
+    enum Mode { case normal(span: Int), today, wide, crunch }
 
     struct Context {
         let input: PlannerInput
@@ -165,7 +166,9 @@ public enum Planner {
             cal.date(bySettingHour: tod.hour, minute: tod.minute, second: 0, of: day) ?? day
         }
 
-        func routines(on day: Date) -> [Routine] { input.routines }
+        func routines(on day: Date) -> [Routine] {
+            input.routines.filter { $0.id != "get_ready" || prefs.assumeRoutines != false }
+        }
 
         func entries(on day: Date) -> [DayEntry] { entryDays[DayKeys.key(day, cal)] ?? [] }
 
@@ -229,9 +232,9 @@ public enum Planner {
                 let nextWake = wakePlan(on: tomorrow).wake
                 let bedtime = nextWake.addingTimeInterval(-Double(prefs.sleepNeedMinutes) * 60)
                 let lim = limits(day)
-                let windDown = lim.windDownMinutes ?? prefs.windDownMinutes
+                let windDown = prefs.assumeRoutines == false ? 0 : lim.windDownMinutes ?? prefs.windDownMinutes
                 let workEnd = bedtime.addingTimeInterval(-Double(windDown) * 60)
-                let ready = routine("get_ready", on: day)?.minutes ?? Planner.morningRoutineMinutes
+                let ready = prefs.assumeRoutines == false ? 0 : routine("get_ready", on: day)?.minutes ?? Planner.morningRoutineMinutes
                 var windowStart = wakeT.addingTimeInterval(Double(ready) * 60)
                 if i == 0 { windowStart = max(windowStart, nowRounded) }
 
@@ -274,7 +277,7 @@ public enum Planner {
                 let dinnerMinutes = beliefs.minutes("routines.dinnerMinutes")
                 // "Dinner 7:30" said as an entry is your dinner: the learned one steps aside.
                 let ownMeal = fixedEntries(on: day).contains { input.categories.isUnder($0.category, CategoryTree.meals) }
-                if dinnerMinutes > 0 && !ownMeal {
+                if dinnerMinutes > 0 && !ownMeal && !prefs.schoolDays.isEmpty {
                     let dinner = TimeOfDay(minutes: beliefs.minutes("routines.dinnerTime"))
                     let s = at(day, dinner), e = s.addingTimeInterval(Double(dinnerMinutes) * 60)
                     if !busy.contains(where: { $0.start < e && s < $0.end }) {
@@ -285,7 +288,8 @@ public enum Planner {
                 }
 
                 // D7: habits keep their usual slot when it's free (planned and assumed, like any routine).
-                for h in input.habits {
+                for h in input.habits where !prefs.schoolDays.isEmpty
+                    && (prefs.assumeRoutines != false || ![CategoryTree.sleep, CategoryTree.windDown, CategoryTree.gettingReady].contains(h.category)) {
                     let s = at(day, h.start), e = s.addingTimeInterval(Double(h.minutes) * 60)
                     guard s >= wakeT, e <= bedtime, !busy.contains(where: { $0.start < e && s < $0.end }) else { continue }
                     busy.append(Interval(start: s, end: e))
@@ -514,7 +518,17 @@ public enum Planner {
                 return $0.value > $1.value
             }
             var unplaced: [Demand] = []
+            var released = input.pullForwardMinutes
+            let todayEnd = Days.dayInterval(input.now, cal).end
             for d in demands {
+                if released >= d.minutes, !d.isReview, (d.item.notBefore ?? input.now) < todayEnd {
+                    var early = d
+                    early.earliest = max(input.now, d.item.notBefore ?? input.now)
+                    if place(&early, length: d.minutes, mode: .today) {
+                        released -= d.minutes
+                        continue
+                    }
+                }
                 if let leftover = placeWithFallbacks(d, modes: [.normal(span: 3), .wide]) {
                     unplaced.append(leftover)
                 }
@@ -558,6 +572,10 @@ public enum Planner {
             guard earliestDay <= latestDay else { return false }
             var lastDay = latestDay
             if case .normal(let span) = mode { lastDay = min(latestDay, earliestDay + span) }
+            if case .today = mode {
+                guard earliestDay == 0 else { return false }
+                lastDay = 0
+            }
 
             var best: (score: Double, day: Int, interval: Int, start: Date)?
             let len = Double(length) * 60
@@ -716,12 +734,14 @@ public enum Planner {
                 all += day.fixed
                 let windStart = day.workEnd
                 let sleepStart = day.bedtime.addingTimeInterval(Double(day.borrowed) * 60)
-                if sleepStart > windStart {
+                if prefs.assumeRoutines != false && sleepStart > windStart {
                     all.append(PlannedBlock(id: stableId("w", "wind", day.start), kind: .windDown, start: windStart, end: sleepStart,
                                             title: "Wind down", hint: "Screens off, lights low. Phone stays out of the bedroom."))
                 }
-                all.append(PlannedBlock(id: stableId("s", "sleep", day.start), kind: .sleep, start: sleepStart, end: day.nextWake,
-                                        title: "Sleep", hint: "\(minutesLabel(Int(day.nextWake.timeIntervalSince(sleepStart) / 60))) of sleep"))
+                if prefs.assumeRoutines != false {
+                    all.append(PlannedBlock(id: stableId("s", "sleep", day.start), kind: .sleep, start: sleepStart, end: day.nextWake,
+                                            title: "Sleep", hint: "\(minutesLabel(Int(day.nextWake.timeIntervalSince(sleepStart) / 60))) of sleep"))
+                }
                 for iv in day.free {
                     if iv.minutes >= 25 {
                         all.append(PlannedBlock(kind: .free, start: iv.start, end: iv.end, title: "Free"))

@@ -55,8 +55,7 @@ shot 31-alerts-answered
 dump alerts
 
 scenario leaderboard
-review
-scroll leaderboard
+tab group
 shot 40-leaderboard
 dump leaderboard
 

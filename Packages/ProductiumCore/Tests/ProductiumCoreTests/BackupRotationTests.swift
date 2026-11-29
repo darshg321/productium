@@ -1,24 +1,25 @@
 import XCTest
 @testable import ProductiumCore
 
-/// v1.3 H1: daily backup files outside the app, the newest 3 kept.
+/// v1.3 H1: backup files outside the app, the newest six kept.
 final class BackupRotationTests: XCTestCase {
     let cal = Fx.cal
 
     func testNamesAndDays() {
-        XCTAssertEqual(BackupFiles.name(for: Fx.mon(23, 59), calendar: cal), "Productium-2026-11-16.json")
+        let name = BackupFiles.name(for: Fx.mon(23, 59), calendar: cal)
+        XCTAssertEqual(BackupFiles.day(of: name), "2026-11-16")
         XCTAssertEqual(BackupFiles.day(of: "Productium-2026-11-16.json"), "2026-11-16")
         XCTAssertNil(BackupFiles.day(of: "Productium-notes.json"))
         XCTAssertNil(BackupFiles.day(of: "Productium-2026-11-16.json.tmp"))
     }
 
-    func testKeepsExactlyTheNewestThree() {
-        var folder = ["notes.txt", "Productium-backup-old.json"]
-        for d in 0..<7 { folder.append(BackupFiles.name(for: Fx.mon(9, plusDays: d), calendar: cal)) }
+    func testKeepsExactlyTheNewestSix() {
+        let snapshots = (0..<8).map { BackupFiles.name(for: Fx.mon($0 % 2 == 0 ? 9 : 21, plusDays: $0 / 2), calendar: cal) }
+        var folder = ["notes.txt", "Productium-backup-old.json", "Productium-2026-11-16.json"] + snapshots
         folder.shuffle()
         let gone = BackupFiles.toDelete(folder)
         let left = folder.filter { !gone.contains($0) }
-        XCTAssertEqual(BackupFiles.ours(left), ["Productium-2026-11-22.json", "Productium-2026-11-21.json", "Productium-2026-11-20.json"])
+        XCTAssertEqual(BackupFiles.ours(left), Array(snapshots.suffix(6).reversed()))
         XCTAssertTrue(left.contains("notes.txt") && left.contains("Productium-backup-old.json"), "other files are never touched")
         XCTAssertTrue(BackupFiles.toDelete(Array(BackupFiles.ours(left))).isEmpty)
         XCTAssertTrue(BackupFiles.toDelete(["Productium-2026-11-16.json"]).isEmpty)

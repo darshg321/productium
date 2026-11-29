@@ -29,20 +29,19 @@ struct NowLiveActivity: Widget {
         } dynamicIsland: { context in
             let card = shown(context)
             return DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    Label(card.title, systemImage: NowLook.symbol(card.kind)).font(.headline).lineLimit(2)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    if let since = card.ends ?? card.since {
-                        Text(since, style: .timer).monospacedDigit().font(.headline)
-                            .multilineTextAlignment(.trailing).frame(maxWidth: 80)
-                    } else if let r = context.state.rings {
-                        MiniRings(rings: r).frame(width: 36, height: 36)
-                    }
-                }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 6) {
-                        if let sub = card.subtitle { Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                        Label(card.title, systemImage: NowLook.symbol(card.kind)).font(.headline).lineLimit(2)
+                        HStack {
+                            if let sub = card.subtitle { Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                            Spacer(minLength: 4)
+                            if let since = card.ends ?? card.since {
+                                Text(since, style: .timer).monospacedDigit().font(.caption)
+                                    .multilineTextAlignment(.trailing).frame(maxWidth: 80)
+                            } else if let r = context.state.rings {
+                                MiniRings(rings: r).frame(width: 28, height: 28)
+                            }
+                        }
                         if let d = card.detail { Text(d).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                         if let busy = context.state.busy { BusyLine(text: busy) }
                         NowButtons(card: card)
@@ -106,6 +105,11 @@ private struct NowLockScreen: View {
                     .background(NowLook.tint(card.kind), in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(card.title).font(.headline).foregroundStyle(.white).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
                     if let sub = card.subtitle { Text(sub).font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineLimit(1) }
                     if let d = card.detail { Text(d).font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1) }
                 }
@@ -140,6 +144,11 @@ private struct NowButtons: View {
         if !card.buttons.isEmpty || card.other {
             HStack(spacing: 6) {
                 ForEach(card.buttons, id: \.action) { b in
+                    if b.action.hasPrefix("overrun:"), b.action.hasSuffix(":pick"),
+                       let id = b.action.split(separator: ":").dropFirst().first, let url = AppInfo.url("overrun/\(id)") {
+                        Link(b.label, destination: url).buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.capsule).tint(.white.opacity(0.2))
+                    } else {
                     Button(intent: NowActionIntent(action: b.action)) {
                         if let s = b.symbol, card.buttons.count >= 4 { Image(systemName: s).accessibilityLabel(b.label) }
                         else if let s = b.symbol { Label(b.label, systemImage: s).lineLimit(1) } else { Text(b.label).lineLimit(1) }
@@ -147,6 +156,7 @@ private struct NowButtons: View {
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
                     .tint(b.action == "stop" ? .red : Color.white.opacity(0.2))
+                    }
                 }
                 if card.other {
                     Link(destination: AppInfo.url("box")!) { Label("Other", systemImage: "text.bubble").lineLimit(1) }

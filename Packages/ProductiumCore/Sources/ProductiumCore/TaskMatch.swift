@@ -67,6 +67,20 @@ public enum TaskMatch {
         return top.count == 1 ? top[0].0 : nil
     }
 
+    public static func button(for phrase: String, in buttons: [QuickStart]) -> QuickStart? {
+        let live = buttons.filter { !$0.removed }
+        let key = CategoryRules.key(phrase)
+        if let exact = live.first(where: { $0.keys.contains(key) }) { return exact }
+        if let meal = live.first(where: { $0.category == CategoryTree.meals && $0.origin == .template
+            && $0.topics.contains(where: { CategoryRules.key($0) == key }) }) { return meal }
+        let p = words(phrase)
+        let matches = live.filter { button in
+            let c = coverage(p, words(button.title))
+            return c.title == 1 && c.phrase >= 0.5
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
     /// Open tasks the phrase is close to (half its words or more): more than none but no clear one is a question.
     public static func near(_ phrase: String, in items: [WorkItem]) -> Int {
         let p = words(phrase).filter { $0.count >= 4 }

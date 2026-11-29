@@ -33,7 +33,7 @@ public struct BoxScreen: Codable, Hashable, Sendable {
 /// `BoxApplier` reports them as "isn't handled here", so the App filters them out with `split`, applies the rest with
 /// `BoxApplier`, and applies these with `apply`.
 public enum BoxSideOps {
-    public static func isSide(_ op: BoxOp) -> Bool { op.noun == .setting || op.noun == .mood || op.noun == .screen_time }
+    public static func isSide(_ op: BoxOp) -> Bool { op.noun == .setting || op.noun == .mood || op.noun == .screen_time || op.noun == .quick_start }
 
     public static func split(_ ops: [BoxOp]) -> (box: [BoxOp], side: [BoxOp]) {
         (ops.filter { !isSide($0) }, ops.filter(isSide))
@@ -52,10 +52,43 @@ public enum BoxSideOps {
             case .setting: setting(op.fields, &s, &aboutMe, writer, &r)
             case .mood: mood(op.fields, &s, now, &r)
             case .screen_time: screenTime(op.fields.screen, &s, now, cal, &r)
+            case .quick_start: quickStart(op, &s, now, &r)
             default: break
             }
         }
         return r
+    }
+
+    static func quickStart(_ op: BoxOp, _ s: inout AppState, _ now: Date, _ r: inout Result) {
+        let title = op.fields.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        switch op.verb {
+        case .add:
+            guard !title.isEmpty, !QuickParse.endsInTimeWord(title) else { r.problems.append("A start button needs a name"); return }
+            if let existing = s.quickStarts.button(for: title) {
+                s.quickStarts.unhide(existing.id)
+            } else {
+                let category = op.fields.category.flatMap { s.categories.resolve($0)?.id }
+                    ?? s.categoryRules.category(for: title, tree: s.categories, scrollingApps: s.scrollingApps)
+                s.quickStarts.buttons.append(QuickStart(title: title, category: category, topics: op.fields.topics ?? [],
+                                                        createdAt: now, edited: true))
+            }
+            r.lines.append("Start button: \(title)")
+        case .change, .remove:
+            guard let ref = op.ref, let button = s.quickStarts.button(for: ref) else {
+                r.problems.append("Couldn't find that start button")
+                return
+            }
+            if op.verb == .remove {
+                s.quickStarts.remove(button.id)
+                r.lines.append("Hid start button \(button.title)")
+            } else if !title.isEmpty {
+                s.quickStarts.rename(button.id, to: title)
+                r.lines.append("Renamed start button to \(title)")
+            } else {
+                r.problems.append("A start button needs a name")
+            }
+        default: r.problems.append("Start buttons can be added, renamed or hidden")
+        }
     }
 
     /// `title` = the knob, `text` = the value ("nudgeLevel" / "gentle").

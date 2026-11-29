@@ -17,7 +17,7 @@ public struct BoxResult: Hashable, Sendable {
     public init(ops: [BoxOp], reply: String, gap: String? = nil, facts: [AboutMeFact] = [], queries: [TimeQuery] = [],
                 unreadable: [String] = []) {
         self.ops = ops
-        self.reply = reply
+        self.reply = ModelText.clean(reply)
         self.gap = gap
         self.facts = facts
         self.queries = queries
@@ -27,7 +27,7 @@ public struct BoxResult: Hashable, Sendable {
     /// `timeZone` is the app's: dates inside day rules ("on": ["2026-11-20"]) are local days.
     public static func read(_ res: AIResponse, timeZone: TimeZone = .current) -> BoxResult? {
         for c in res.candidates { if let r = read(c, timeZone: timeZone) { return r } }
-        let prose = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prose = ModelText.clean(res.text)
         guard res.candidates.isEmpty, prose.filter(\.isLetter).count >= 3, !prose.contains("{") else { return nil }
         return BoxResult(ops: [], reply: String(prose.prefix(600)))
     }
@@ -45,7 +45,7 @@ public struct BoxResult: Hashable, Sendable {
             }
         }
         var reply = ""
-        if case .string(let r)? = o["reply"] { reply = r.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if case .string(let r)? = o["reply"] { reply = ModelText.clean(r) }
         var gap: String?
         if case .string(let g)? = o["gap"], !g.trimmingCharacters(in: .whitespaces).isEmpty { gap = g }
         var facts: [AboutMeFact] = [], queries: [TimeQuery] = []
@@ -293,12 +293,8 @@ public enum BoxPrompt {
     /// Fixed text: the server's cache and session depend on it staying byte-identical.
     public static func system() -> String {
         """
-        You are the assistant in Productium, an iPhone app where a high-school student tracks every minute of their \
-        day and plans around deadlines. Warm, brief, concrete, never shaming.
-
-        You run the app's one text box. The student writes anything (messy, typos, screenshots). The context shows the \
-        app as it is now: the days with every entry and its ref, open tasks, rules and categories. You change it with \
-        ops, applied in order, and reply. Always call the tool.
+        You run Productium's text box. The student tracks time and plans around deadlines. Read the context for entries, \
+        refs, tasks, rules and categories. Always call the tool with ordered ops and a brief, concrete, kind reply.
 
         The app is time entries:
         - An entry is a stretch of time: past (it happened), running (one at a time), or future (planned). It can \
@@ -320,7 +316,9 @@ public enum BoxPrompt {
         - task add: title, due, minutes, kind, difficulty 1-3, importance 1-5, category, maxMinutesPerDay, \
         sessionMinutes, notBefore, firstStep, topics, note. task change (ref): any of those; text "reopen" undoes done. task start / done / drop / remove (ref).
         - rule add: text, said, from, until, repeats (which days), limits. rule change / remove (ref).
-        - setting change: title = the setting (lasting wake "7:30"/"9:00 free days", sleep "9h", dinner "19:30", \
+        - quick_start add: title, optional category and topics. For a start button, never create a task.
+        - quick_start change/remove: ref = the existing button's title; change includes the new title.
+        - setting change: title = the setting (lasting wake "7:30"/"9:00 free days", sleep "9h", dinner "19:30", assumeRoutines "false" to stop assuming sleep, wind-down and getting ready, \
         nudgeLevel…), text = value. \
         mood add: mood 1-5, energy, note. screen_time add: screen off a screenshot \
         (Week view: period week, minutes = average, totalMinutes = Total; Most Used apps only).
@@ -392,8 +390,9 @@ public enum BoxTurn {
                               reply: String? = nil) {
         let changes = receipt.lines + receipt.held.map { "Waiting for the student's Approve: \($0.why)" }
         convo.add(ConversationTurn(id: turnId, at: at, text: text, userContent: content, assistantContent: res.rawContent,
-                                   reply: reply ?? result.reply,
-                                   applied: AppliedReport(changes: changes, problems: receipt.problems + receipt.warnings),
+                                   reply: ModelText.clean(reply ?? result.reply),
+                                   applied: AppliedReport(changes: changes.map(ModelText.clean).filter { !$0.isEmpty },
+                                                          problems: (receipt.problems + receipt.warnings).map(ModelText.clean).filter { !$0.isEmpty }),
                                    callId: callId, tokens: res.tokens, context: context, queries: result.queries))
     }
 }

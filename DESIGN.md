@@ -57,8 +57,8 @@ Dev builds (`dev` branch → `dev-build` pre-release, "Productium Dev", bundle i
 |---|---|
 | `scenario <name>` | replace all data with a seeded state: `fresh`, `today`, `history`, `evening`, `alerts`, `leaderboard` (`Scenarios.swift`) |
 | `reset` | empty state (onboarding) |
-| `tab <today\|schedule\|tasks\|review\|settings>` | switch tab (closes sheets) |
-| `scroll <card>` | Review: `recap today stats week time screen goals work mood metrics pinned leaderboard note`; Today: `grid gaps assumed ring upnext` |
+| `tab <today\|schedule\|tasks\|group\|review\|settings>` | switch tab (closes sheets) |
+| `scroll <card>` | Review: `recap today stats week time screen goals work mood metrics pinned note`; Today: `grid gaps assumed ring upnext` |
 | `review [recap]` | the Review tab; `recap` opens Your Week |
 | `now <action>` | a Now Live Activity button: `stop`, `start:<title>`, `answer:<id>:<answer>`, `yes:<ref>`, `no:<ref>`, `task:<id>` |
 | `backup` | write the daily backup now (needs a folder picked) |
@@ -401,7 +401,7 @@ v1.3 H / v1.6.1: twice a day (refresh, launch; `BackupFiles.interval` 12 h, the 
 own Documents/Backups (Files → On My iPhone, `UIFileSharingEnabled`; kept out of the export's `files`; lost if the app
 is deleted); or a folder you pick (iCloud Drive; `BackupService`, security-scoped bookmark in the Keychain so a
 reinstall can find it), `Productium-YYYY-MM-DD.json`,
-newest 3 kept (`BackupFiles`). Onboarding offers "Restore from Friday's backup" when the remembered folder has one,
+newest six kept (`BackupFiles`). Onboarding offers "Restore from Friday's backup" when the remembered folder has one,
 else a file picker. Restores go through the migrations.
 v1.6.1: each backup is also sent to the server (`ServerBackup`, App): zlib-compressed, sealed with AES-GCM under
 SHA-256("productium-backup:" + the API key), `PUT /v1/backup` (the server keeps 6 per key and can't read them). The
@@ -503,7 +503,7 @@ Tabs: Today · Schedule · Tasks · Review · Settings; token meter top right.
 - **Tasks:** smart list; swipes Done / Start / Clear (asks why) / Delete; a read-only task sheet (first step, the
   track-record warning) with Start / Done / Clear / Delete. No "+" or forms: the box does it (K1).
 - **Review (v1.3):** one page, every stat, no drilling in: Your Week (a banner opening `RecapView`, full-screen cards
-  for the last 7 days from `WeekRecap`, Wrapped style, any time), Today (rings beside your usual, the day score in one
+  for the last 7 days from `WeekRecap`, one report with charts), Today (rings beside your usual, the day score in one
   line, what changed, best / hardest hour, patterns), At a Glance (`StatTile`s: tomorrow planned (`PlannedShare`), work,
   tracked, unproductive, screen time, deadlines, sleep, mood), This Week (scores, rings per day, vs the last 4 weeks),
   Where Your Time Went (Day / Week / Month, `TimeBreakdown`: a Screen Time–style bar and rows; tap for entries), Screen
@@ -534,7 +534,11 @@ Tabs: Today · Schedule · Tasks · Review · Settings; token meter top right.
   (`productium://join?s=&g=&n=`); each member writes only their own row (random key, SHA-256 stored); rows expire
   after 60 days. Shared: a display name and, per day for 7 days, score, tracked %, work minutes, deadlines met /
   missed, scrolling minutes, plus your usual (median score of the 4 weeks before). Measures: Score, vs Usual, Work,
-  Tracked, Least Scrolling. Posts only when changed, at most every 15 min.
+  Tracked, Least Scrolling. Posts when changed, at most every 15 min, with a daily keepalive.
+- Group tab: membership automatically shares today's rings, current and last activity, and resolved schedule
+  (titles, categories and times). Calendar and sensor titles are reduced to category names. No raw entries, places,
+  notes or task metadata. This snapshot uses a separate, member-authenticated endpoint, expires at the member's
+  local midnight, and is deleted on leave. Writes are rate-limited to one every 30 s per member.
 
 ## 11c. Dev builds and the test runner
 
@@ -582,7 +586,7 @@ mood repair (Sirois & Pychyl 2013), so respond with easier entry, not pressure. 
   active work (tracked task or Work time, not classes or other fixed time) earns a freeze (at most 2 banked) that
   keeps the streak over a missed day, and a broken streak shows the longest and this month's count, never just 0.
   Everything else stays counts that can't break ("focused on 14 days this month") and cumulative milestones.
-  Not built yet (v1.7_plan §7).
+  Review computes this from the log (`TrackingStreak`).
 - The Zeigarnik memory effect does not hold (Ghibellini & Meier 2025 meta-analysis, 37 studies, recall ratio 0.99);
   the Ovsiankina resumption tendency does (about 67% resume): **drop Zeigarnik, keep Ovsiankina**. The next step is
   named and "resume" is offered; nothing relies on unfinished tasks nagging.
@@ -605,7 +609,7 @@ mood repair (Sirois & Pychyl 2013), so respond with easier entry, not pressure. 
 ## 13. Status and known loose ends (2026-11-28)
 
 - v1.6.1: the Productium server (§9a) is live on the Pi and the only server for Claude, the leaderboard and server
-  backups; backups twice a day; token limits on claude-server keys (keys `dev`, `darsh`, `fei`, 50k tokens a day).
+  backups; backups twice a day; token limits on claude-server keys (keys `dev`, `darsh`, `fei`, 40k tokens a day).
   1.6.0 builds point at the Tailscale address (tailnet only now) and the old Worker: update them. The rest of the v1.7
   work is in `v1.7_plan.md`.
 

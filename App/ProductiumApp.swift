@@ -77,6 +77,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 if let id = itemId { model.finishTomorrow(id) }
             case "item.focus":
                 if let id = itemId, let item = model.state.items.first(where: { $0.id == id }) { model.focusNow(on: item) }
+            case "overrun.yes", "overrun.usual":
+                if let id = blockId { model.answerOverrun(id, action: String(action.dropFirst("overrun.".count))) }
+            case "overrun.pick":
+                if let id = blockId { model.deepLink = "productium://overrun/\(id)" }
             case "run.stop": model.stopRunning(source: "notification")
             case "run.pause": model.pauseRunning(source: "notification")
             case let a where a.hasPrefix("rate."):

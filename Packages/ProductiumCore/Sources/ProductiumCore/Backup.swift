@@ -36,21 +36,22 @@ public struct BackupState: Codable, Hashable, Sendable {
 }
 
 public enum BackupFiles {
-    public static let keep = 3
+    public static let keep = 6
     public static let prefix = "Productium-"
 
-    public static func name(for d: Date, calendar cal: Calendar) -> String { "\(prefix)\(DayKeys.key(d, cal)).json" }
+    public static func name(for d: Date, calendar cal: Calendar) -> String {
+        "\(prefix)\(DayKeys.key(d, cal))-\(Int(d.timeIntervalSince1970)).json"
+    }
 
     /// The day a backup file is from (nil: not one of ours).
     public static func day(of name: String) -> String? {
         guard name.hasPrefix(prefix), name.hasSuffix(".json") else { return nil }
         let k = String(name.dropFirst(prefix.count).dropLast(5))
-        let parts = k.split(separator: "-")
-        guard parts.count == 3, parts.allSatisfy({ Int($0) != nil }) else { return nil }
-        return k
+        guard k.range(of: #"^\d{4}-\d{2}-\d{2}(?:-\d{1,12})?$"#, options: .regularExpression) != nil else { return nil }
+        return String(k.prefix(10))
     }
 
-    /// v1.6.1: twice a day: on the first refresh or launch 12 h after the last good write (the day's file is replaced).
+    /// v1.6.1: twice a day: on the first refresh or launch 12 h after the last good write .
     public static let interval: TimeInterval = 12 * 3600
 
     public static func isDue(last: Date?, now: Date) -> Bool {
@@ -60,7 +61,11 @@ public enum BackupFiles {
 
     /// Ours, newest first. Other files in the folder are never touched.
     public static func ours(_ names: [String]) -> [String] {
-        names.filter { day(of: $0) != nil }.sorted { day(of: $0)! > day(of: $1)! }
+        func stamp(_ name: String) -> Int {
+            Int(name.dropFirst(prefix.count + 11).dropLast(5)) ?? 0
+        }
+        return names.compactMap { name in day(of: name).map { ($0, stamp(name), name) } }
+            .sorted { $0 > $1 }.map { $0.2 }
     }
 
     /// What to delete after writing: everything of ours older than the newest `keep`.

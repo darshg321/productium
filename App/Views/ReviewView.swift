@@ -4,10 +4,11 @@ import ProductiumCore
 
 // v1.3 Review: one page to look at every day. Your Week (the recap, any time) on top, then today, the numbers at a
 // glance (tomorrow's plan included), this week against your last 4, where the time went, screen time per app, goals,
-// how you work, mood, Life Metrics, pinned charts, the leaderboard and the Weekly Note. No drilling in to see a stat.
+// how you work, mood, Life Metrics, pinned charts and the Weekly Note. No drilling in to see a stat.
 
 struct ReviewView: View {
     @Environment(AppModel.self) private var model
+    @Binding var showSettings: Bool
     /// One period for everything below "Over Time" (Where Your Time Went and Life Metrics).
     @State private var period: MetricPeriod = .week
     /// F2: the day the rings show; Today and At a Glance follow it.
@@ -22,6 +23,7 @@ struct ReviewView: View {
                         RecapBanner().id("recap")
                         TodaySummaryCard(day: $day).id("today")
                         GlanceGrid(day: day).id("stats")
+                        TrackingStreakCard()
                         ScreenTimeCard().id("screen")
                         ScoreWeekCard().id("week")
                         GoalsCard().id("goals")
@@ -40,7 +42,6 @@ struct ReviewView: View {
                         MoodMapCard().id("mood")
                         HowYouWorkCard().id("work")
                         PinnedList().id("pinned")
-                        LeaderboardCard().id("leaderboard")
                         WeeklyNoteCard().id("note")
                     }
                     .padding(.horizontal, 16)
@@ -55,8 +56,15 @@ struct ReviewView: View {
                 Task { await model.insightPass(force: true) }
             }
             .navigationTitle("Review")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Settings", systemImage: "gearshape") { showSettings = true }
+                }
+            }
+            .navigationDestination(isPresented: $showSettings) { SettingsView() }
             .usageMeter()
             .fullScreenCover(isPresented: $m.showRecap) { RecapView() }
+            .sheet(isPresented: $m.showShortcutsGuide) { ShortcutsGuideView(inSheet: true) }
         }
     }
 }
@@ -229,6 +237,34 @@ struct WhereTimeWentCard: View {
     }
 }
 
+struct TrackingStreakCard: View {
+    @Environment(AppModel.self) private var model
+    @State private var streak: TrackingStreak?
+
+    var body: some View {
+        Group {
+            if let streak, streak.longest > 0 {
+                TitledCard("Tracking Streak", detail: "A day counts at 80% of waking time tracked") {
+                    if streak.current > 0 { LabeledNumber(label: "Current", value: "\(streak.current) days") }
+                    LabeledNumber(label: "Longest", value: "\(streak.longest) days")
+                    LabeledNumber(label: "This Month", value: "\(streak.daysThisMonth) days")
+                    LabeledNumber(label: "Freezes", value: "\(streak.freezes) / \(TrackingStreak.maxFreezes)")
+                    if streak.freezes < TrackingStreak.maxFreezes {
+                        Text("\(minutesLabel(TrackingStreak.minutesPerFreeze - streak.minutesTowardFreeze)) of active work until the next freeze.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .task(id: model.state.entries) {
+            let snapshot = model.state, cal = model.cal, now = Date()
+            let task = Task.detached(priority: .utility) { TrackingStreak.make(snapshot, now: now, calendar: cal) }
+            let result = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+            if !Task.isCancelled { streak = result }
+        }
+    }
+}
+
 // MARK: - Screen time per app (the automations), and the week from screenshots
 
 struct ScreenTimeCard: View {
@@ -243,6 +279,12 @@ struct ScreenTimeCard: View {
         let week = ScreenSeries.summary(ScreenSeries.daily(screen: model.state.screen, averages: model.state.screenAverages, days: days, calendar: cal))
         let groups = group(apps)
         TitledCard("Screen Time") {
+            Text("Today uses app sessions from Shortcuts. The daily average can also come from a Screen Time screenshot.")
+                .font(.caption).foregroundStyle(.secondary)
+            if apps.contains(where: { $0.app.plainKey == "scrollingapp" }) || model.appLiteralSeen != nil {
+                Button("App names aren’t coming through · Fix automation") { model.showShortcutsGuide = true }
+                    .font(.subheadline)
+            }
             if !apps.isEmpty {
                 HStack(alignment: .top) {
                     LabeledNumber(label: "Today", value: minutesLabel(total))
@@ -318,7 +360,7 @@ struct WeeklyNoteCard: View {
         let approvals = model.approvals.filter { $0.source == .insight }
         if model.state.review != nil || model.busy.contains("review") || !approvals.isEmpty {
             TitledCard("Weekly Note", detail: model.state.reviewAt.map { $0.formatted(.dateTime.month(.abbreviated).day()) }) {
-                if let r = model.state.review {
+                if let r = model.state.review?.cleaned {
                     Text(r.headline).font(.headline).fixedSize(horizontal: false, vertical: true)
                     ForEach(r.wins + r.suggestions, id: \.self) { line in
                         Text(line).fixedSize(horizontal: false, vertical: true)
@@ -526,115 +568,6 @@ struct HowYouWorkCard: View {
     private func hourLabel(_ h: Int) -> String {
         let d = Calendar.current.date(bySettingHour: h, minute: 0, second: 0, of: Date()) ?? Date()
         return d.formatted(.dateTime.hour())
-    }
-}
-
-// MARK: - Leaderboard: friends added by link, compared on the day score (or vs their own usual)
-
-struct LeaderboardCard: View {
-    @Environment(AppModel.self) private var model
-    @State private var groupId: String?
-    @State private var adding = false
-    @State private var confirmLeave = false
-
-    var body: some View {
-        let lb = model.state.leaderboard
-        let group = lb.groups.first { $0.id == groupId } ?? lb.groups.first
-        // One measure (the week's average day score) and one menu for everything else.
-        TitledCard("Leaderboard", detail: group?.name) {
-            if let g = group, model.pendingInvite == nil {
-                let rows = lb.boards[g.id].map { Leaderboard.rows($0, metric: .score, you: g.memberId, today: Date(), calendar: .current) } ?? []
-                if rows.isEmpty {
-                    ProgressView().frame(maxWidth: .infinity)
-                }
-                ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
-                    if i > 0 { Divider() }
-                    HStack(spacing: 12) {
-                        Text(r.rank > 0 ? "\(r.rank)" : "–").font(.headline.monospacedDigit()).frame(width: 22)
-                            .foregroundStyle(r.rank == 1 ? .orange : .secondary)
-                        Text(r.isYou ? "\(r.name) (you)" : r.name).fontWeight(r.isYou ? .semibold : .regular)
-                        Spacer()
-                        Text(r.label).font(.system(.title3, design: .rounded).weight(.semibold)).monospacedDigit()
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-                Divider()
-                HStack {
-                    if let url = Leaderboard.invite(g, scheme: AppInfo.scheme) {
-                        ShareLink(item: url, message: Text("Join \(g.name) on Productium")) { Label("Invite", systemImage: "person.badge.plus") }
-                    }
-                    Spacer()
-                    Menu {
-                        if lb.groups.count > 1 {
-                            Picker("Group", selection: Binding(get: { g.id }, set: { groupId = $0 })) {
-                                ForEach(lb.groups) { Text($0.name).tag($0.id) }
-                            }
-                        }
-                        Button("Start or Join a Group", systemImage: "plus") { adding = true }
-                        Button("Leave \(g.name)", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirmLeave = true }
-                    } label: { Image(systemName: "ellipsis.circle").font(.title3) }
-                }
-                .confirmationDialog("Leave \(g.name)? Your row is removed for everyone.", isPresented: $confirmLeave, titleVisibility: .visible) {
-                    Button("Leave", role: .destructive) { Task { await model.leaveLeaderboard(g.id) } }
-                }
-            } else {
-                Text(model.pendingInvite != nil ? "Pick the name your friends will see." : "Compare day scores with friends. Only your score and a name are shared.")
-                Button(model.pendingInvite != nil ? "Join" : "Start or Join a Group") { adding = true }
-                    .buttonStyle(.borderedProminent)
-            }
-        }
-        .task { await model.refreshLeaderboards() }
-        .sheet(isPresented: $adding) { JoinLeaderboardSheet() }
-    }
-}
-
-struct JoinLeaderboardSheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var groupName = ""
-    @State private var link = ""
-    @State private var working = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Your name", text: $name).textContentType(.nickname)
-                } header: { Text("Shown to your friends") }
-                if model.pendingInvite == nil {
-                    Section {
-                        TextField("Paste an invite link", text: $link).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Button("Join") { run { await model.joinLeaderboard(link) } }
-                            .disabled(link.isEmpty || name.trimmed.isEmpty)
-                    } header: { Text("Join") }
-                    Section {
-                        TextField("Group name", text: $groupName)
-                        Button("Start Group") { run { await model.createLeaderboard(named: groupName.trimmed) != nil } }
-                            .disabled(groupName.trimmed.isEmpty || name.trimmed.isEmpty)
-                    } header: { Text("Start a new group") } footer: {
-                        Text("You'll get a link to send. Anyone with it can see the group's scores and join.")
-                    }
-                } else {
-                    Button("Join") { run { await model.joinLeaderboard(model.pendingInvite ?? "") } }
-                        .disabled(name.trimmed.isEmpty)
-                }
-            }
-            .disabled(working)
-            .navigationTitle("Leaderboard")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .onAppear { name = model.state.leaderboard.displayName }
-        }
-    }
-
-    private func run(_ action: @escaping () async -> Bool) {
-        model.state.leaderboard.displayName = String(name.trimmed.prefix(40))
-        working = true
-        Task {
-            let ok = await action()
-            working = false
-            if ok { dismiss() }
-        }
     }
 }
 

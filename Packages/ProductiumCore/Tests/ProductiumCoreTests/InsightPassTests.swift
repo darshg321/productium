@@ -3,6 +3,16 @@ import XCTest
 
 /// v1.1 D3: one Sonnet pass writes the Weekly Note and quietly applies small changes.
 final class InsightPassTests: XCTestCase {
+    func testRepairsSplitWeeklyNote() {
+        let note = WeeklyReview(headline: "<headline>A steady week</headline>",
+                                wins: ["<parameter name=\"0\">You followed through on 99%… rose to 6h 55m",
+                                       "up from 6h 7m last week.", "</parameter>"],
+                                suggestions: ["parameter name=\"0\" Keep the same bedtime."])
+        XCTAssertEqual(note.cleaned.headline, "A steady week")
+        XCTAssertEqual(note.cleaned.wins, ["You followed through on 99%… rose to 6h 55m up from 6h 7m last week."])
+        XCTAssertEqual(note.cleaned.suggestions, ["Keep the same bedtime."])
+    }
+
     let cal = Fx.cal
     let essay = WorkItem(title: "Waterloo AIF revision", kind: .application, due: Fx.mon(23, plusDays: 10))
 

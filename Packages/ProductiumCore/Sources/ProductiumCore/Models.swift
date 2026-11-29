@@ -267,6 +267,8 @@ public struct Preferences: Codable, Hashable, Sendable {
     public var schoolDayWake: TimeOfDay
     public var freeDayWake: TimeOfDay
     public var windDownMinutes: Int
+    public var assumeRoutines: Bool?
+    public var schoolLeaveWindow: SchoolLeaveWindow?
     public var allowSleepTradeoffs: Bool
     @SortedSet public var schoolDays: Set<Int>
     public var interests: [String]
@@ -308,6 +310,8 @@ public struct Preferences: Codable, Hashable, Sendable {
         schoolDayWake = v(.schoolDayWake, d.schoolDayWake)
         freeDayWake = v(.freeDayWake, d.freeDayWake)
         windDownMinutes = v(.windDownMinutes, d.windDownMinutes)
+        assumeRoutines = v(.assumeRoutines, d.assumeRoutines)
+        schoolLeaveWindow = v(.schoolLeaveWindow, d.schoolLeaveWindow)
         allowSleepTradeoffs = v(.allowSleepTradeoffs, d.allowSleepTradeoffs)
         schoolDays = v(.schoolDays, d.schoolDays)
         interests = v(.interests, d.interests)
@@ -320,7 +324,7 @@ public struct Preferences: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case sleepNeedMinutes, sleepFloorMinutes, schoolDayWake, freeDayWake, windDownMinutes, allowSleepTradeoffs
-        case schoolDays, interests, autoWake, nudges, colors, wakeAlarms, prompts
+        case schoolDays, interests, autoWake, nudges, colors, wakeAlarms, prompts, assumeRoutines, schoolLeaveWindow
     }
 }
 

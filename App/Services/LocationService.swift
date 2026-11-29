@@ -120,7 +120,10 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         guard let m = marks?.first else { return nil }
         let street = [m.subThoroughfare, m.thoroughfare].compactMap { $0 }.joined(separator: " ")
         let address = [street.isEmpty ? nil : street, m.locality].compactMap { $0 }.joined(separator: ", ")
-        guard let name = m.areasOfInterest?.first ?? m.name ?? m.thoroughfare ?? m.subLocality else { return nil }
+        let landmarks = m.areasOfInterest ?? []
+        let building = landmarks.first { !$0.localizedCaseInsensitiveContains("university of ")
+            && $0.plainKey != m.locality?.plainKey }
+        guard let name = building ?? landmarks.first ?? m.name ?? m.thoroughfare ?? m.subLocality else { return nil }
         return (name, address.isEmpty ? nil : address)
     }
 

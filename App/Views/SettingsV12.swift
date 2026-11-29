@@ -146,6 +146,21 @@ struct PlacesSettings: View {
     var body: some View {
         List {
             WhereSection()
+            Section("School Commute") {
+                Menu {
+                    ForEach(model.state.placeBook.places.sorted { $0.visits > $1.visits }) { place in
+                        Button(place.title) { model.setSchoolLocation(place) }
+                    }
+                    if model.state.placeBook.places.isEmpty { Text("Visit school first so it appears here.") }
+                } label: {
+                    LabeledContent("School", value: model.state.places.first { $0.id == "school" }?.name ?? "Not Set")
+                }
+                TimePicker(label: "Earliest Departure", time: leaveTime(\.from))
+                TimePicker(label: "Latest Departure", time: leaveTime(\.to))
+                if model.state.prefs.schoolLeaveWindow != nil {
+                    Button("Use Planned Leave Time") { model.state.prefs.schoolLeaveWindow = nil; model.save() }
+                }
+            }
             Section {
                 ForEach(model.state.placeBook.places.sorted { $0.visits > $1.visits }) { p in
                     Button { newName = p.name ?? ""; renaming = p.id } label: {
@@ -181,6 +196,18 @@ struct PlacesSettings: View {
                 }
             }
         }
+    }
+
+    private func leaveTime(_ key: WritableKeyPath<SchoolLeaveWindow, TimeOfDay>) -> Binding<TimeOfDay> {
+        Binding(get: { (model.state.prefs.schoolLeaveWindow ?? SchoolLeaveWindow())[keyPath: key] }, set: { time in
+            var window = model.state.prefs.schoolLeaveWindow ?? SchoolLeaveWindow()
+            window[keyPath: key] = time
+            if window.from.minutesFromMidnight > window.to.minutesFromMidnight {
+                if key == \.from { window.to = time } else { window.from = time }
+            }
+            model.state.prefs.schoolLeaveWindow = window
+            model.save()
+        })
     }
 
     private func source(_ p: Place) -> String {

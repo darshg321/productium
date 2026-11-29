@@ -174,8 +174,19 @@ public struct ScrollLog: Codable, Hashable, Sendable {
 
     public func rawMinutes(on day: Date, calendar cal: Calendar) -> [String: Int] {
         var out: [String: Int] = [:]
-        for s in sessions where !s.isOpen && cal.isDate(s.openedAt, inSameDayAs: day) {
-            out[s.app, default: 0] += s.minutes ?? 0
+        let range = Days.dayInterval(day, cal)
+        let closed = sessions.filter { $0.openedAt < range.end && ($0.endedAt ?? .distantPast) > range.start }
+        for (app, spans) in Dictionary(grouping: closed, by: \.app) {
+            var end = range.start
+            var seconds: TimeInterval = 0
+            for s in spans.sorted(by: { $0.openedAt < $1.openedAt }) {
+                guard let stop = s.endedAt.map({ min(range.end, $0) }), stop > end else { continue }
+                let start = max(end, s.openedAt)
+                guard stop > start else { continue }
+                seconds += stop.timeIntervalSince(start)
+                end = stop
+            }
+            out[app] = Int((seconds / 60).rounded())
         }
         return out
     }

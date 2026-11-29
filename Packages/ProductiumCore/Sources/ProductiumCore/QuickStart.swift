@@ -176,6 +176,18 @@ public struct QuickStarts: Codable, Hashable, Sendable {
         return b
     }
 
+    public mutating func suggestFromLog(_ entries: [Entry], now: Date) {
+        let since = now.addingTimeInterval(-7 * 86_400)
+        let recent = entries.filter { $0.source == .you && $0.repeats == nil && $0.taskId == nil && $0.start >= since
+            && ($0.end ?? .distantFuture) <= now && $0.createdAt >= $0.start.addingTimeInterval(-60)
+            && !$0.marks.values.contains(.skipped) && $0.minutes(now: now) >= 3 }
+        for group in Dictionary(grouping: recent, by: { CategoryRules.key($0.title) }).sorted(by: { $0.key < $1.key })
+            where group.value.count >= 3 {
+            guard let entry = group.value.max(by: { $0.start < $1.start }), button(for: entry.title) == nil else { continue }
+            noteStart(entry, at: now)
+        }
+    }
+
     /// v1.6 A4: a button you made from a task's name ("Reading frankenstein") goes once that task is closed and no
     /// open task has the name. Ones you edited stay. Returns how many were hidden.
     @discardableResult

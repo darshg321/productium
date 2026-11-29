@@ -1,5 +1,7 @@
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -46,6 +48,49 @@ def test_leaderboard_rows(client):
     assert client.get("/v1/g/short").status_code == 404
     assert client.delete(f"/v1/g/{G}/m/{M}", headers=auth).json() == {"ok": True}
     assert client.get(f"/v1/g/{G}").json() == {"members": []}
+
+
+def test_group_activity_is_members_only_and_expires(client, monkeypatch):
+    from productium_server import board
+
+    member = f"/v1/g/{G}/m/{M}"
+    live = member + "/activity"
+    auth = {"Authorization": f"Bearer {K}"}
+    viewer = f"/v1/g/{G}/m/member-viewer"
+    viewer_auth = {"Authorization": "Bearer viewer-key"}
+    now = int(time.time())
+    block = {"title": "Editing", "category": "Work", "start": now - 180, "end": now - 60, "note": "private"}
+    rings = {"workMinutes": 2, "workGoal": 60, "wakingMinutes": 4, "trackedMinutes": 3, "gaps": 0,
+             "limitMinutes": 0, "limitGoal": 30}
+    activity = {"dayStart": now - 240, "dayEnd": now - 240 + 86400, "schedule": [block], "last": block,
+                "current": {"title": "Drawing", "category": "Work", "start": now - 60}, "rings": rings}
+    assert client.get(live).status_code == 401
+    assert client.put(live, json=activity, headers=auth).status_code == 403
+    assert client.put(member, json=POST, headers=auth).status_code == 200
+    assert client.put(viewer, json=POST, headers=viewer_auth).status_code == 200
+    assert client.get(live, headers=viewer_auth).status_code == 403
+    assert client.put(live, json={**activity, "schedule": [block, block]}, headers=auth).status_code == 400
+    assert client.put(live, content=b"x" * (board.Board.MAX_ACTIVITY_BODY + 1), headers=auth).status_code == 413
+    assert client.put(live, json=activity, headers=auth).status_code == 200
+    assert client.put(live, json=activity, headers=auth).status_code == 429
+    members = client.get(viewer + "/activity", headers=viewer_auth).json()["members"]
+    saved = next(row["activity"] for row in members if row["id"] == M)
+    assert saved["rings"] == rings and saved["current"]["title"] == "Drawing"
+    assert "note" not in saved["schedule"][0] and "note" not in saved["last"]
+    assert all("activity" not in row for row in client.get(f"/v1/g/{G}").json()["members"])
+
+    monkeypatch.setattr(board, "time", SimpleNamespace(time=lambda: now + 3 * 3600))
+    members = client.get(viewer + "/activity", headers=viewer_auth).json()["members"]
+    assert next(row["activity"] for row in members if row["id"] == M)["current"] is None
+    monkeypatch.setattr(board, "time", SimpleNamespace(time=lambda: activity["dayEnd"] + 1))
+    assert all(row["activity"] is None for row in client.get(live, headers=auth).json()["members"])
+
+    monkeypatch.setattr(board, "time", time)
+    assert client.put(live, json=activity, headers=auth).status_code == 200
+    assert client.delete(member, headers=auth).status_code == 200
+    assert client.get(live, headers=auth).status_code == 403
+    assert client.put(member, json=POST, headers=auth).status_code == 200
+    assert all(row["activity"] is None for row in client.get(live, headers=auth).json()["members"])
 
 
 def test_group_full(client):

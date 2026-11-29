@@ -1,5 +1,6 @@
 import SwiftUI
 import Charts
+import UniformTypeIdentifiers
 import ProductiumCore
 
 // v1.3 C1: Home is "now", top to bottom: what's running, the box, anything waiting on you, Start / Switch To, mood,
@@ -65,6 +66,9 @@ struct TodayView: View {
             .navigationTitle("Today")
             .usageMeter()
             .sheet(isPresented: Bindable(model).showShortcutsGuide) { ShortcutsGuideView(inSheet: true) }
+            .fileImporter(isPresented: Bindable(model).pickBackupFolder, allowedContentTypes: [.folder]) { result in
+                if case .success(let url) = result { model.chooseBackupFolder(url) }
+            }
         }
     }
 }
@@ -107,41 +111,46 @@ struct RunningCard: View {
     var body: some View {
         let tree = model.state.categories
         let color = Theme.color(category: entry.category, tree: tree)
-        HStack(spacing: 12) {
-            Image(systemName: Theme.symbol(category: entry.category, tree: tree))
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
-                .background(color, in: Circle())
-                .symbolEffect(.pulse, options: .repeating)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(entry.title).font(.headline).lineLimit(1)
-                Button { movingStart = true } label: {
-                    Text(model.goalLine(for: entry) ?? "Started \(entry.start.hm)")
-                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: Theme.symbol(category: entry.category, tree: tree))
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(color, in: Circle())
+                    .symbolEffect(.pulse, options: .repeating)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.title).font(.headline).lineLimit(2)
+                    Button { movingStart = true } label: {
+                        Text(model.goalLine(for: entry) ?? "Started \(entry.start.hm)")
+                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Change when it started")
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint("Change when it started")
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 6)
-            Text(timerInterval: entry.start...Date.distantFuture, countsDown: false)
-                .font(.system(.title2, design: .rounded).monospacedDigit().weight(.semibold))
-                .frame(maxWidth: 104, alignment: .trailing)
-            if let t = entry.taskId, model.state.items.contains(where: { $0.id == t && $0.isOpen }) {
-                Menu {
-                    Button("15 More Minutes", systemImage: "plus") { model.extend(t, minutes: 15) }
-                    Button("30 More Minutes", systemImage: "plus") { model.extend(t, minutes: 30) }
-                    Button("Finish Tomorrow", systemImage: "arrow.uturn.forward") { model.finishTomorrow(t) }
-                } label: { circle("plus", .blue) }
-                    .accessibilityLabel("Needs more time")
-                Button { model.complete(t) } label: { circle("checkmark", .green) }
-                    .accessibilityLabel("Done")
+            HStack(spacing: 8) {
+                Text(timerInterval: entry.start...Date.distantFuture, countsDown: false)
+                    .font(.system(.title2, design: .rounded).monospacedDigit().weight(.semibold))
+                    .frame(maxWidth: 104, alignment: .leading)
+                Spacer(minLength: 4)
+                if let t = entry.taskId, model.state.items.contains(where: { $0.id == t && $0.isOpen }) {
+                    Menu {
+                        Button("15 More Minutes", systemImage: "plus") { model.extend(t, minutes: 15) }
+                        Button("30 More Minutes", systemImage: "plus") { model.extend(t, minutes: 30) }
+                        Button("Finish Tomorrow", systemImage: "arrow.uturn.forward") { model.finishTomorrow(t) }
+                    } label: { circle("plus", .blue) }
+                        .accessibilityLabel("Needs more time")
+                    Button { model.complete(t) } label: { circle("checkmark", .green) }
+                        .accessibilityLabel("Done")
+                }
+                Button { model.pauseRunning(source: "home") } label: { circle("pause.fill", .orange) }
+                    .accessibilityLabel("Pause \(entry.title)")
+                Button { model.stopRunning(source: "home") } label: { circle("stop.fill", .red) }
+                    .accessibilityLabel("Stop \(entry.title)")
             }
-            Button { model.pauseRunning(source: "home") } label: { circle("pause.fill", .orange) }
-                .accessibilityLabel("Pause \(entry.title)")
-            Button { model.stopRunning(source: "home") } label: { circle("stop.fill", .red) }
-                .accessibilityLabel("Stop \(entry.title)")
         }
         .buttonStyle(TilePress())
         .padding(14)
@@ -523,8 +532,10 @@ struct AssumedCard: View {
         let cal = Calendar.current
         let today = Days.dayInterval(now, cal)
         let slices = model.todaySlices(now)
+        let school = model.isSchoolDay(now)
         let assumed = TimeLog.assumed(slices).filter {
-            $0.end <= now && !model.state.categories.isUnder($0.category, CategoryTree.sleep) && !TimeLog.isFixed($0, tree: model.state.categories)
+            $0.end <= now && !model.state.categories.isUnder($0.category, CategoryTree.sleep)
+                && !TimeLog.isFixed($0, tree: model.state.categories, schoolDay: school)
         }
         if let d = assumed.first {
             let tree = model.state.categories

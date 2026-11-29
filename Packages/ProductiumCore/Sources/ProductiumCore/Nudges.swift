@@ -222,6 +222,7 @@ public struct NudgeInput {
     public var snoozedBlockIds: Set<UUID>
     /// What's running now (H4: no "hasn't started" follow-up while you're tracking something else).
     public var running: Entry?
+    public var tree: CategoryTree
     public var limit: Int
     public var timeLabel: ((Date) -> String)?
     public var policy: BehaviourPolicy
@@ -236,7 +237,8 @@ public struct NudgeInput {
                 startedBlockId: UUID? = nil, answeredBlockIds: Set<UUID> = [], snoozedBlockIds: Set<UUID> = [],
                 running: Entry? = nil, limit: Int = 52, timeLabel: ((Date) -> String)? = nil,
                 policy: BehaviourPolicy = BehaviourPolicy(), dayRules: DayRuleBook = DayRuleBook(),
-                prompts: PromptSettings? = nil, alarmsAllowed: Bool = true, liveActivity: Bool = true) {
+                prompts: PromptSettings? = nil, alarmsAllowed: Bool = true, liveActivity: Bool = true,
+                tree: CategoryTree = CategoryTree()) {
         self.prompts = prompts ?? PromptSettings.migrated(from: settings, wakeAlarms: true)
         self.alarmsAllowed = alarmsAllowed
         self.liveActivity = liveActivity
@@ -251,6 +253,7 @@ public struct NudgeInput {
         self.answeredBlockIds = answeredBlockIds
         self.snoozedBlockIds = snoozedBlockIds
         self.running = running
+        self.tree = tree
         self.limit = limit
         self.timeLabel = timeLabel
     }
@@ -287,6 +290,16 @@ public struct TaskCopy: Hashable, Sendable {
 
 public enum NudgePlanner {
     public static let horizon: TimeInterval = 86400
+
+    public static func quietWhileWorking(_ nudges: [PlannedNudge], running: Entry?, tree: CategoryTree) -> [PlannedNudge] {
+        guard isWorking(running, tree: tree) else { return nudges }
+        return nudges.filter { [.leaveSoon, .leaveNow, .sessionEnd].contains($0.kind) }
+    }
+
+    public static func isWorking(_ running: Entry?, tree: CategoryTree) -> Bool {
+        guard let running else { return false }
+        return running.taskId != nil || tree.isUnder(running.category, CategoryTree.work) || tree.isUnder(running.category, CategoryTree.school)
+    }
 
     public static func plan(_ input: NudgeInput) -> [PlannedNudge] {
         let now = input.now
@@ -425,7 +438,8 @@ public enum NudgePlanner {
             }
         }
         let kept = input.prompts.filter(out, liveActivity: input.liveActivity).filter { !plan.isMuted($0.kind, at: $0.at, calendar: input.calendar) }
-        return Array(dedupe(kept).sorted { $0.at < $1.at }.prefix(input.limit))
+        let quiet = quietWhileWorking(kept, running: input.running, tree: input.tree)
+        return Array(dedupe(quiet).sorted { $0.at < $1.at }.prefix(input.limit))
     }
 
     /// D4: the stand-up break rides on the session-end notification (after about 85 minutes of work with short breaks).

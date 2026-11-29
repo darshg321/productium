@@ -5,7 +5,7 @@ import Foundation
 // Sonnet instead. It answers with ordinary `BoxOp`s, so the receipt, Undo and telemetry are the box's own.
 
 public struct QuickParsed: Hashable, Sendable {
-    public enum Kind: String, Sendable { case start, stop, taskDone, log, mood, confirm }
+    public enum Kind: String, Sendable { case start, stop, taskDone, log, relabel, mood, confirm }
     public var kind: Kind
     public var ops: [BoxOp]
     public init(kind: Kind, ops: [BoxOp]) { self.kind = kind; self.ops = ops }
@@ -43,7 +43,7 @@ public enum QuickParse {
         let t = normalise(raw)
         guard !t.isEmpty, t.count <= 80, !t.contains("?"), !t.contains("\n") else { return nil }
         let parsers: [(String, QuickContext) -> QuickParsed?] = [
-            { t, _ in mood(t) }, { t, _ in rotation(t) }, confirm, woke, stop, since, start, doing, log, tileOnly,
+            { t, _ in mood(t) }, { t, _ in rotation(t) }, confirm, woke, stop, relabel, since, start, doing, log, tileOnly,
         ]
         for parse in parsers { if let r = parse(t, c) { return r } }
         return nil
@@ -86,6 +86,9 @@ public enum QuickParse {
     static func plainTitle(_ s: String?) -> String? {
         guard let s = s?.trimmingCharacters(in: .whitespaces), !s.isEmpty else { return nil }
         var words = s.split(separator: " ").map(String.init)
+        while let last = words.last, ["since", "from", "at", "ago", "till", "til", "until", "now"].contains(last) {
+            words.removeLast()
+        }
         if let f = words.first, ["my", "the", "a", "some", "doing", "on", "at"].contains(f), words.count > 1 { words.removeFirst() }
         guard (1...4).contains(words.count), words.allSatisfy({ w in
             !notCertain.contains(w) && w.allSatisfy { $0.isLetter || $0 == "'" || $0 == "-" || $0 == "&" || $0.isNumber }
@@ -260,7 +263,7 @@ public enum QuickParse {
         let keys = Set([CategoryRules.key(title), stemmed(phrase)])
         let tileCat = tile(for: phrase, c.tiles)?.category
         let today = DateInterval(start: c.calendar.startOfDay(for: c.now), end: c.now)
-        let hits = Days.expand(c.entries, in: today, now: c.now, book: c.book, calendar: c.calendar)
+        let hits = Days.expand(c.entries, in: today, now: c.now, book: c.book, calendar: c.calendar, replaceAssumedRoutines: false)
             .filter { $0.assumed && $0.start < end && $0.taskId == nil }
             .filter { keys.contains(CategoryRules.key($0.title)) || (tileCat != nil && $0.category == tileCat) }
         guard let d = hits.max(by: { $0.start < $1.start }) else { return nil }
@@ -351,6 +354,34 @@ public enum QuickParse {
     static let time = #"(\d{1,2}(?::\d{2})?(?: ?[ap]\.?m\.?)?|noon|midnight)"#
     static let dash = #" ?(?:to|till|til|until|-|–) ?(?:like )?"#
 
+    static func relabel(_ t: String, _ c: QuickContext) -> QuickParsed? {
+        if let m = match(t, #"(.+?)(?:,? and |, )(?:now |currently )(?:i'm |i am |start )?(.+)"#)
+            ?? match(t, #"(.+?) now start (.+)"#) {
+            guard let prefix = m[1], let first = relabel(prefix, c),
+                  let title = plainTitle(m[2]), let next = started(title, at: nil, c, tile: tile(for: title.lowercased(), c.tiles)) else { return nil }
+            return QuickParsed(kind: .relabel, ops: first.ops + next.ops)
+        }
+        if let m = match(t, #"(.+?) and (.+)"#), let a = m[1], let b = m[2],
+           let first = relabel(a, c), let second = relabel(b, c) {
+            return QuickParsed(kind: .relabel, ops: first.ops + second.ops)
+        }
+        let title: String?, start: Date, end: Date
+        if let m = match(t, #"(?:change )?(?:the )?(?:last|past) (\d{1,3}) ?(min|mins|minute|minutes|hour|hours) (?:to|as|was|were) (.+)"#),
+           let at = ago(m[1], m[2], now: c.now) {
+            (title, start, end) = (m[3], at, c.now)
+        } else if let m = match(t, #"(?:change )?"# + time + dash + #"(?:now|current) (?:is|was|as|to) (.+)"#),
+                  let at = clock(m[1], c) {
+            (title, start, end) = (m[2], at, c.now)
+        } else if let m = match(t, #"(?:change )?"# + time + dash + time + #" (?:is|was|as|to) (.+)"#),
+                  let (a, b) = resolve(m[1], m[2], c), c.now.timeIntervalSince(a) <= 8 * 3600 {
+            (title, start, end) = (m[3], a, b)
+        } else { return nil }
+        guard end.timeIntervalSince(start) >= TimeLog.mistapSeconds, c.now.timeIntervalSince(start) <= 8 * 3600,
+              let name = plainTitle(title), var result = recorded(name, start: start, end: end, c) else { return nil }
+        result.kind = .relabel
+        return result
+    }
+
     static func log(_ t: String, _ c: QuickContext) -> QuickParsed? {
         let lead = #"(?:i was |was |i did |did |i had |had |i went |went )?(?:at |on |doing |to )?"#
         var title: String?, a: String?, b: String?
@@ -360,14 +391,19 @@ public enum QuickParse {
             (title, a, b) = (m[3], m[1], m[2])
         } else { return nil }
         guard let name = plainTitle(title), let (start, end) = resolve(a, b, c) else { return nil }
+        return recorded(name, start: start, end: end, c)
+    }
+
+    static func recorded(_ name: String, start: Date, end: Date, _ c: QuickContext) -> QuickParsed? {
         if let task = task(named: name, c) {
             return QuickParsed(kind: .log, ops: [BoxOp(.entry, .add, BoxFields(title: task.title, start: stamp(start, c.calendar),
                                                                                 end: stamp(end, c.calendar), task: Ref.task(task.id)))])
         }
         guard tasksNamed(name, c) == 0 else { return nil }
-        let cat = c.rules.category(for: name, tree: c.tree, scrollingApps: c.scrollingApps)
-        let topics = CategoryRules.topics(for: name, category: cat, tree: c.tree)
-        return QuickParsed(kind: .log, ops: [BoxOp(.entry, .add, BoxFields(title: name, start: stamp(start, c.calendar),
+        let button = tile(for: name.lowercased(), c.tiles)
+        let cat = button?.category ?? c.rules.category(for: name, tree: c.tree, scrollingApps: c.scrollingApps)
+        let topics = button?.topics ?? CategoryRules.topics(for: name, category: cat, tree: c.tree)
+        return QuickParsed(kind: .log, ops: [BoxOp(.entry, .add, BoxFields(title: button?.title ?? name, start: stamp(start, c.calendar),
                                                                             end: stamp(end, c.calendar), category: cat,
                                                                             topics: topics.isEmpty ? nil : topics))])
     }

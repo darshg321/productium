@@ -27,7 +27,7 @@ from fastapi import FastAPI, Header, Request, Response
 from fastapi.responses import JSONResponse
 
 from .backups import BackupStore
-from .board import Board, clean, ID
+from .board import Board, clean, clean_activity, ID
 
 
 def _env(name: str, default: str) -> str:
@@ -98,6 +98,32 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             return json_response({"error": "group full"}, 409)
         board.put(group, member, digest, post)
         return json_response({"ok": True})
+
+    @app.api_route("/v1/g/{group}/m/{member}/activity", methods=["GET", "PUT"])
+    async def activity(group: str, member: str, request: Request):
+        if not ID.fullmatch(group) or not ID.fullmatch(member):
+            return json_response({"error": "not found"}, 404)
+        auth = request.headers.get("authorization", "").removeprefix("Bearer ")
+        if not ID.fullmatch(auth):
+            return json_response({"error": "missing key"}, 401)
+        digest = hashlib.sha256(auth.encode()).hexdigest()
+        if board.owner(group, member) != digest:
+            return json_response({"error": "not a member"}, 403)
+        if request.method == "GET":
+            return json_response({"members": board.activity_members(group)})
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > Board.MAX_ACTIVITY_BODY:
+                return json_response({"error": "too big"}, 413)
+            raw.extend(chunk)
+        try:
+            post = clean_activity(json.loads(raw), time.time())
+        except (ValueError, RecursionError):
+            post = None
+        if not post:
+            return json_response({"error": "bad activity"}, 400)
+        status = board.put_activity(group, member, digest, post)
+        return json_response({"ok": status == 200}, status)
 
     # ----- backups -----
 

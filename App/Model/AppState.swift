@@ -23,10 +23,16 @@ enum Persistence {
             if FileManager.default.fileExists(atPath: copy.path) {
                 copy = LocalStore.containerURL.appendingPathComponent("state-pre-1.6-\(Int(Date().timeIntervalSince1970)).json")
             }
-            guard (try? data.write(to: copy, options: .atomic)) != nil else { loadError = "couldn't set aside"; return AppState() }
-            try? FileManager.default.removeItem(at: url)
-            setAside = true
-            return AppState()
+            do {
+                try FileManager.default.moveItem(at: url, to: copy)
+                setAside = true
+                let fresh = AppState()
+                loadError = save(fresh)
+                return fresh
+            } catch {
+                loadError = "Couldn't set aside the old state: \(error)"
+                return AppState()
+            }
         }
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601

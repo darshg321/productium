@@ -151,6 +151,10 @@ public enum TaxonomyPass {
             case "merge":
                 guard let from = op.id, let into = op.into, tree.node(into) != nil, from != into else { refused.append("merge: bad ids"); continue }
                 if let why = protectedNode(from) { refused.append("merge: \(why)"); continue }
+                if tree.nodes.contains(where: { $0.yours && tree.isUnder($0.id, from) }) {
+                    refused.append("merge: this branch contains categories you named")
+                    continue
+                }
                 if tree.isUnder(into, from) { refused.append("merge: into its own child"); continue }
                 if entries.contains(where: { $0.filedByYou && tree.isUnder($0.category, from) }) {
                     refused.append("merge: you filed time under \(tree.node(from)!.name)"); continue
@@ -188,7 +192,9 @@ public enum TaxonomyPass {
             case "file":
                 guard let title = op.name, let into = op.into, tree.node(into) != nil else { refused.append("file: bad"); continue }
                 let key = CategoryRules.key(title)
-                if rules.learned[key]?.byYou == true { refused.append("file: you filed \(title)"); continue }
+                if rules.learned[key]?.byYou == true || entries.contains(where: {
+                    CategoryRules.key($0.title) == key && tree.node($0.category)?.yours == true
+                }) { refused.append("file: you filed \(title)"); continue }
                 var moved = 0
                 for i in entries.indices where CategoryRules.key(entries[i].title) == key && !entries[i].filedByYou
                     && entries[i].source != .plan && entries[i].category != into {

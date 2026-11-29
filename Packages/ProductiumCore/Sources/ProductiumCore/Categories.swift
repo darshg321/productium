@@ -141,6 +141,23 @@ public struct CategoryTree: Codable, Hashable, Sendable {
         return nodes.first { $0.name.plainKey == k && (parent == nil || $0.parentId == parent) }
     }
 
+    public func resolve(_ path: String) -> CategoryNode? {
+        if let node = node(path) { return node }
+        let names = Self.pathNames(path)
+        guard let first = names.first else { return nil }
+        var current = node(first) ?? (first.plainKey == "free" ? node(Self.free) : nil) ?? find(first)
+        for name in names.dropFirst() {
+            guard let parent = current else { return nil }
+            current = node(name).flatMap { $0.parentId == parent.id ? $0 : nil } ?? find(name, under: parent.id)
+        }
+        return current
+    }
+
+    static func pathNames(_ raw: String) -> [String] {
+        raw.components(separatedBy: CharacterSet(charactersIn: "›>/"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
     /// Adds a child (or returns the existing one with that name). Nil if the depth limit would be passed.
     @discardableResult
     public mutating func add(_ name: String, under parent: CategoryID?, yours: Bool = false) -> CategoryNode? {

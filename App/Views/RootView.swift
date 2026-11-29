@@ -6,6 +6,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var tab = 0
     @State private var showPause = false
+    @State private var showSettings = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -18,10 +19,10 @@ struct RootView: View {
                         .tabItem { Label("Schedule", systemImage: "calendar.day.timeline.left") }.tag(1)
                     TasksView()
                         .tabItem { Label("Tasks", systemImage: "checklist") }.tag(2)
-                    ReviewView()
+                    GroupView()
+                        .tabItem { Label("Group", systemImage: "person.2.fill") }.tag(5)
+                    ReviewView(showSettings: $showSettings)
                         .tabItem { Label("Review", systemImage: "chart.bar.fill") }.tag(3)
-                    NavigationStack { SettingsView() }
-                        .tabItem { Label("Settings", systemImage: "gearshape.fill") }.tag(4)
                 }
             } else {
                 OnboardingView(updating: model.state.onboarded)
@@ -61,6 +62,11 @@ struct RootView: View {
         .animation(.spring(duration: 0.35), value: model.toast)
         .animation(.spring(duration: 0.35), value: model.rewardMoment)
         .sheet(isPresented: $showPause) { PauseSheet() }
+        .sheet(item: Bindable(model).overrunToEdit) { entry in
+            StartTimeSheet(title: "Stopped \(entry.title) At", initial: model.currentOverrun?.usualEnd ?? Date()) {
+                model.endOverrun(entry.id, at: $0)
+            }
+        }
         .onChange(of: model.deepLink) { _, link in open(link) }
         .onAppear { open(model.deepLink) }
         .task { TestHooks.shared.start(model) }
@@ -71,12 +77,17 @@ struct RootView: View {
         showPause = false
         if link.hasPrefix("productium://week") || link.hasPrefix("productium://schedule") { tab = 1 }
         else if link.hasPrefix("productium://tasks") { tab = 2 }
-        else if link.hasPrefix("productium://review") { tab = 3 }
-        else if link.hasPrefix("productium://settings") { tab = 4 }
+        else if link.hasPrefix("productium://review") { tab = 3; showSettings = false }
+        else if link.hasPrefix("productium://settings") { tab = 3; showSettings = true }
+        else if link.hasPrefix("productium://group") { tab = 5 }
+        else if link.hasPrefix("productium://overrun/"), let id = UUID(uuidString: String(link.split(separator: "/").last ?? "")) {
+            tab = 0
+            model.answerOverrun(id, action: "pick")
+        }
         else if link.hasPrefix("productium://gap") { tab = 0; showPause = true }
         else if link.hasPrefix("productium://join") {
-            tab = 3
-            Task { await model.joinLeaderboard(link) }
+            tab = 5
+            model.pendingInvite = link
         }
         else { tab = 0 }
         model.deepLink = nil

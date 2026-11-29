@@ -72,7 +72,7 @@ public struct Feedback: Codable, Hashable, Identifiable, Sendable {
 
 public struct AppState: Codable, Sendable {
     /// 8 = v1.6, the first of the new line (`Migrations`); older stored data is refused with `BeforeBaseline`.
-    public static let schema = 8
+    public static let schema = 9
     public var schema = AppState.schema
     public var onboarded = false
     /// v1.2 Part 0: everything timed (classes, events, sessions, sleep, the log, the plan's blocks).
@@ -81,7 +81,7 @@ public struct AppState: Codable, Sendable {
     public var rules: [Rule] = []
     /// v1.2 Part C.
     public var categories = CategoryTree()
-    /// v1.2: what each day's plan asked for, per task, snapshotted at the day's first plan (`Accountability`).
+    /// v1.2: what each day's plan asked for, per task, kept as the plan changes during the day (`Accountability`).
     public var dayPlans: [DayKey: [UUID: Int]] = [:]
     /// v1.2 F3: charts pinned to Review. Only the query is kept; the numbers are computed live from the log.
     public var pinnedCharts: [PinnedChart] = []

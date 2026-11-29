@@ -15,13 +15,18 @@ final class AppModel {
     }
     /// The toast's Undo (finishing a task can be taken back).
     var toastUndo: UUID?
-    /// A leaderboard invite opened before you picked a name (Review → Leaderboard asks for it).
     var pendingInvite: String?
+    @ObservationIgnored var groupActivityTask: Task<Void, Never>?
+    @ObservationIgnored var groupActivityPending = false
+    @ObservationIgnored var groupActivitySentAt = Date.distantPast
+    @ObservationIgnored var groupActivityEntries: [Entry] = []
+    @ObservationIgnored var refreshingLeaderboards = false
+    var leavingGroup: String?
     /// Dev test runner: the card id a screen should scroll to (`scroll <card>`).
     var scrollTarget: String?
     /// Bumped when an update brings setup steps (v1.4: the every-app automation, scrolling apps): onboarding shows
     /// just those once.
-    static let setupVersion = 2
+    static let setupVersion = 3
     var setupDone = LocalStore.defaults.integer(forKey: "setup.version")
     var needsSetup: Bool { setupDone < Self.setupVersion }
 
@@ -41,6 +46,8 @@ final class AppModel {
     var resumedEnds: Date?
     /// Today's "Fix It" for the Screen Time automation opens the Shortcuts guide.
     var showShortcutsGuide = false
+    var pickBackupFolder = false
+    var overrunToEdit: Entry?
     /// The box has the keyboard: Today holds its clock so typing never waits on the cards below.
     var boxFocused = false
     /// Review → Your Week (the recap) is open (the test runner's `review recap` opens it).
@@ -66,6 +73,15 @@ final class AppModel {
     @ObservationIgnored private var lastRefresh: Date = .distantPast
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     @ObservationIgnored var memos: [String: (key: MemoKey, value: Any)] = [:]
+    var ringResults: [DayKey: (key: MemoKey, value: DayRings)] = [:]
+    @ObservationIgnored var ringRequests: [DayKey: MemoKey] = [:]
+    @ObservationIgnored private var lastHealthRead = Date.distantPast
+    @ObservationIgnored private var lastMotionRead = Date.distantPast
+    @ObservationIgnored private var lastCalendarRead = Date.distantPast
+    @ObservationIgnored var inferenceSteps: (at: Date, values: [StepBucket]) = (.distantPast, [])
+    @ObservationIgnored var inferenceWorkouts: (at: Date, values: [WorkoutSample]) = (.distantPast, [])
+    @ObservationIgnored var recapCache: (key: MemoKey, moods: [MoodEntry], first: Date, value: WeekRecap?)?
+    @ObservationIgnored private var lastPlanInput: Int?
     @ObservationIgnored var perfLogged: [String: Date] = [:]
 
     init() {
@@ -76,7 +92,10 @@ final class AppModel {
             state.telemetry.record(.storage, "decode_failed", level: .error, ["error": e])
             Persistence.loadError = nil
         }
-        if Persistence.setAside { state.telemetry.record(.storage, "set_aside", ["file": "state-pre-1.6.json"]) }
+        if Persistence.setAside {
+            LocalStore.defaults.removeObject(forKey: LocalStore.Key.runActive)
+            state.telemetry.record(.storage, "set_aside", ["file": "state-pre-1.6.json"])
+        }
     }
 
     /// One line in the development log (Part T). Call at decisions and boundaries, not in loops.
@@ -136,6 +155,10 @@ final class AppModel {
     }
 
     func save() {
+        if !state.leaderboard.groups.isEmpty, groupActivityEntries != state.entries {
+            groupActivityEntries = state.entries
+            queueGroupActivity()
+        }
         saveTask?.cancel()
         let snapshot = state
         saveTask = Task.detached(priority: .utility) {
@@ -197,6 +220,7 @@ final class AppModel {
         rebuildAppEntries()
         state.appOpens.append(Date())
         log(.lifecycle, "foreground")
+        syncNowActivity()
         foregroundFix()
         Task { await checkNotificationsDenied() }
         if let link = LocalStore.defaults.string(forKey: LocalStore.Key.pendingDeepLink) {
@@ -212,7 +236,7 @@ final class AppModel {
         if let running = refreshing { await running.value; return }
         guard force || Date().timeIntervalSince(lastRefresh) > 15 else { return }
         lastRefresh = Date()
-        let task = Task { await runRefresh(full: full) }
+        let task = Task { await runRefresh(full: full, force: force) }
         refreshing = task
         await task.value
         refreshing = nil
@@ -240,11 +264,21 @@ final class AppModel {
         Task { @MainActor in self.log(.lifecycle, "perf", level: .warn, detail) }
     }
 
-    private func runRefresh(full: Bool) async {
-        await syncHealth()
-        await syncMotion()
+    private func runRefresh(full: Bool, force: Bool) async {
+        let now = Date()
+        if UIApplication.shared.isProtectedDataAvailable && (force || now.timeIntervalSince(lastHealthRead) >= 900) {
+            if state.integrations.health { lastHealthRead = now }
+            await syncHealth()
+        }
+        if force || now.timeIntervalSince(lastMotionRead) >= 900 {
+            if state.integrations.motion { lastMotionRead = now }
+            await syncMotion()
+        }
         estimateSleep()
-        syncCalendar()
+        if force || now.timeIntervalSince(lastCalendarRead) >= 900 {
+            if state.integrations.calendarImport { lastCalendarRead = now }
+            syncCalendar()
+        }
         var tree = state.categories, buttons = state.quickStarts
         var es = state.entries, items = state.items
         let refiled = tree.refileStudy(entries: &es, items: &items)
@@ -261,7 +295,7 @@ final class AppModel {
             log(.log, "subject_buttons")
         }
         syncScreen()
-        await refreshLog()
+        await refreshLog(forceSensors: force)
         learnCapacities()
         learnAdherence()
         if let note = state.taper.update(days: state.screen, now: Date(), calendar: cal) {
@@ -310,7 +344,36 @@ final class AppModel {
         } else if let cur = state.plan.current(at: now), cur.isStudy, !Sessions.isWorked(cur, entries: state.entries, now: now) {
             locked = [cur]
         }
-        let input = plannerInput(now: now, locked: locked)
+        let entries = state.entries.filter { $0.source != .plan }
+        var hash = Hasher()
+        hash.combine(Int(now.timeIntervalSince1970 / 900))
+        hash.combine(entries)
+        hash.combine(state.items)
+        hash.combine(state.rules)
+        hash.combine(state.prefs)
+        hash.combine(state.categories)
+        hash.combine(state.dayRules)
+        hash.combine(state.learned)
+        hash.combine(state.health)
+        hash.combine(state.moods)
+        hash.combine(state.policy)
+        hash.combine(state.beliefs)
+        hash.combine(state.taskHistory)
+        hash.combine(locked.map(\.id))
+        let key = hash.finalize()
+        guard key != lastPlanInput else {
+            LocationService.shared.tracking(running != nil)
+            syncNowActivity()
+            save()
+            applyPlanEffects()
+            return
+        }
+        lastPlanInput = key
+        var input = plannerInput(now: now, locked: locked)
+        let todayEnd = Days.dayInterval(now, cal).end
+        let askedToday = state.dayPlans[DayKeys.key(now, cal)] ?? [:]
+        input.pullForwardMinutes = state.items.filter { $0.isOpen && ($0.notBefore ?? now) >= todayEnd }
+            .reduce(0) { $0 + (askedToday[$1.id] ?? 0) }
         PlanHistory.record(previous: state.plan, into: &state.planHistory, now: now, calendar: cal)
         PlanHistory.recordBedtimes(plan: state.plan, into: &state.plannedBedtimes, now: now, calendar: cal)
         state.plan = Planner.merge(previous: state.plan, new: Planner.plan(input), now: now, calendar: cal)
@@ -321,7 +384,7 @@ final class AppModel {
         let written = EntryBuilder.phoneAfterBedtime(uses, entries: &state.entries, now: now)
         if !written.isEmpty { log(.sensor, "phone_after_bedtime", ["entries": "\(written.count)"]) }
         let todayKey = DayKeys.key(now, cal)
-        if state.dayPlans[todayKey] == nil { state.dayPlans[todayKey] = Accountability.asked(by: state.plan, on: now, calendar: cal) }
+        state.dayPlans[todayKey] = Accountability.asked(on: now, state: state, calendar: cal)
         let took = started.duration(to: .now)
         log(.planner, "replan", [
             "ms": "\(Int(took.components.seconds * 1000 + took.components.attoseconds / 1_000_000_000_000_000))",
@@ -380,6 +443,11 @@ final class AppModel {
                 planned += TrackPrompts.running(running, tree: state.categories, goalLine: goalLine(for: running), now: now)
             }
             planned += questionNudges(now: now)
+            if let entry = running, let overrun = currentOverrun, overrun.askAt > now {
+                planned.append(PlannedNudge(id: "plan.overrun.\(entry.id)", kind: .sessionEnd, at: overrun.askAt,
+                                            title: "Still tracking \(entry.title)?", body: "Started \(entry.start.hm)",
+                                            blockId: entry.id, deeplink: "productium://overrun/\(entry.id)"))
+            }
             planned = state.prefs.prompts.filter(planned, liveActivity: RunningActivity.showing)
             // v1.6 C1: while a session is paused, nothing about it (or untracked time) is sent.
             if let p = state.paused {
@@ -390,6 +458,7 @@ final class AppModel {
             if RunningActivity.showing { planned.removeAll { $0.kind == .leaveSoon || $0.kind == .leaveNow } }
             // D2: at most 8 a day; alarms ring on their own and aren't counted.
             let ringing = Set(state.prefs.prompts.alarms(from: planned, alarmsAllowed: state.integrations.alarms).compactMap { $0.key.split(separator: ".", maxSplits: 1).last.map(String.init) })
+            planned = NudgePlanner.quietWhileWorking(planned, running: running, tree: state.categories)
             let (kept, dropped) = NudgePlanner.capped(planned.filter { !ringing.contains($0.id) }, cap: NudgePlanner.dailyCap,
                                                      liveActivity: RunningActivity.showing, calendar: cal)
             planned = kept + planned.filter { ringing.contains($0.id) }
@@ -397,7 +466,7 @@ final class AppModel {
                                              "dropped": dropped.map { "\($0.kind.rawValue) \($0.title) at \($0.at.hm)" }.joined(separator: " | "),
                                              "next": planned.filter { $0.kind != .running }.min { $0.at < $1.at }.map { "\($0.title) at \($0.at)" } ?? "none"]
                 .filter { !$0.value.isEmpty })
-            NotificationService.schedule(planned)
+            NotificationService.schedule(planned, quietWhileWorking: NudgePlanner.isWorking(running, tree: state.categories))
             promptAlarms = state.prefs.prompts.alarms(from: planned, alarmsAllowed: state.integrations.alarms)
             NotificationService.scheduleHousekeeping()
         }
@@ -520,7 +589,7 @@ final class AppModel {
                           startedBlockId: Sessions.block(for: running, in: state.plan, now: now)?.id, answeredBlockIds: answered, snoozedBlockIds: snoozed,
                           running: running, timeLabel: { $0.formatted(date: .omitted, time: .shortened) },
                           policy: state.policy, dayRules: state.dayRules, prompts: state.prefs.prompts,
-                          alarmsAllowed: state.integrations.alarms, liveActivity: RunningActivity.showing)
+                          alarmsAllowed: state.integrations.alarms, liveActivity: RunningActivity.showing, tree: state.categories)
     }
 
 
@@ -680,11 +749,20 @@ final class AppModel {
             closed.departure = Date()
             noteVisit(closed)
         }
+        if place == "home" || place == "school" {
+            let now = Date()
+            if entered {
+                recordSchoolArrival(place, at: now)
+            } else {
+                LocalStore.defaults.set(now.timeIntervalSince1970, forKey: "commute.departure.\(place)")
+            }
+        }
         if place == "home" && entered { arrivedHome() }
         Task { await runInferences(); replan() }
     }
 
     private func arrivedHome() {
+        guard !NudgePlanner.isWorking(running, tree: state.categories) else { return }
         if state.integrations.notifications, let intent = state.policy.intentions.first(where: {
             $0.trigger == .arriveHome && ($0.weekdays.isEmpty || $0.weekdays.contains(cal.component(.weekday, from: Date())))
         }) {
@@ -754,6 +832,7 @@ final class AppModel {
         guard !samples.isEmpty else { return }
         let fresh = MotionTimeline.spans(samples, until: now, previous: state.motion)
         state.motion = MotionTimeline.merge(state.motion, with: fresh, from: samples.map(\.at).min() ?? from)
+        recordSchoolWalks(now: now)
     }
 
     func isSchoolDay(_ d: Date) -> Bool {
@@ -926,12 +1005,12 @@ final class AppModel {
         x.answers = state.inference.answers.suffix(8).map { "\($0.answer) (\($0.kind.rawValue), \($0.at.formatted(.dateTime.weekday(.abbreviated))))" }
         guard let out = try? await ClaudeClient.shared.structured(
             feature: .review, system: InsightPass.system(), user: InsightPass.request(x), schema: InsightPass.schema,
-            as: InsightPass.Output.self, maxTokens: 1500, accept: { !$0.headline.isEmpty }) else { return }
+            as: InsightPass.Output.self, maxTokens: 1500, accept: { !ModelText.clean($0.headline).isEmpty }) else { return }
         state.insightAt = now
         state.review = out.review
         state.reviewAt = now
         let model = AIFeature.review.route.model
-        let run = InsightRun(at: now, note: out.headline, model: model)
+        let run = InsightRun(at: now, note: out.review.headline, model: model)
         var drafts = InsightPass.drafts(out, runId: run.id, items: state.items, now: now, model: model, calendar: cal)
         // F6: with four weeks of data, celebrations that made no difference to the next day's focus are turned down.
         let impact = RewardImpact.evaluate(log: state.rewards, entries: state.entries, tree: state.categories, now: now, calendar: cal)
@@ -1100,7 +1179,7 @@ final class AppModel {
     /// What the side ops (`BoxSideOps`) can change; the receipt covers the rest.
     private struct SideSnapshot {
         var moods: [MoodEntry], screen: [ScreenDay], screenAverages: [ScreenDay], scrollingApps: [String: Bool]
-        var prefs: Preferences, policy: BehaviourPolicy, aboutMe: AboutMe
+        var prefs: Preferences, policy: BehaviourPolicy, aboutMe: AboutMe, quickStarts: QuickStarts
     }
 
     private func clearUndo() {
@@ -1121,13 +1200,15 @@ final class AppModel {
         func hours(_ m: Int) -> String { m % 60 == 0 ? "\(m / 60)h" : String(format: "%.1fh", Double(m) / 60) }
         return "school days \(school), sleep need \(hours(p.sleepNeedMinutes)), sleep floor \(hours(p.sleepFloorMinutes)), "
             + "wake \(p.autoWake ? "worked back from the first class, else " : "")\(p.schoolDayWake.label) on school days, \(p.freeDayWake.label) on free days, "
-            + "notifications \(p.nudges.level.rawValue)"
+            + "assumeRoutines \(p.assumeRoutines != false), notifications \(p.nudges.level.rawValue), "
+            + "start buttons: " + state.quickStarts.live.map(\.title).joined(separator: ", ")
     }
 
     private var boxState: BoxState {
         var b = BoxState(entries: state.entries.filter { $0.source != .plan }, rules: state.rules, items: state.items,
                          categories: state.categories, dayRules: state.dayRules, sleepFloorMinutes: state.prefs.sleepFloorMinutes)
         b.planned = state.entries.filter { $0.source == .plan }
+        b.quickStarts = state.quickStarts
         b.taskHistory = state.taskHistory
         b.learned = state.learned
         b.goals = state.goals
@@ -1176,7 +1257,7 @@ final class AppModel {
 
     private func snapshotSide() -> SideSnapshot {
         SideSnapshot(moods: state.moods, screen: state.screen, screenAverages: state.screenAverages,
-                     scrollingApps: state.scrollingApps, prefs: state.prefs, policy: state.policy, aboutMe: aboutMe)
+                     scrollingApps: state.scrollingApps, prefs: state.prefs, policy: state.policy, aboutMe: aboutMe, quickStarts: state.quickStarts)
     }
 
     @discardableResult
@@ -1290,7 +1371,9 @@ final class AppModel {
             let receipt = applyQuick(q, text: text)
             if let id = outboxId { state.outbox.sent(id) }
             save()
-            if source != .app { NotificationService.receipt(receipt.lines.last ?? "Done", body: receipt.problems.first) }
+            if source != .app {
+                NotificationService.receipt(receipt.honest(receipt.lines.last ?? "Done", asked: q.ops.count), body: nil)
+            }
             return true
         }
         let bg = UIApplication.shared.beginBackgroundTask(withName: "box") { }
@@ -1320,10 +1403,10 @@ final class AppModel {
         let now = Date()
         clearUndo()
         let side = snapshotSide()
-        let receipt = applyBoxOps(q.ops, now: now)
+        let receipt = applyBoxOps(q.ops, now: now, approved: q.kind == .relabel)
         if q.kind == .mood, let m = q.ops.first?.fields.mood, state.integrations.health { HealthService.shared.logStateOfMind(m) }
         let turnId = UUID()
-        let reply = receipt.problems.isEmpty ? (receipt.lines.last ?? "Done.") : receipt.problems.joined(separator: " ")
+        let reply = receipt.honest(receipt.lines.last ?? "Done.", asked: q.ops.count)
         state.conversation.add(ConversationTurn(id: turnId, at: now, text: text, userContent: .array([]), reply: reply,
                                                 applied: AppliedReport(changes: receipt.lines, problems: receipt.problems)))
         state.telemetry.boxTurn(receipt, turnId: turnId, message: text, ops: q.ops, at: now)
@@ -1339,7 +1422,9 @@ final class AppModel {
     /// Something was started, stopped or logged: it answers any tracking prompt, the start gets a button (D2), and
     /// iOS learns the pattern (M4 donations). The Live Activity / running notification is renewed by the replan that follows.
     func afterLogChange() {
-        state.prompts.answered.append(Date())
+        let now = Date()
+        state.quickStarts.suggestFromLog(state.entries, now: now)
+        state.prompts.answered.append(now)
         NotificationService.clearDelivered(prefixes: ["track.", "running."])
         if let r = running {
             state.paused = nil
@@ -1434,6 +1519,7 @@ final class AppModel {
         if let s = undoSide {
             state.moods = s.moods; state.screen = s.screen; state.screenAverages = s.screenAverages
             state.scrollingApps = s.scrollingApps; state.prefs = s.prefs; state.policy = s.policy
+            state.quickStarts = s.quickStarts
             if aboutMe != s.aboutMe { aboutMe = s.aboutMe }
         }
         if let i = state.conversation.turns.firstIndex(where: { $0.id == id }) {
@@ -1565,6 +1651,7 @@ struct MemoKey: Equatable {
     let categories: CategoryTree
     let dayRules: DayRuleBook
     let dayPlans: [DayKey: [UUID: Int]]
+    let planHistory: [DayKey: [PlannedBlock]]
     let quickStarts: QuickStarts
     let goals: [Goal]
     let taper: ScreenTaper
@@ -1574,7 +1661,7 @@ struct MemoKey: Equatable {
 
     init(state: AppState, minute: Int, extra: String) {
         entries = state.entries; items = state.items; categories = state.categories; dayRules = state.dayRules
-        dayPlans = state.dayPlans; quickStarts = state.quickStarts; goals = state.goals; taper = state.taper
+        dayPlans = state.dayPlans; planHistory = state.planHistory; quickStarts = state.quickStarts; goals = state.goals; taper = state.taper
         prefs = state.prefs; self.minute = minute; self.extra = extra
     }
 }

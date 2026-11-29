@@ -167,7 +167,8 @@ public enum TrackPrompts {
         guard !log.sleepAnswered.contains(key), let ten = cal.date(bySettingHour: 10, minute: 0, second: 0, of: day), now < ten else { return nil }
         let night = DateInterval(start: day.addingTimeInterval(-6 * 3600), end: day.addingTimeInterval(13 * 3600))
         let occ = Days.expand(entries, in: night, now: now, calendar: cal).filter { $0.category == CategoryTree.sleep || $0.title == "Sleep" }
-        if occ.contains(where: { $0.source == .health || ($0.source == .you && !$0.assumed) || $0.mark == .confirmed }) { return nil }
+        if occ.contains(where: { $0.source == .health || ($0.source == .you && !$0.assumed) || $0.mark == .confirmed
+            || ($0.source == .sensor && $0.entry.note == "estimated from last phone use and first pickup") }) { return nil }
         guard let guess = occ.filter({ $0.source == .sensor }).max(by: { $0.minutes < $1.minutes })
             ?? occ.filter({ $0.source == .plan }).max(by: { $0.minutes < $1.minutes }) else { return nil }
         let hm = DateFormatter.local("H:mm", cal)
