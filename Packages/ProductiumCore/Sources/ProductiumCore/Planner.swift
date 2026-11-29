@@ -583,7 +583,9 @@ public enum Planner {
                 let day = days[di]
                 let (cap, minFree): (Int, Int)
                 switch mode {
-                case .crunch: (cap, minFree) = (Int(Double(day.studyCap) * 1.35) + 30, min(30, day.freeFloor))
+                // Due the same day it can start: free time decides, not the usual daily amount.
+                case .crunch: (cap, minFree) = (earliestDay == latestDay ? Int.max : Int(Double(day.studyCap) * 1.35) + 30,
+                                                min(30, day.freeFloor))
                 default: (cap, minFree) = (day.studyCap, day.freeFloor)
                 }
                 if let maxDay = d.item.maxMinutesPerDay, (day.itemMinutes[d.item.id] ?? 0) + length > maxDay { continue }
@@ -730,6 +732,7 @@ public enum Planner {
 
         mutating func finish() -> Plan {
             var all = blocks
+            all += lastNight()
             for day in days {
                 all += day.fixed
                 let windStart = day.workEnd
@@ -786,6 +789,22 @@ public enum Planner {
             return Plan(generatedAt: input.now, blocks: all, warnings: warnings, shortfalls: shortfalls,
                         sleepTradeoffMinutes: borrowed, loadFactor: input.learned.loadFactor * todayFactor,
                         wakePlans: wakePlans, mutes: input.rules.isEmpty ? nil : mutes)
+        }
+
+        /// After midnight, before today's wake: last night's wind-down and sleep (same ids as yesterday's plan).
+        func lastNight() -> [PlannedBlock] {
+            guard prefs.assumeRoutines != false, let first = days.first, first.index == 0, input.now < first.wake,
+                  let prev = cal.date(byAdding: .day, value: -1, to: first.start) else { return [] }
+            let sleepStart = first.wake.addingTimeInterval(-Double(prefs.sleepNeedMinutes) * 60)
+            let windStart = sleepStart.addingTimeInterval(-Double(limits(prev).windDownMinutes ?? prefs.windDownMinutes) * 60)
+            var out: [PlannedBlock] = []
+            if sleepStart > windStart {
+                out.append(PlannedBlock(id: stableId("w", "wind", prev), kind: .windDown, start: windStart, end: sleepStart,
+                                        title: "Wind down", hint: "Screens off, lights low. Phone stays out of the bedroom."))
+            }
+            out.append(PlannedBlock(id: stableId("s", "sleep", prev), kind: .sleep, start: sleepStart, end: first.wake,
+                                    title: "Sleep", hint: "\(minutesLabel(prefs.sleepNeedMinutes)) of sleep"))
+            return out
         }
 
         func stableId(_ prefix: String, _ key: String, _ day: Date) -> UUID {

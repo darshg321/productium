@@ -215,6 +215,11 @@ enum RunningActivity {
     /// iOS ends an activity after 8 hours; one older than this is replaced while the app is open.
     static let renewAfter: TimeInterval = 7 * 3600
 
+    /// When the showing activity will be gone (8 hours after it started) unless the app is opened before then.
+    static var showingUntil: Date? {
+        showing ? Date(timeIntervalSince1970: LocalStore.defaults.double(forKey: startedKey) + 8 * 3600) : nil
+    }
+
     /// One activity for whatever's now: updated in place, started when there's none, ended when there's nothing to show.
     static func sync(_ now: NowState?, rings: DayRings?, busy: String? = nil, foreground: Bool, mayStart: Bool) {
         var current = Activity<NowAttributes>.activities

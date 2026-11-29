@@ -51,6 +51,11 @@ public struct Outbox: Codable, Hashable, Sendable {
         guard !t.isEmpty else { return nil }
         // The same reply twice within a minute (a double tap) is one reply.
         if let dup = items.first(where: { $0.text == t && abs($0.at.timeIntervalSince(at)) < 60 }) { return dup.id }
+        // Sending a failed reply again is that reply, not a second copy to be applied later.
+        if let i = items.firstIndex(where: { $0.text == t && $0.attempts > 0 && $0.context == context }) {
+            items[i].at = at
+            return items[i].id
+        }
         let item = OutboxItem(text: t, at: at, source: source, context: context)
         items.append(item)
         return item.id

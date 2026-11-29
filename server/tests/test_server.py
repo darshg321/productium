@@ -70,6 +70,8 @@ def test_group_activity_is_members_only_and_expires(client, monkeypatch):
     assert client.put(viewer, json=POST, headers=viewer_auth).status_code == 200
     assert client.get(live, headers=viewer_auth).status_code == 403
     assert client.put(live, json={**activity, "schedule": [block, block]}, headers=auth).status_code == 400
+    assert client.put(live, json={**activity, "planned": [block, block]}, headers=auth).status_code == 400
+    activity["planned"] = [{**block, "title": "Essay"}]
     assert client.put(live, content=b"x" * (board.Board.MAX_ACTIVITY_BODY + 1), headers=auth).status_code == 413
     assert client.put(live, json=activity, headers=auth).status_code == 200
     assert client.put(live, json=activity, headers=auth).status_code == 429
@@ -77,6 +79,7 @@ def test_group_activity_is_members_only_and_expires(client, monkeypatch):
     saved = next(row["activity"] for row in members if row["id"] == M)
     assert saved["rings"] == rings and saved["current"]["title"] == "Drawing"
     assert "note" not in saved["schedule"][0] and "note" not in saved["last"]
+    assert saved["planned"] == [{"title": "Essay", "category": "Work", "start": block["start"], "end": block["end"]}]
     assert all("activity" not in row for row in client.get(f"/v1/g/{G}").json()["members"])
 
     monkeypatch.setattr(board, "time", SimpleNamespace(time=lambda: now + 3 * 3600))

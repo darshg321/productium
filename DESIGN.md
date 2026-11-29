@@ -197,6 +197,10 @@ work) → `finish` (adds wind-down, sleep, free/gap blocks, warnings, shortfalls
 - Sleep is never traded for tests; small capped trades only for deadline-critical production work
   (`SleepPolicy.allowance`, `Preferences.allowSleepTradeoffs`, floor `sleepFloorMinutes`).
 - `Planner.merge` keeps today's past blocks. Block ids are stable hashes (`stableUUID`) so replans don't churn.
+- v1.7.3: after midnight and before today's wake, the plan still has last night's wind-down and Sleep (`lastNight`,
+  yesterday's ids), and `PlanEntries.replace` adds that Sleep even once its start has passed unless a night is logged.
+  In `.crunch`, work that can only go on one day (due the day it can start) is limited by free time, not the day's
+  study cap (the "heavy" warning still says so).
 - `PlanHistory.record` (called from `AppModel.replan` before replacing the plan) snapshots finished days.
 
 ### 3.2 Learning and beliefs
@@ -239,7 +243,8 @@ when you tracked the same thing yourself (same category, any Travel counts as th
 A stop under a minute after a start removes the entry ("Cancelled", a mis-tap). Work you finish (≥10 min, a task or
 under Work, that happened: not skipped or a session placed ahead) asks how focused you were (v1.6: Unfocused · Focused →
 `Entry.focus` 1–2, 0 = skipped; `TimeLog.unratedWork`, `focusMinutes`; Review → Focused Work). Unfocused minutes count
-half in the Work ring and `DayScore` (`TimeLog.focusWeight`, in `Accountability.account`); Tracked time is unchanged. Stopped from outside the app (Live Activity, a notification) it asks by
+half in the Work ring and `DayScore` (`TimeLog.focusWeight`, in `Accountability.account`); Tracked time is unchanged. v1.7.3: a day's earlier ask for a task
+is capped at the task's whole corrected estimate, so shortening a task lowers the Work ring's goal. Stopped from outside the app (Live Activity, a notification) it asks by
 notification instead (`FOCUS_RATING`, `askFocusIfAway`). `TimeLog.focusStats` (focused share by part of day, 14 days)
 feeds the insight pass ("Focus ratings") and How You Work.
 
@@ -252,7 +257,8 @@ previous-period deltas, tracking gaps). `DayForecast`: the last 4 same weekdays 
 calendar, the planned Sleep) as planned, the rest Untracked. `ForecastVerdict` names the 2 biggest differences that
 have a direction (productive and at-least goals up; unproductive, at-most goals and Untracked down; free time and
 essentials neither; Untracked never offsets a worse category). `DayScore` = tracked 30 + work 40 + deadlines 30 −
-scrolling, always shown with its parts and your usual day.
+scrolling + on plan (v1.7.3, up to 5: the share of task work done inside that task's planned sessions; capped at 100),
+always shown with its parts and your usual day.
 
 v1.3 D: `DayRings` are three goals that close, drawn like Activity's rings (Work red, Tracked green, Limit cyan; thick,
 nearly touching, shaded arcs): Work (task minutes vs `Accountability.asked`), Tracked
@@ -301,7 +307,8 @@ keeps only `level` and `arrivingHome` in use. The box sets one with `prompt.<kin
 (`sessionEnd`, `SESSION_END`: +15 · +30 · Finish Tomorrow · Done, with the stand-up break after ~85 min of work folded
 in), wind-down, bedtime, leave, deadlines, check-in, intentions. No "How did it go?". D2: the app keeps at most
 `NudgePlanner.dailyCap` (8) a day, least important dropped first (`capped`; alarms aren't counted), and logs what it
-dropped. There's no expiry notification (the Home card still warns 2 days ahead). `TrackPrompts`: "What are you up to?" at 25 min untracked then every 30; quiet in sleep, wind-down,
+dropped. v1.7.3: starts and leave-bys count as on the Live Activity only until it ends (`RunningActivity.showingUntil`,
+8 h after it started); later ones are sent as notifications. There's no expiry notification (the Home card still warns 2 days ahead). `TrackPrompts`: "What are you up to?" at 25 min untracked then every 30; quiet in sleep, wind-down,
 planned study and before wake; stops after 2 ignored that day; past stretches asked once in the past tense; the top 3
 start buttons are its actions. The running entry's passive notification every 10 min. Categories live in core
 (`NotificationCategory`); copy may invite a reply only with a text field (`testReplyCopyHasTextField`). Alarms:
@@ -316,7 +323,8 @@ on school mornings) + bedtime / leave / missed start; the reconciler diffs with 
   "out of bed" (starts Getting ready), "done getting ready" (today's assumed occurrence ends now), a tile's name alone
   ("shower"), "today is a day 2"; titles never keep time words and no button is made from one; certain or pass, no
   network), then Sonnet inside a background task. C4: the reply follows the receipt (`BoxReceipt.honest`): when nothing
-  asked for worked it says so, and failures are added to a partial success. A reply from a notification always gets a quiet receipt; unsent ones retry on launch and refresh.
+  asked for worked it says so, and failures are added to a partial success. A reply from a notification always gets a quiet receipt; unsent ones retry on launch and refresh. Sending a
+  failed reply's text again reuses its outbox item (v1.7.3), so it isn't applied twice.
 - Sonnet: `BoxPrompt.system()` (fixed, < 6,900 characters, cached), `BoxContext.make` (Settings, About Me, the
   running entry, the series, yesterday … +7 days with refs and flags, open tasks, track record, goals, places, rules,
   the category tree), forced tool `BoxSchema.result` (`ops`, `reply`, `gap`, `queries`, `facts`), lenient
@@ -325,7 +333,8 @@ on school mornings) + bedtime / leave / missed start; the reconciler diffs with 
   stop, skip, confirm, done, drop. Refs `e…`, `e…@day`, `t…`, `u…`, `g…`, `p…`, category ids. Editing a planned block
   makes it yours; one in the future is still a planned session (`DayEntry.isPlannedSession`) until it's tracked. v1.6:
   `entry.start` named like an open task starts the task (`TaskMatch`: stems, typos); `task.add` that repeats an open
-  task due the same day is added to it (`TaskMatch.twin`, "Added to Data Test"); task work is filed under Work ›
+  task due the same day is added to it (`TaskMatch.twin`, "Added to Data Test"; v1.7.3: not when under 2/3 of the words
+  match and each title has a word the other lacks, "ASIC reel" ≠ "Film Icey reel"); task work is filed under Work ›
   Studying › subject (`CategoryTree.studyNode`); "dinner" is a setting (routines.dinnerTime). Manual task entry
   keeps an exact title/due-day check; inferred tasks use `TaskMatch.twin`. `BoxApplier.risk` holds (never refuses) removing a whole series, ≥1 h of your own logged time, or
   a new alarm: one Approve / Decline (`AppState.approvals`). Receipts are day by day; Undo restores the snapshot.
@@ -500,7 +509,8 @@ Tabs: Today · Schedule · Tasks · Review · Settings; token meter top right.
   `TitledCard`). Seed categories have colours (School orange, Essentials green, Travel brown, Scrolling pink…).
 - **Schedule:** week strip (D1 / D2 under rotating-timetable days, `Rotation`) + the day as Calendar draws it: blocks to scale on an hour grid (overlaps side by side), a
   red now line, scrolled to the hour before now. Past = tinted with a colour bar, assumed = paler, planned = dashed
-  outline, untracked stretches = dashed gray (tap: pick what it was). Due items in a card above. Tap a block for the
+  outline, untracked stretches = dashed gray (tap: pick any open task or a start button). v1.7.3: swipe the grid for
+  the next / previous day; pinch to zoom the hours (`schedule.zoom`, 0.5–3×). Due items in a card above. Tap a block for the
   entry sheet (the planned Sleep opens Sleep settings); long press: It Happened / Everything Until Here / Start / Edit /
   Didn't Happen.
 - **Tasks:** smart list; swipes Done / Start / Clear (asks why) / Delete; a read-only task sheet (first step, the
@@ -541,7 +551,9 @@ Tabs: Today · Schedule · Tasks · Review · Settings; token meter top right.
 - Group tab: membership automatically shares today's rings, current and last activity, and resolved schedule
   (titles, categories and times). Calendar and sensor titles are reduced to category names. No raw entries, places,
   notes or task metadata. This snapshot uses a separate, member-authenticated endpoint, expires at the member's
-  local midnight, and is deleted on leave. Writes are rate-limited to one every 30 s per member.
+  local midnight, and is deleted on leave. Writes are rate-limited to one every 30 s per member. v1.7.3: it also
+  carries the day's Planned column (`GroupActivity.planned`, `DayEntry.showsAsPlanned`), and a member's day is drawn
+  like Schedule (Planned | What happened, `GroupDayGrid`).
 
 ## 11c. Dev builds and the test runner
 

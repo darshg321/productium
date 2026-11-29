@@ -30,9 +30,24 @@ struct ShortcutsGuideView: View {
             }
 
             Section {
-                ForEach(Recipe.scrolling) { r in NavigationLink { RecipeView(recipe: r) } label: { RecipeRow(recipe: r) } }
-            } header: { Text("Less Scrolling") } footer: {
-                Text("These pause the apps you scroll and count your minutes. Set up the first two together.")
+                ForEach(Array(Recipe.essentials.enumerated()), id: \.element.id) { i, r in
+                    NavigationLink { RecipeView(recipe: r) } label: {
+                        HStack(spacing: 10) {
+                            Text("\(i + 1)").font(.subheadline.weight(.bold).monospacedDigit()).foregroundStyle(Color.accentColor)
+                            RecipeRow(recipe: r)
+                        }
+                    }
+                }
+            } header: { Text("Start Here") } footer: {
+                Text("Set these up in order. The first one is the one that matters: it counts your time in every app and fills in your day. The other two make the counting smarter. Everything below is optional.")
+            }
+
+            Section {
+                ForEach(Recipe.scrolling.filter { r in !Recipe.essentials.contains { $0.id == r.id } }) { r in
+                    NavigationLink { RecipeView(recipe: r) } label: { RecipeRow(recipe: r) }
+                }
+            } header: { Text("More for Scrolling") } footer: {
+                Text("With Screen Time for Every App set up you don't need Count Scrolling Time or End Scrolling When You Open Another App: opening any app already ends the last one. They're for apps you left out of it.")
             }
 
             Section("Starting Work") {
@@ -157,6 +172,9 @@ struct Recipe: Identifiable {
     static let runNow = "Choose **Run Immediately**, turn **Notify When Run** off, and tap **Next**."
     static let blank = "Tap **Create New Shortcut** (some versions call it **New Blank Automation**), then **Add Action**."
 
+    /// The three to set up first, in order.
+    static var essentials: [Recipe] { ["every", "pause", "stop"].compactMap { id in scrolling.first { $0.id == id } } }
+
     static let scrolling: [Recipe] = [
         Recipe(id: "every", title: "Screen Time for Every App", trigger: "One automation: when any app opens",
                symbol: "apps.iphone", color: .teal,
@@ -194,7 +212,7 @@ struct Recipe: Identifiable {
                     "Search for **Pause Before Scrolling** (under Productium) and tap it. Tap **Done**.",
                 ], note: "The action brings Productium forward only when a pause is due, and stays out of the way during the 10 minutes after “Go back anyway”. If iOS asks whether Productium may open, allow it once."),
                 Part(title: "iOS 17 and 18: three actions", steps: [
-                    "Make the same automation (steps 1–6 above).",
+                    "Make the same automation as above, up to tapping **Create New Shortcut** (skip adding Pause Before Scrolling).",
                     "Add **Should I pause?** (Productium).",
                     "Add **If**. Set it to **If Result is true**.",
                     "Inside the If, add **Open URLs** and type \(AppInfo.scheme)://gap as the URL.",
@@ -202,8 +220,8 @@ struct Recipe: Identifiable {
                 ]),
                ],
                copy: ["\(AppInfo.scheme)://gap"],
-               tip: "Make one automation per app and type that app's name in the **App** field of the action. That's how Productium tells Instagram from Discord, and how it ends one session when you switch to the other. Then do “Count Scrolling Time” the same way."),
-        Recipe(id: "count", title: "Count Scrolling Time", trigger: "When those apps are closed",
+               tip: "One automation covers all your scrolling apps: in the action, tap **App** and pick **Shortcut Input** (as in Screen Time for Every App) so the pause knows which app it was."),
+        Recipe(id: "count", title: "Count Scrolling Time", trigger: "Optional: not needed with Every App",
                symbol: "timer", color: .indigo,
                why: "Tells Productium when you leave one of those apps, so it can count your minutes each day. Be aware: iOS's “Is Closed” trigger is unreliable. It fires when you switch apps from the app switcher, but it can miss going Home or locking the phone. That's why the next two recipes exist, and why a session with no clear end is counted as your usual length (marked estimated), never as the whole evening.",
                parts: [
@@ -214,7 +232,7 @@ struct Recipe: Identifiable {
                     "Search for **Closed a Distracting App** (Productium), tap it, type the app's name in **App**, then **Done**.",
                 ], note: "Without this, check-ins arrive on a timer even if you already closed the app."),
                ]),
-        Recipe(id: "other", title: "End Scrolling When You Open Another App", trigger: "When Messages, Safari, Camera… is opened",
+        Recipe(id: "other", title: "End Scrolling When You Open Another App", trigger: "Optional: not needed with Every App",
                symbol: "arrow.left.arrow.right", color: .teal,
                why: "Opening any other app proves you stopped scrolling. Productium ends the session at that moment, so “Is Closed” missing a Home or lock doesn't cost you a long, made-up session. This one matters most.",
                parts: [

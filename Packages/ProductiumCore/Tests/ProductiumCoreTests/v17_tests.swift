@@ -20,6 +20,7 @@ final class V17Tests: XCTestCase {
         XCTAssertNil(activity.current?.end)
         XCTAssertEqual(activity.last?.title, state.categories.node(CategoryTree.work)?.name)
         XCTAssertEqual(activity.schedule.map(\.title), [try XCTUnwrap(activity.last?.title), "Dinner"])
+        XCTAssertEqual(activity.planned?.map(\.title), [try XCTUnwrap(activity.last?.title), "Dinner"], "the calendar event and the plan")
         let payload = try JSONEncoder().encode(activity)
         let json = try XCTUnwrap(String(data: payload, encoding: .utf8))
         for value in ["Private", "Yesterday", "placeId", "taskId", "topics", "note"] { XCTAssertFalse(json.contains(value)) }
@@ -126,6 +127,33 @@ final class V17Tests: XCTestCase {
         let account = Accountability.day(day, asked: asked, entries: [done], items: [first, later], now: Fx.mon(22), calendar: cal)
         XCTAssertEqual(account.asked, 100)
         XCTAssertEqual(account.did, 40)
+    }
+
+    func testWorkInsideItsPlannedTimeGetsASmallBonus() {
+        let task = UUID()
+        let item = WorkItem(id: task, title: "Essay", kind: .essay, due: Fx.mon(22, plusDays: 2))
+        let session = Entry(title: "Essay", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.studying, taskId: task,
+                            source: .plan, createdAt: Fx.mon(7))
+        func score(_ from: Int, _ to: Int) -> DayScore {
+            let did = Entry(title: "Essay", start: Fx.mon(from), end: Fx.mon(to), category: CategoryTree.studying, taskId: task,
+                            source: .you, createdAt: Fx.mon(from))
+            return DayScore.make(Fx.mon(12), asked: [task: 60], entries: [session, did], items: [item], tree: CategoryTree(),
+                                 now: Fx.mon(22), calendar: cal)
+        }
+        XCTAssertEqual(score(16, 17).onPlanMinutes, 60)
+        XCTAssertEqual(score(16, 17).onPlan, DayScore.onPlanPoints)
+        XCTAssertEqual(score(19, 20).onPlanMinutes, 0)
+        XCTAssertGreaterThan(score(16, 17).score, score(19, 20).score)
+    }
+
+    func testShortenedTaskLowersTodaysAsk() {
+        let day = Fx.mon(0)
+        let item = WorkItem(title: "Application", kind: .application, due: Fx.mon(22), estimateMinutes: 60)
+        var state = AppState()
+        state.items = [item]
+        state.dayPlans[DayKeys.key(day, cal)] = [item.id: 165]
+        state.planHistory[DayKeys.key(day, cal)] = []
+        XCTAssertEqual(Accountability.asked(on: day, state: state, calendar: cal)[item.id], 78)
     }
 
     func testReleasedCapacityPullsNextWorkForwardWithinDailyCap() {

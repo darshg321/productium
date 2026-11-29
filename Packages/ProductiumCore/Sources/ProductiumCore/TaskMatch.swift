@@ -96,7 +96,11 @@ public enum TaskMatch {
             guard t.isOpen, t.id != new.id, cal.isDate(t.due, inSameDayAs: new.due) else { return false }
             let theirs = words(t.title)
             let shared = w.filter { a in theirs.contains { same(a, $0) } }.count
-            return !w.isEmpty && Double(shared) / Double(w.count) >= 0.5
+            // "ASIC reel" and "Film Icey reel" share a word but each names something the other doesn't.
+            let mineOnly = w.contains { a in !theirs.contains { same(a, $0) } }
+            let theirsOnly = theirs.contains { b in b.count >= 4 && !words(new.title).contains { same(b, $0) } }
+            let distinct = Double(shared) / Double(max(1, w.count)) < 2.0 / 3 && mineOnly && theirsOnly
+            return !w.isEmpty && !distinct && Double(shared) / Double(w.count) >= 0.5
                 || (t.source == .calendar && t.kind.isMemoryBased && new.kind.isMemoryBased
                     && (abs(t.due.timeIntervalSince(new.due)) <= 90 * 60 || (new.category != nil && new.category == t.category)))
         }

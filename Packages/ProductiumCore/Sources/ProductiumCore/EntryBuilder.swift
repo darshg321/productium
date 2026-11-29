@@ -31,7 +31,8 @@ public enum EntryBuilder {
             spans = spans.filter {
                 let start = max($0.start, night.start), stop = min($0.end, end)
                 return stop.timeIntervalSince(start) >= TimeLog.mistapSeconds && !entries.contains {
-                    $0.source == .sensor && $0.category == CategoryTree.scrolling && $0.title != "Phone"
+                    $0.source == .sensor && $0.title != "Phone"
+                        && ($0.category == CategoryTree.scrolling || $0.category.hasPrefix(CategoryTree.scrolling + "."))
                         && $0.start <= start && ($0.end ?? now) >= stop
                 }
             }

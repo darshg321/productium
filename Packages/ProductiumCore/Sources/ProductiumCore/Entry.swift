@@ -199,6 +199,12 @@ public struct DayEntry: Hashable, Identifiable, Sendable {
         return source == .plan || (source == .you && entry.createdAt < start.addingTimeInterval(-60))
     }
 
+    /// Schedule's Planned column: the plan, calendar events, series, and anything set ahead of its time.
+    public var showsAsPlanned: Bool {
+        source == .plan || source == .calendar || entry.repeats != nil || isPlannedSession
+            || (source == .you && entry.createdAt < start.addingTimeInterval(-60))
+    }
+
     /// Who wins when two cover the same minute (B.0). What you said about that specific time beats anything
     /// measured, which beats anything scheduled, which beats a sensor's guess, which beats a planned routine.
     public var rank: Int {
@@ -322,7 +328,12 @@ public enum PlanEntries {
             return (e.end ?? now) > now || replanned.contains(task)
         }
         let keep = Set(entries.map(\.id))
-        entries += new.filter { $0.start >= now && !keep.contains($0.id) }
+        // Tonight's sleep is added even once its start has passed (still up after bedtime), unless a night is logged.
+        let slept = entries.filter { $0.category == CategoryTree.sleep }
+        entries += new.filter { n in
+            !keep.contains(n.id) && (n.start >= now || n.category == CategoryTree.sleep
+                && !slept.contains { $0.start < (n.end ?? now) && n.start < ($0.end ?? now) })
+        }
     }
 }
 
