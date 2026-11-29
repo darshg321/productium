@@ -6,7 +6,7 @@
 #
 # --dev installs the latest dev build instead (Productium Dev, a separate app with its own data).
 #
-# Installs what's missing (flatpak, usbmuxd and Impactor), signs you in to your Apple ID the first time,
+# Installs what's missing and updates what's there (flatpak, usbmuxd, Impactor and pymobiledevice3), signs you in to your Apple ID the first time,
 # downloads the latest build from GitHub releases, then signs it and installs it on the phone. Wi-Fi works once the
 # phone has had one USB install from this computer (that install turns Wi-Fi installs on).
 # Run it again any time to update, or to refresh the app before its 7 days run out.
@@ -30,11 +30,11 @@ done
 
 [[ "$(uname -s)" == Linux ]] || die "this script is for Linux. on Windows or macOS, use Impactor or SideStore (see the README)"
 
-# 1. system packages: flatpak (to run Impactor) and usbmuxd (to talk to the phone over USB)
+# 1. system packages: flatpak (to run Impactor) and usbmuxd (to talk to the phone over USB), installed or updated
 install_pkgs() {
   local sudo=""; [[ $EUID -ne 0 ]] && sudo=sudo
   if command -v apt-get >/dev/null; then $sudo apt-get update && $sudo apt-get install -y "$@"
-  elif command -v dnf >/dev/null; then $sudo dnf install -y "$@"
+  elif command -v dnf >/dev/null; then $sudo dnf install -y "$@" && $sudo dnf upgrade -y "$@"
   elif command -v pacman >/dev/null; then $sudo pacman -S --needed --noconfirm "$@"
   elif command -v zypper >/dev/null; then $sudo zypper install -y "$@"
   else die "couldn't find a package manager. install these yourself and run again: $*"
@@ -47,7 +47,10 @@ command -v usbmuxd >/dev/null || [[ -x /usr/sbin/usbmuxd ]] || need+=(usbmuxd)
 command -v curl >/dev/null || need+=(curl)
 if ((${#need[@]})); then
   say "installing ${need[*]}"
-  install_pkgs "${need[@]}"
+  install_pkgs flatpak usbmuxd curl
+else
+  say "updating flatpak, usbmuxd and curl"
+  install_pkgs flatpak usbmuxd curl || echo "couldn't update them; carrying on with what's installed"
 fi
 
 # 2. Impactor, which signs the app with your Apple ID and installs it
@@ -55,6 +58,9 @@ if ! flatpak info "$APP" >/dev/null 2>&1; then
   say "installing Impactor"
   flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
   flatpak install --user -y flathub "$APP"
+else
+  say "updating Impactor"
+  flatpak update -y "$APP" || echo "couldn't update Impactor; carrying on with the installed one"
 fi
 flatpak override --user --device=all "$APP"  # let it see the phone over USB
 
@@ -71,9 +77,9 @@ if [[ "$accounts" != *@* ]]; then
 fi
 
 # pymobiledevice3 (through uv) talks to the phone over Wi-Fi, and turns Wi-Fi installs on after a USB one
-pmd3() { uvx -q pymobiledevice3 "$@" < "$TTY"; }
+pmd3() { uvx -q pymobiledevice3@latest "$@" < "$TTY"; }
 ensure_uv() {
-  command -v uvx >/dev/null && return
+  if command -v uvx >/dev/null; then uv self update -q >/dev/null 2>&1 || true; return; fi
   [[ -x "$HOME/.local/bin/uvx" ]] || { say "installing uv (for Wi-Fi installs)"; curl -LsSf https://astral.sh/uv/install.sh | sh; }
   export PATH="$HOME/.local/bin:$PATH"
 }
