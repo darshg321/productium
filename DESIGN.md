@@ -21,8 +21,8 @@ Read the migration rule below, then jump to the relevant area. The rest is refer
 ## 0. Working on this repo (rules for people and AI agents)
 
 - **Branches:** make every change on `dev` first and commit as you go (small commits, pushed to `dev` so CI compiles
-  it and builds the `dev-build` pre-release; no version change). Merge `dev` into `main` (which releases
-  `v<VERSION>.n`) only once the `dev` build is green and the change has been checked with `scripts/test`.
+  it and builds the `dev-build` pre-release; no release tag). Merge `dev` into `main` only once the `dev` build
+  is green and the change has been checked with `scripts/test`. App code changes on `main` release the next patch (§10).
 - **User data must migrate.** v1.6 (`AppState.schema = 8`) is the first version of the new line: older data is refused,
   not converted. Any change to stored data after it (AppState fields, Codable types, backups) bumps `schema`, adds a
   step to `Migrations.steps`, and extends `MigrationTests`, which decode the `state-1.6.json` fixture and check every
@@ -464,10 +464,13 @@ the Caddy site in place, validates and reloads Caddy (keeping the old site if th
 
 - `core-tests` (Linux `swift:6.2-noble`, `swift test` in the package) and `ios-compile` (macOS, XcodeGen,
   unsigned simulator build) run on every push/PR and on manual dispatch.
-- `ios-free-ipa` runs on a push to **main** or **dev** after both pass. Version = `v<VERSION>.0` if there's no
-  `v<VERSION>.*` tag, else the last patch + 1 (`VERSION` holds major.minor; bump it by hand for v1.3).
-  main: `gh release create v<x.y.z>`, marked latest, and source.json updated. dev: replaces the `dev-build` pre-release
-  (`Productium-dev.ipa`), no tag, no source.json. `MARKETING_VERSION`=version, `CURRENT_PROJECT_VERSION`=run number; `project.yml` is the free spec;
+- `ios-free-ipa` runs after both checks pass. On **main**, it releases only when `App/`, `Shared/`, `Packages/`,
+  `Widgets/`, or `project.yml` differ from the last release tag. The quoted `settings.base.MARKETING_VERSION` in
+  `project.yml` sets the major.minor (e.g. `"1.7"`). CI uses the highest patch tag in that series + 1, or starts
+  at `.0` for a new series. Change that setting only to start a new major/minor series.
+  main: creates the `v<x.y.z>` release and updates `source.json`. dev: replaces the rolling `dev-build` pre-release
+  (`Productium-dev.ipa`) without creating a version tag. CI passes the full version as `MARKETING_VERSION` and the
+  run number as `CURRENT_PROJECT_VERSION`;
   unsigned device build; the widget extension, then the app (with the HealthKit entitlement), ad-hoc signed.
   `concurrency: release-<branch>`. Local toolchain: `export PATH=$HOME/.local/swift/swift-6.2.1-RELEASE-ubuntu24.04/usr/bin:$PATH`.
 - Variable `BUNDLE_PREFIX` (currently `com.darshg321`) forms bundle ids `<prefix>.productium[.extension]`.
@@ -646,9 +649,8 @@ mood repair (Sirois & Pychyl 2013), so respond with easier entry, not pressure. 
   the app side is written but only compiles on CI. To check on the phone: the Now activity from the Lock Screen
   (including starting it from a `LiveActivityIntent` in the background) and uninstall → reinstall → restore.
 
-- v1.2 is built end to end and released as v1.2.x. Versions: `VERSION` holds major.minor, main releases
-  v<VERSION>.<n>; the `dev` branch builds a rolling `dev-build` pre-release without touching the version. Core tests green on Linux; the box evals
-  pass on Sonnet (40/40, queries 6/6, the taxonomy and insight passes). App code compiles only on CI.
+- v1.2 is built end to end and released as v1.2.x. Core tests green on Linux; the box evals pass on Sonnet
+  (40/40, queries 6/6, the taxonomy and insight passes). App code compiles only on CI.
 - **D5 Live Activity and M10 controls** are in the `ProductiumWidgets` extension (a second free App ID; no App Group,
   so the activity carries its own state). The running entry shows on the Lock Screen and in the Dynamic Island with a
   Stop button; Control Center / Action button controls: Stop tracking, Start next, Tell Productium (iOS 18). The
