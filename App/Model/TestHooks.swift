@@ -72,7 +72,7 @@ final class TestHooks {
             await settle(1)
             return "ok"
         case "tab":
-            let tabs = ["today", "schedule", "tasks", "review", "settings"]
+            let tabs = ["today", "schedule", "tasks", "group", "review", "settings"]
             guard tabs.contains(arg) else { return "error: tabs are " + tabs.joined(separator: ", ") }
             dismissSheets()
             m.deepLink = "productium://\(arg)"

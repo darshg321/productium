@@ -55,7 +55,7 @@ shot 31-alerts-answered
 dump alerts
 
 scenario leaderboard
-tab group
+open productium-dev://group
 shot 40-leaderboard
 dump leaderboard
 
