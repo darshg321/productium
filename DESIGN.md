@@ -5,6 +5,19 @@ text or screenshots); a deterministic planner places study around school, sleep 
 student's routines and capacity; and it quiets scrolling. Claude interprets language and proposes behaviour
 changes; **all scheduling is deterministic code on the phone**.
 
+## Start here for a change
+
+Read the migration rule below, then jump to the relevant area. The rest is reference, not required reading.
+
+| Changing | Start here | Verify with |
+|---|---|---|
+| Task Done / Clear / Reopen | `BoxOps.swift` (shared transition), `TaskHistory.swift`; `App/Model/task_actions.swift` for UI | `BoxOpsTests`, `TaskHistoryTests` |
+| Inbox, local phrases, approvals, Undo | `AppModel.applyBoxOps`, `QuickParse.swift`, `Box.swift`, `BoxOps.swift`, `BoxSideOps.swift` (§4) | `QuickParseTests`, `BoxOpsTests`; offline Inbox evals for prompt/tool changes |
+| Scheduling and tracked time | `Planner.swift` produces `Plan`; `PlanEntries` projects it; `Days.expand` and `TimeLog.past` read the editable timeline (§3.1, §3.4) | `PlannerTests`, `PlannerEntryTests`, `TimeLogTests` |
+| Rings, score, Review | `DayRings.swift`, `Accountability.swift`, `ReviewView.swift` (§3.4) | `DayRingsTests`, `ReviewDataTests` |
+| Stored data, exports, backups | Core `AppState.swift`, `Migrations.swift`, `Export.swift`; app `ExportService.swift` (§2, §8) | `MigrationTests`, `ExportTests` |
+| iOS permissions, UI, notifications | `App/Services`, `App/Views`, `App/Intents`; app compilation runs on CI | `ios-compile`; targeted `scripts/test` scenario if needed |
+
 ## 0. Working on this repo (rules for people and AI agents)
 
 - **Branches:** make every change on `dev` first and commit as you go (small commits, pushed to `dev` so CI compiles
@@ -77,7 +90,7 @@ Packages/ProductiumCore/   Pure Swift engine + tests. Builds and tests on Linux 
 App/                       SwiftUI app (iOS 17+, XcodeGen). Thin: views, services, intents, AppModel.
   Model/AppModel.swift     the one @Observable @MainActor model; owns AppState, calls core, persists, schedules
   Model/AppState.swift     Persistence (state.json), AboutMeStore, CallLogStore, RestorePreview
-  Model/ExportService.swift builds/restores the format-3 export (permissions, notifications, files)
+  Model/ExportService.swift builds/restores the format-5 export (permissions, notifications, files)
   Services/                ClaudeClient, HealthService, CalendarService, LocationService, MotionService,
                            NotificationService, SystemServices (AlarmScheduler, background refresh), UpdateChecker
   Intents/AppIntents.swift App Intents + `Friction` (Shortcuts-driven scroll sessions, standard defaults)
@@ -151,7 +164,7 @@ field survives. Main parts:
 | Learning | `TaskHistory.swift`, `Patterns.swift`, `InsightPass.swift`, `ChangeLog.swift`, `Avoidance.swift`, `CapacityLearner.swift`, `Personalization.swift`, `Beliefs.swift` | track record, patterns, the quiet weekly pass. |
 | Sensing | `Inference.swift`, `Places.swift`, `Motion.swift`, `Sleep.swift`, `Scrolling.swift`, `ScreenTime.swift`, `ScreenOCR.swift` (+ `ReminderMirror`, `ActivityToggle`), `HealthStatus.swift` | signals → inferences, places, Screen Time from OCR. |
 | Review | `Recap.swift` (`PlannedShare`: how much of a day is planned; `WeekRecap`: Your Week; `OCRLines`: Vision boxes to rows), `DayRings.swift`, `Ring.swift` | |
-| Support | `Models.swift`, `AppState.swift`, `Migrations.swift`, `Backup.swift`, `Export.swift`, `Telemetry.swift`, `Timeline.swift` (segments for the CSV), `TaskBoard.swift`, `Agenda.swift`, `Util.swift`, `ProductiumServer.swift` (the server address, moved addresses) | |
+| Support | `Models.swift`, `AppState.swift`, `Migrations.swift`, `Backup.swift`, `Export.swift`, `Telemetry.swift`, `Timeline.swift` (segments for the CSV), `TaskBoard.swift`, `Util.swift`, `ProductiumServer.swift` (the server address, moved addresses) | |
 
 ### 3.1 Planner (`Planner.swift`)
 
@@ -313,7 +326,8 @@ on school mornings) + bedtime / leave / missed start; the reconciler diffs with 
   makes it yours; one in the future is still a planned session (`DayEntry.isPlannedSession`) until it's tracked. v1.6:
   `entry.start` named like an open task starts the task (`TaskMatch`: stems, typos); `task.add` that repeats an open
   task due the same day is added to it (`TaskMatch.twin`, "Added to Data Test"); task work is filed under Work ›
-  Studying › subject (`CategoryTree.studyNode`); "dinner" is a setting (routines.dinnerTime). `BoxApplier.risk` holds (never refuses) removing a whole series, ≥1 h of your own logged time, or
+  Studying › subject (`CategoryTree.studyNode`); "dinner" is a setting (routines.dinnerTime). Manual task entry
+  keeps an exact title/due-day check; inferred tasks use `TaskMatch.twin`. `BoxApplier.risk` holds (never refuses) removing a whole series, ≥1 h of your own logged time, or
   a new alarm: one Approve / Decline (`AppState.approvals`). Receipts are day by day; Undo restores the snapshot.
 - Queries (F): `TimeQuery` run on the phone; `{q1.total}` etc. filled by code; `ChartCard`; Pin to Review re-runs live.
 - Evals (`scripts/inbox-eval/run.sh`): `--v12` 40 cases (14 real prompts + everyday, A1–A3, nouns, warnings, K1
@@ -401,7 +415,8 @@ feedback), `aboutMe`,
 represented, base64, includes `drafts/` and `last-ai-error.txt`), pending/delivered notifications, permission
 statuses, device info, server snapshots. `ExportFiles.keep` decides which files go in and come back (relative paths
 only; never Library, Backups/, an absolute path or a `state-*.json` copy). `RestoreDefaults.skipped` are defaults
-about this install (`location.askedAlways`, the alarms ledger, a run in progress) that a restore never copies. Nothing is pruned before export. API key excluded. A test checks every
+about this install (`location.askedAlways`, the alarms ledger, a run in progress) that a restore never copies. Only
+telemetry is trimmed in the exported state (to seven days). API key excluded. A test checks every
 `AppState` property is exported (`ExportTests.populated()` must set any new field) and that round-trip is
 identical except `exportedAt`. Restore previews, then replaces (saving `state-before-restore.json`, which exports
 leave out).
@@ -594,7 +609,7 @@ mood repair (Sirois & Pychyl 2013), so respond with easier entry, not pressure. 
   1.6.0 builds point at the Tailscale address (tailnet only now) and the old Worker: update them. The rest of the v1.7
   work is in `v1.7_plan.md`.
 
-- v1.6 (on `dev`, not yet built on CI or the phone): the clean baseline (schema 8, format 5, older refused, a 1.5
+- v1.6: the clean baseline (schema 8, format 5, older refused, a 1.5
   state.json set aside), the Schedule / task fixes above, Pause, Unfocused / Focused, setup problems on Today
   (`SetupProblems`: Location not Always, notifications off, "App" from the automation; Fix · Not Now, once a day) and
   permissions asked again at launch and after a restore (`checkPermissions`), swipeable queues (`PeekStack` onLeft /

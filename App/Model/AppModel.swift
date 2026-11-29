@@ -285,10 +285,6 @@ final class AppModel {
         await refreshLeaderboards()
     }
 
-    /// The timetable as `Commitment`s, for the readers that haven't moved to entries yet (marker parsing, place offers,
-    /// motion routine learning, calendar twins). Entries are the source of truth.
-    var legacyCommitments: [Commitment] { Timetable.commitments(from: state.entries, tree: state.categories, calendar: cal) }
-
     /// The log as instants (starts and ends) over the last `days` days, for the estimators that work on instants.
     func recentCheckIns(days: Int = 21) -> [CheckIn] {
         let now = Date()
@@ -465,6 +461,10 @@ final class AppModel {
         resumedEnds = nil
         log(.intent, "stop", ["source": source])
         applyUI([BoxOp(.entry, .stop)], what: "stop (\(source))", quiet: true)
+        stoppedTracking(r)
+    }
+
+    func stoppedTracking(_ r: Entry) {
         Haptics.stop()
         askFocusIfAway()
         // I: a work session that just ended gets its moment (minutes, or a new focus-hour milestone).
@@ -629,54 +629,10 @@ final class AppModel {
         followUp(new: item)
     }
 
-    /// Undo Done or Clear: the task is open again and its ending is no longer in the track record.
-    func reopen(_ id: UUID) {
-        guard let i = state.items.firstIndex(where: { $0.id == id }), state.items[i].state != .open else { return }
-        state.items[i].state = .open
-        state.items[i].doneAt = nil
-        state.taskHistory.records.removeAll { $0.id == id }
-        log(.log, "task_reopened", ["title": state.items[i].title])
-        if let p = state.items[i].parentId, let j = state.items.firstIndex(where: { $0.id == p }) {
-            state.items[j].isDone = false
-            state.items[j].doneAt = nil
-        }
-        replan()
-    }
-
     func update(_ item: WorkItem) {
         guard let i = state.items.firstIndex(where: { $0.id == item.id }) else { return }
         state.items[i] = item
         replan()
-    }
-
-    func complete(_ id: UUID) {
-        guard let i = state.items.firstIndex(where: { $0.id == id }), !state.items[i].isDone else { return }
-        if running?.taskId == id {
-            applyUI([BoxOp(.entry, .stop)], what: "stop (done)", quiet: true)
-            askFocusIfAway()
-        }
-        clearPlannedSessions(of: id)
-        state.items[i].isDone = true
-        state.items[i].doneAt = Date()
-        let it = state.items[i]
-        state.taskHistory.add(TaskHistory.record(it, cleared: false, entries: state.entries, now: Date(), calendar: cal))
-        let stepsLeft = it.parentId.map { p in state.items.filter { $0.parentId == p && $0.isOpen }.count } ?? 0
-        let daysEarly = max(0, cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: it.due)).day ?? 0)
-        celebrate(.itemDone(title: it.title, isStep: it.parentId != nil, stepsLeft: stepsLeft, daysEarly: daysEarly))
-        if it.completedMinutes >= 10 {
-            state.learned.recordCompletion(kind: it.kind, estimated: it.estimateMinutes, actual: it.completedMinutes)
-        }
-        if let p = it.parentId, !state.items.contains(where: { $0.parentId == p && $0.isOpen }) { complete(p) }
-        toast = "Done: \(it.title)"
-        toastUndo = id
-        replan()
-    }
-
-    /// B5 / v1.6 A6: a finished task's Schedule is what you did: every untracked session of it (past and future,
-    /// planned or put at a time) goes, the sessions you tracked stay.
-    func clearPlannedSessions(of id: UUID) {
-        Sessions.clearPlanned(of: id, in: &state.entries)
-        state.plan.blocks.removeAll { $0.itemId == id }
     }
 
     /// B4: it needs more time than planned (+15 / +30 min), or the rest waits until tomorrow.
@@ -1168,28 +1124,59 @@ final class AppModel {
             + "notifications \(p.nudges.level.rawValue)"
     }
 
-    func boxState(entries: [Entry]) -> BoxState {
-        var b = BoxState(entries: entries.filter { $0.source != .plan }, rules: state.rules, items: state.items, categories: state.categories,
-                         dayRules: state.dayRules, sleepFloorMinutes: state.prefs.sleepFloorMinutes)
-        b.planned = entries.filter { $0.source == .plan }
+    private var boxState: BoxState {
+        var b = BoxState(entries: state.entries.filter { $0.source != .plan }, rules: state.rules, items: state.items,
+                         categories: state.categories, dayRules: state.dayRules, sleepFloorMinutes: state.prefs.sleepFloorMinutes)
+        b.planned = state.entries.filter { $0.source == .plan }
+        b.taskHistory = state.taskHistory
+        b.learned = state.learned
         b.goals = state.goals
         b.places = state.placeBook
         if let v = state.visits.last, v.departure == nil { b.here = v }
         return b
     }
 
-    /// Writes the box's changes back. Plan entries it didn't touch stay as they were (a replan renews them); one it
-    /// edited is yours now.
-    func absorb(_ b: BoxState, plan _: [Entry]) {
-        let reopened = Set(b.items.filter { $0.isOpen }.map(\.id)).subtracting(state.items.filter(\.isOpen).map(\.id))
-        state.taskHistory.records.removeAll { reopened.contains($0.id) }
+    private func absorb(_ b: BoxState) {
+        if state.items != b.items {
+            let previous = Dictionary(state.items.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
+            let closed = Set(b.items.filter { !$0.isOpen && previous[$0.id] != $0.state }.map(\.id))
+            if !closed.isEmpty { state.plan.blocks.removeAll { $0.itemId.map(closed.contains) ?? false } }
+        }
         state.entries = b.entries + b.planned
+        state.taskHistory = b.taskHistory
+        state.learned = b.learned
         state.goals = b.goals
         state.placeBook = b.places
         state.items = b.items
         state.rules = b.rules
         state.categories = b.categories
         state.dayRules = b.dayRules
+    }
+
+    func applyBoxOps(_ ops: [BoxOp], now: Date, approved: Bool = false) -> BoxReceipt {
+        let (box, side) = BoxSideOps.split(ops)
+        var bs = boxState
+        let entriesBefore = bs.entries
+        let runningBefore = TimeLog.running(entriesBefore)
+        var receipt = BoxApplier.apply(box, to: &bs, now: now, calendar: cal, approved: approved)
+        if !box.isEmpty { absorb(bs) }
+        if !side.isEmpty {
+            var me = aboutMe
+            let result = BoxSideOps.apply(side, to: &state, aboutMe: &me, now: now, calendar: cal)
+            receipt.lines += result.lines
+            receipt.problems += result.problems
+            if me != aboutMe { aboutMe = me }
+        }
+        if bs.entries != entriesBefore {
+            if runningBefore?.id != running?.id { resumedEnds = nil }
+            afterLogChange()
+        }
+        return receipt
+    }
+
+    private func snapshotSide() -> SideSnapshot {
+        SideSnapshot(moods: state.moods, screen: state.screen, screenAverages: state.screenAverages,
+                     scrollingApps: state.scrollingApps, prefs: state.prefs, policy: state.policy, aboutMe: aboutMe)
     }
 
     @discardableResult
@@ -1199,9 +1186,8 @@ final class AppModel {
         busy.insert("dump")
         defer { busy.remove("dump") }
         let now = Date()
-        let plan = state.entries.filter { $0.source == .plan }
-        let mine = state.entries.filter { $0.source != .plan }
-        let context = BoxContext.make(BoxContextInput(now: now, calendar: cal, state: boxState(entries: state.entries), planned: plan,
+        let bs = boxState
+        let context = BoxContext.make(BoxContextInput(now: now, calendar: cal, state: bs, planned: bs.planned,
                                                       aboutMe: aboutMe.markdown, settings: settingsLine))
         let route = AIFeature.box.route
         let (req, content) = BoxTurn.request(state.conversation, context: context, text: text, images: images,
@@ -1212,18 +1198,11 @@ final class AppModel {
             let turnId = UUID()
             let callId = callLog.calls.last { $0.feature == .box && $0.ok }?.id
             clearUndo()
-            let side = SideSnapshot(moods: state.moods, screen: state.screen, screenAverages: state.screenAverages,
-                                    scrollingApps: state.scrollingApps, prefs: state.prefs, policy: state.policy, aboutMe: aboutMe)
+            let side = snapshotSide()
             let itemsBefore = state.items
-            let beforeIds = Set(state.items.map(\.id))
-            let ops = BoxSideOps.split(result.ops)
-            var bs = boxState(entries: state.entries)
-            var receipt = BoxApplier.apply(ops.box, to: &bs, now: now, calendar: cal)
-            absorb(bs, plan: plan)
+            let beforeIds = Set(itemsBefore.map(\.id))
+            var receipt = applyBoxOps(result.ops, now: now)
             var me = aboutMe
-            let sideResult = BoxSideOps.apply(ops.side, to: &state, aboutMe: &me, now: now, calendar: cal)
-            receipt.lines += sideResult.lines
-            receipt.problems += sideResult.problems
             for f in result.facts {
                 switch me.apply(f, by: .box, now: now) {
                 case .success(let line): if line.hasPrefix("Noted") { receipt.lines.append(line) }
@@ -1242,7 +1221,7 @@ final class AppModel {
                 receipt.problems += results.flatMap(\.problems)
             }
             // H2: the facts for a kind they usually drop are the app's own numbers.
-            let added = state.items.filter { !itemsBefore.map(\.id).contains($0.id) }
+            let added = state.items.filter { !beforeIds.contains($0.id) }
             if let note = state.taskHistory.note(for: added, reply: reply) { reply += (reply.isEmpty ? "" : " ") + note }
             if reply.isEmpty {
                 reply = receipt.lines.isEmpty && receipt.held.isEmpty ? "I couldn't find anything to change in that. Try saying it another way." : "Done."
@@ -1340,17 +1319,8 @@ final class AppModel {
     func applyQuick(_ q: QuickParsed, text: String) -> BoxReceipt {
         let now = Date()
         clearUndo()
-        let side = SideSnapshot(moods: state.moods, screen: state.screen, screenAverages: state.screenAverages,
-                                scrollingApps: state.scrollingApps, prefs: state.prefs, policy: state.policy, aboutMe: aboutMe)
-        let ops = BoxSideOps.split(q.ops)
-        let plan = state.entries.filter { $0.source == .plan }
-        var bs = boxState(entries: state.entries)
-        var receipt = BoxApplier.apply(ops.box, to: &bs, now: now, calendar: cal)
-        absorb(bs, plan: plan)
-        var me = aboutMe
-        let sr = BoxSideOps.apply(ops.side, to: &state, aboutMe: &me, now: now, calendar: cal)
-        receipt.lines += sr.lines
-        receipt.problems += sr.problems
+        let side = snapshotSide()
+        let receipt = applyBoxOps(q.ops, now: now)
         if q.kind == .mood, let m = q.ops.first?.fields.mood, state.integrations.health { HealthService.shared.logStateOfMind(m) }
         let turnId = UUID()
         let reply = receipt.problems.isEmpty ? (receipt.lines.last ?? "Done.") : receipt.problems.joined(separator: " ")
@@ -1362,7 +1332,6 @@ final class AppModel {
         undoTurnId = turnId
         undoReceipt = receipt
         undoSide = side
-        afterLogChange()
         replan()
         return receipt
     }
@@ -1436,11 +1405,7 @@ final class AppModel {
     func approve(_ id: UUID) {
         guard let a = state.approvals.first(where: { $0.id == id }) else { return }
         state.approvals.removeAll { $0.id == id }
-        let now = Date()
-        let plan = state.entries.filter { $0.source == .plan }
-        var bs = boxState(entries: state.entries)
-        let receipt = BoxApplier.apply(a.ops, to: &bs, now: now, calendar: cal, approved: true)
-        absorb(bs, plan: plan)
+        let receipt = applyBoxOps(a.ops, now: Date(), approved: true)
         if a.addsAlarm {
             if !state.integrations.alarms {
                 state.integrations.alarms = true
@@ -1463,10 +1428,9 @@ final class AppModel {
 
     func undo() {
         guard let receipt = undoReceipt, let id = undoTurnId else { return }
-        let plan = state.entries.filter { $0.source == .plan }
-        var bs = boxState(entries: state.entries)
+        var bs = boxState
         BoxApplier.undo(receipt, in: &bs)
-        absorb(bs, plan: plan)
+        absorb(bs)
         if let s = undoSide {
             state.moods = s.moods; state.screen = s.screen; state.screenAverages = s.screenAverages
             state.scrollingApps = s.scrollingApps; state.prefs = s.prefs; state.policy = s.policy

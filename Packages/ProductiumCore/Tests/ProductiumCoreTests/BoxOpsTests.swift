@@ -32,6 +32,55 @@ final class BoxOpsTests: XCTestCase {
         BoxApplier.apply(ops, to: &s, now: at ?? now, calendar: cal, approved: approved)
     }
 
+    func testDoneClosesLastStepAndParentAndUndoRestoresBoth() {
+        let parent = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(21))
+        let step = WorkItem(title: "Draft", kind: .essay, due: Fx.mon(20), completedMinutes: 20, parentId: parent.id)
+        let running = Entry(title: step.title, start: Fx.mon(17, 40), end: nil, category: CategoryTree.studying,
+                            taskId: step.id, source: .you, createdAt: Fx.mon(17, 40))
+        let plan = Entry(title: step.title, start: Fx.mon(19), end: Fx.mon(19, 30), category: CategoryTree.studying,
+                         taskId: step.id, source: .plan, createdAt: Fx.mon(8))
+        let done = BoxOp(.task, .done, ref: Ref.task(step.id))
+        for approved in [false, true] {
+            var s = BoxState(entries: [running], items: [parent, step])
+            s.planned = [plan]
+            let r = apply([done], &s, approved: approved)
+            XCTAssertTrue(r.problems.isEmpty)
+            XCTAssertTrue(s.items.allSatisfy(\.isDone))
+            XCTAssertEqual(Set(s.taskHistory.records.map(\.id)), Set([step.id, parent.id]))
+            XCTAssertEqual(s.entries.first?.end, now)
+            XCTAssertTrue(s.planned.isEmpty)
+            XCTAssertEqual(s.learned.estimateRatio[step.kind.rawValue]?.weight, LearnedModel.priorWeight + 1)
+            _ = apply([done], &s, approved: approved)
+            XCTAssertEqual(s.learned.estimateRatio[step.kind.rawValue]?.weight, LearnedModel.priorWeight + 1)
+            BoxApplier.undo(r, in: &s)
+            XCTAssertEqual(Set(s.items), Set([parent, step]))
+            XCTAssertEqual(s.entries, [running])
+            XCTAssertEqual(s.planned, [plan])
+            XCTAssertTrue(s.taskHistory.records.isEmpty)
+            XCTAssertTrue(s.learned.estimateRatio.isEmpty)
+        }
+    }
+
+    func testDroppingStopsWorkAndReopeningRemovesHistory() {
+        let item = WorkItem(title: "Draft", kind: .essay, due: Fx.mon(20))
+        let running = Entry(title: item.title, start: Fx.mon(17, 40), end: nil, category: CategoryTree.studying,
+                            taskId: item.id, source: .you, createdAt: Fx.mon(17, 40))
+        var s = BoxState(entries: [running], items: [item])
+        let ref = Ref.task(item.id)
+        _ = apply([BoxOp(.task, .drop, ref: ref, BoxFields(note: "No longer needed"))], &s)
+        XCTAssertEqual(s.items.first?.state, .dropped)
+        XCTAssertEqual(s.entries.first?.end, now)
+        XCTAssertEqual(s.taskHistory.records.first?.outcome, .partly)
+        XCTAssertEqual(s.taskHistory.records.first?.why, "No longer needed")
+
+        let r = apply([BoxOp(.task, .change, ref: ref, BoxFields(text: "reopen"))], &s)
+        XCTAssertEqual(s.items, [item])
+        XCTAssertTrue(s.taskHistory.records.isEmpty)
+        BoxApplier.undo(r, in: &s)
+        XCTAssertEqual(s.items.first?.state, .dropped)
+        XCTAssertEqual(s.taskHistory.records.first?.why, "No longer needed")
+    }
+
     func testLogPastTimeIntoANewLeaf() {
         var s = BoxState()
         let r = apply([BoxOp(.entry, .add, BoxFields(title: "Volleyball", start: "15:00", end: "17:00",

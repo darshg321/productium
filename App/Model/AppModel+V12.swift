@@ -13,13 +13,9 @@ extension AppModel {
     /// A tap or swipe: applied as the box would (approved, since you did it), logged, replanned. No conversation turn.
     @discardableResult
     func applyUI(_ ops: [BoxOp], what: String, quiet: Bool = false) -> BoxReceipt {
-        let now = Date()
-        var bs = boxState(entries: state.entries)
-        let r = BoxApplier.apply(ops, to: &bs, now: now, calendar: cal, approved: true)
-        absorb(bs, plan: [])
+        let r = applyBoxOps(ops, now: Date(), approved: true)
         log(.log, "ui", ["what": what, "lines": r.lines.joined(separator: " | "), "problems": r.problems.joined(separator: " | ")])
         if !quiet { if let p = r.problems.first { toast = p } else if let l = r.lines.last { toast = l } }
-        afterLogChange()
         replan()
         return r
     }
@@ -105,20 +101,6 @@ extension AppModel {
     func startTask(_ item: WorkItem) {
         applyUI([BoxOp(.task, .start, ref: Ref.task(item.id))], what: "start task", quiet: true)
         Haptics.start()
-    }
-
-    /// Clear = "not doing this": counts as dropped (or partly), with an optional why (H5). Delete is `delete(_:)`.
-    func clear(_ id: UUID, why: String?) {
-        guard let i = state.items.firstIndex(where: { $0.id == id }) else { return }
-        state.items[i].state = .dropped
-        state.items[i].doneAt = Date()
-        clearPlannedSessions(of: id)
-        state.taskHistory.add(TaskHistory.record(state.items[i], cleared: true, why: why, entries: state.entries, now: Date(), calendar: cal))
-        if running?.taskId == id { stopRunning(source: "clear") }
-        log(.log, "task_cleared", ["title": state.items[i].title, "why": why ?? ""])
-        toast = "Cleared. It's counted, so Productium learns from it."
-        toastUndo = id
-        replan()
     }
 
     /// What the track record says about a task like this (H2), for its sheet and the add-task reply.

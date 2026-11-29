@@ -26,9 +26,12 @@ final class PlannerEntryTests: XCTestCase {
     func testSchoolDayComesFromEntries() {
         var tt = timetable
         tt[0].marks["2026-11-17"] = .skipped
-        let plan = Planner.plan(input(now: Fx.mon(5), items: [], entries: tt))
+        let inputs = input(now: Fx.mon(5), items: [], entries: tt)
+        let plan = Planner.plan(inputs)
         let tue = plan.wakePlans.first { cal.isDate($0.day, inSameDayAs: Fx.mon(0, plusDays: 1)) }
         let wed = plan.wakePlans.first { cal.isDate($0.day, inSameDayAs: Fx.mon(0, plusDays: 2)) }
+        XCTAssertEqual(Planner.wakePlan(for: Fx.mon(0, plusDays: 1), input: inputs).wake, tue?.wake)
+        XCTAssertNil(Planner.wakePlan(for: Fx.mon(0, plusDays: 1), input: inputs).leaveBy)
         XCTAssertNotNil(tue?.wake); XCTAssertNotNil(wed?.wake)
         XCTAssertGreaterThan(tue!.wake.timeIntervalSince(cal.startOfDay(for: tue!.day)),
                              wed!.wake.timeIntervalSince(cal.startOfDay(for: wed!.day)), "a skipped school day sleeps in")
