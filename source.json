@@ -17,20 +17,20 @@
       "category": "productivity",
       "versions": [
         {
-          "version": "1.7.2",
-          "buildVersion": "77",
-          "date": "2026-11-29T05:08:34Z",
-          "localizedDescription": "See https://github.com/darshg321/productium/releases/tag/v1.7.2",
+          "version": "1.7.3",
+          "buildVersion": "80",
+          "date": "2026-11-29T15:55:20Z",
+          "localizedDescription": "See https://github.com/darshg321/productium/releases/tag/v1.7.3",
           "downloadURL": "https://github.com/darshg321/productium/releases/latest/download/Productium-free.ipa",
-          "size": 5874015,
+          "size": 5921892,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.7.2",
-      "versionDate": "2026-11-29T05:08:34Z",
-      "versionDescription": "See https://github.com/darshg321/productium/releases/tag/v1.7.2",
+      "version": "1.7.3",
+      "versionDate": "2026-11-29T15:55:20Z",
+      "versionDescription": "See https://github.com/darshg321/productium/releases/tag/v1.7.3",
       "downloadURL": "https://github.com/darshg321/productium/releases/latest/download/Productium-free.ipa",
-      "size": 5874015,
+      "size": 5921892,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
