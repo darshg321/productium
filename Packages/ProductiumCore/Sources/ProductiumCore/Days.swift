@@ -9,21 +9,28 @@ public enum Days {
     /// Skipped occurrences are left out unless `includeSkipped` (the entry sheet and receipts show them).
     public static func expand(_ entries: [Entry], in range: DateInterval, now: Date, book: DayRuleBook = DayRuleBook(),
                               calendar cal: Calendar, includeSkipped: Bool = false,
-                              evaluator: DayRuleEvaluator? = nil) -> [DayEntry] {
+                              evaluator: DayRuleEvaluator? = nil, keepWorkedPlans: Bool = false,
+                              replaceAssumedRoutines: Bool = true) -> [DayEntry] {
         let ev = evaluator ?? DayRuleEvaluator(book: book, calendar: cal)
         var out: [DayEntry] = []
         for e in entries {
             if let r = e.repeats {
                 out += occurrences(of: e, r, in: range, ev: ev, includeSkipped: includeSkipped)
             } else {
-                let mark = e.marks[DayKeys.key(e.start, cal)]
+                let end = max(e.start, e.end ?? now)
+                guard e.start < range.end, end > e.start ? end > range.start : e.start >= range.start else { continue }
+                let mark = e.marks.isEmpty ? nil : e.marks[DayKeys.key(e.start, cal)]
                 if mark == .skipped && !includeSkipped { continue }
-                let d = DayEntry(entry: e, occurrence: nil, start: e.start, end: max(e.start, e.end ?? now),
-                                 running: e.end == nil, mark: mark)
-                if overlaps(d, range) { out.append(d) }
+                out.append(DayEntry(entry: e, occurrence: nil, start: e.start, end: end,
+                                    running: e.end == nil, mark: mark))
             }
         }
-        return superseding(out, now: now).sorted { ($0.start, $0.end, $0.id) < ($1.start, $1.end, $1.id) }
+        let nearbySleep = entries.filter { e in
+            e.category == CategoryTree.sleep && e.repeats == nil && e.start < range.end.addingTimeInterval(16 * 3600)
+                && (e.end ?? .distantPast) > range.start.addingTimeInterval(-16 * 3600)
+        }
+        return superseding(out, sleep: nearbySleep, now: now, calendar: cal, keepWorkedPlans: keepWorkedPlans,
+                          replaceAssumedRoutines: replaceAssumedRoutines).sorted { ($0.start, $0.end, $0.id) < ($1.start, $1.end, $1.id) }
     }
 
     /// How far apart a tracked trip or routine and the planned one can start and still be the same thing.
@@ -34,27 +41,45 @@ public enum Days {
     /// as the same), overlapping or starting within `supersedeMinutes`. v1.6: the same for one you said ahead ("dinner
     /// at 7:30"); a past planned task session with tracked time over it (A1); and a finished planned Sleep under a
     /// measured night (A5).
-    static func superseding(_ occ: [DayEntry], now: Date) -> [DayEntry] {
+    static func superseding(_ occ: [DayEntry], sleep: [Entry], now: Date, calendar cal: Calendar, keepWorkedPlans: Bool,
+                            replaceAssumedRoutines: Bool) -> [DayEntry] {
         let told = occ.filter { $0.source == .you && !$0.assumed && !$0.isPlannedSession && ($0.running || $0.end.timeIntervalSince($0.start) >= 180) }
-        let nights = occ.filter { ($0.source == .health || $0.source == .sensor) && $0.category == CategoryTree.sleep }
-        guard !told.isEmpty || !nights.isEmpty else { return occ }
+        let measured = sleep.compactMap { e -> DateInterval? in
+            guard let end = e.end, end <= now, end.timeIntervalSince(e.start) >= 3 * 3600, e.title.plainKey != "nap",
+                  e.marks[DayKeys.key(e.start, cal)] != .skipped else { return nil }
+            if e.source == .health || e.source == .sensor || (e.source == .you && e.createdAt >= e.start.addingTimeInterval(-60)) {
+                return DateInterval(start: e.start, end: end)
+            }
+            return nil
+        }
+        let wakeDays = Set(measured.map { cal.startOfDay(for: $0.end) })
+        func measuredOn(_ day: Date) -> Bool { wakeDays.contains(cal.startOfDay(for: day)) }
+        let commutes = occ.filter { $0.source == .sensor && $0.title == "Commute" && $0.category == CategoryTree.travel }
+        guard !told.isEmpty || !measured.isEmpty || !commutes.isEmpty else { return occ }
         func root(_ c: CategoryID) -> Substring { c.split(separator: ".").first ?? Substring(c) }
         func same(_ a: CategoryID, _ b: CategoryID) -> Bool {
             a == b || (root(a) == root(CategoryTree.travel) && root(b) == root(CategoryTree.travel))
         }
         func overlap(_ a: DayEntry, _ b: DayEntry) -> TimeInterval { max(0, min(a.end, b.end).timeIntervalSince(max(a.start, b.start))) }
         return occ.filter { a in
-            if a.isPlannedSession && a.end <= now {
+            if !keepWorkedPlans && a.isPlannedSession && a.end <= now {
                 let len = a.end.timeIntervalSince(a.start)
                 return !told.contains { overlap($0, a) >= min(600, len / 2) }
             }
-            if a.source == .plan && a.category == CategoryTree.sleep && a.end <= now {
-                return !nights.contains { overlap($0, a) >= 1800 }
+            if a.source == .plan && a.category == CategoryTree.sleep { return !measuredOn(a.end) }
+            if replaceAssumedRoutines, a.source == .plan {
+                if a.category == CategoryTree.gettingReady, measuredOn(a.start) { return false }
+                if a.category == CategoryTree.windDown, sleep.contains(where: { planned in
+                    planned.source == .plan && abs(planned.start.timeIntervalSince(a.end)) <= 45 * 60
+                        && (planned.end.map(measuredOn) ?? false)
+                }) { return false }
             }
             guard a.assumed, a.source == .plan || a.source == .you,
                   a.taskId == nil, ["travel", "essentials"].contains(root(a.category)),
                   a.category != CategoryTree.transition else { return true }
             let near = Double(supersedeMinutes) * 60
+            if a.source == .plan, root(a.category) == root(CategoryTree.travel),
+               commutes.contains(where: { overlap($0, a) > 0 || abs($0.start.timeIntervalSince(a.start)) <= near }) { return false }
             return !told.contains { t in
                 t.entry.id != a.entry.id && same(t.category, a.category)
                     && ((t.start < a.end && t.end > a.start) || abs(t.start.timeIntervalSince(a.start)) <= near)

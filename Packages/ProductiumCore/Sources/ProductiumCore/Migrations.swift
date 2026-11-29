@@ -13,7 +13,42 @@ public enum Migrations {
         var run: (inout AppState, Date) -> Void
     }
 
-    static let steps: [Step] = []
+    static let steps: [Step] = [Step(from: 8) { state, _ in
+        let duplicate = "free2"
+        func repair(_ tree: inout CategoryTree) {
+            guard let node = tree.node(duplicate), node.parentId == nil, node.name.plainKey == "free",
+                  let free = tree.node(CategoryTree.free) else { return }
+            for i in tree.nodes.indices where tree.nodes[i].parentId == duplicate {
+                tree.nodes[i].parentId = free.id
+                tree.nodes[i].group = free.group
+            }
+            tree.nodes.removeAll { $0.id == duplicate }
+        }
+        guard state.categories.node(duplicate)?.name.plainKey == "free" else { return }
+        repair(&state.categories)
+        for i in state.entries.indices where state.entries[i].category == duplicate { state.entries[i].category = CategoryTree.free }
+        for i in state.items.indices where state.items[i].category == duplicate { state.items[i].category = CategoryTree.free }
+        for i in state.quickStarts.buttons.indices where state.quickStarts.buttons[i].category == duplicate {
+            state.quickStarts.buttons[i].category = CategoryTree.free
+        }
+        state.categoryRules.remap(duplicate, to: CategoryTree.free)
+        let protected = state.categories.children(CategoryTree.free).filter(\.yours)
+        for i in state.taxonomy.runs.indices {
+            repair(&state.taxonomy.runs[i].treeBefore)
+            if !state.taxonomy.runs[i].reverted {
+                let run = state.taxonomy.runs[i]
+                for j in state.entries.indices where state.entries[j].category == CategoryTree.messaging && !state.entries[j].filedByYou {
+                    guard let from = run.remapped[state.entries[j].id], from != CategoryTree.other,
+                          let old = run.treeBefore.node(from), old.parentId == CategoryTree.free,
+                          let restored = protected.first(where: { $0.name.plainKey == old.name.plainKey }) else { continue }
+                    state.entries[j].category = restored.id
+                }
+            }
+            for (id, category) in state.taxonomy.runs[i].remapped where category == duplicate {
+                state.taxonomy.runs[i].remapped[id] = CategoryTree.free
+            }
+        }
+    }]
 
     /// The schema stored data was written with (0: unreadable), read without decoding the rest.
     public static func storedSchema(_ data: Data) -> Int {

@@ -3,7 +3,7 @@ import Foundation
 /// v1.6 E3 / F1: something that's on but isn't working (a permission iOS took away or never gave after a reinstall,
 /// an automation sending "App"). Today shows them first in Heads Up, once a day each, with a way to fix it.
 public struct SetupProblem: Hashable, Identifiable, Sendable {
-    public enum Fix: String, Sendable { case settings, shortcutsGuide, health }
+    public enum Fix: String, Sendable { case settings, shortcutsGuide, health, backupFolder }
     public var id: String
     public var title: String
     public var message: String
@@ -16,6 +16,7 @@ public struct SetupProblem: Hashable, Identifiable, Sendable {
 
 public enum SetupProblems {
     public struct Input: Sendable {
+        public var localBackupsOnly = false
         public var locationWanted = false
         /// iOS's answer: "always", "whenInUse", "denied", "notDetermined".
         public var location = "notDetermined"
@@ -32,13 +33,18 @@ public enum SetupProblems {
 
     public static func find(_ x: Input) -> [SetupProblem] {
         var out: [SetupProblem] = []
+        if x.localBackupsOnly {
+            out.append(SetupProblem(id: "backups", title: "Backups Are Deleted If You Uninstall",
+                                    message: "Your backup files are inside Productium. Pick a folder in iCloud Drive to keep them after an uninstall.",
+                                    fix: .backupFolder, fixTitle: "Fix"))
+        }
         if x.locationWanted && x.location == "denied" {
             out.append(SetupProblem(id: "location", title: "Location Is Off",
                                     message: "Places, leave reminders and arriving home need Location set to Always.",
                                     fix: .settings, fixTitle: "Open Settings"))
         } else if x.locationWanted && x.location == "whenInUse" {
             out.append(SetupProblem(id: "location", title: "Location Is While Using",
-                                    message: "Places like school and leave reminders need Always. In Settings, tap Location → Always.",
+                                    message: "School, walks and leaving home can't be detected in the background. In Settings, tap Location → Always.",
                                     fix: .settings, fixTitle: "Open Settings"))
         }
         if x.notificationsWanted && x.notificationsDenied {

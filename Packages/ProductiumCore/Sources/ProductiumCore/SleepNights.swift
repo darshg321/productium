@@ -35,6 +35,23 @@ public struct BuiltNight: Hashable, Sendable {
 }
 
 public enum SleepNights {
+    public static func measured(_ entries: [Entry], wakingIn range: DateInterval, now: Date,
+                                calendar cal: Calendar) -> [DateInterval] {
+        var nights: [Date: DayEntry] = [:]
+        for e in entries {
+            guard e.repeats == nil, e.category == CategoryTree.sleep, e.source != .plan, e.source != .calendar,
+                  e.title.plainKey != "nap", let end = e.end, end <= now, end >= range.start, end < range.end,
+                  end.timeIntervalSince(e.start) >= 3 * 3600 else { continue }
+            let mark = e.marks[DayKeys.key(e.start, cal)]
+            guard mark != .skipped else { continue }
+            let day = cal.startOfDay(for: end)
+            let candidate = DayEntry(entry: e, occurrence: nil, start: e.start, end: end, running: false, mark: mark)
+            if let previous = nights[day], !TimeLog.beats(previous, candidate) { continue }
+            nights[day] = candidate
+        }
+        return nights.sorted { $0.key < $1.key }.map { DateInterval(start: $0.value.start, end: $0.value.end) }
+    }
+
     /// Samples further apart than this are separate sleeps.
     static let joinGap: TimeInterval = 60 * 60
     static let minNap: TimeInterval = 20 * 60

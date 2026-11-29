@@ -6,7 +6,7 @@ import ProductiumCore
 /// file. It writes `Documents/test/commands.txt`; the app picks it up within a second, runs it line by line, and writes
 /// `Documents/test/results.txt` (ending in `DONE`), screenshots to `shots/` and state dumps to `dumps/`.
 /// Commands (one per line, `#` comments):
-///   scenario <fresh|today|history|evening|alerts|leaderboard>   reset   tab <today|schedule|tasks|review|settings>
+///   scenario <fresh|today|history|evening|alerts|leaderboard>   reset   tab <today|schedule|tasks|group|review|settings>
 ///   open <productium://…>   say <text>   start <title>   start-next   stop   mood <1-5>   confirm-today   approve   decline
 ///   answer <yes|no|skipped|sick|no-school>   dismiss   scroll <card>   review [recap]   now <action>   backup
 ///   refresh   replan   learn   leaderboard   server [url]   wait <seconds>   shot <name>   dump <name>

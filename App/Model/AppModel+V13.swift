@@ -11,18 +11,44 @@ extension AppModel {
         NowActivity.make(NowInput(now: now, calendar: cal, entries: state.entries, plan: state.plan, items: state.items,
                                   book: state.dayRules, tree: state.categories, question: state.inference.pending.first,
                                   tiles: startButtons(now: now).top, prompts: state.prefs.prompts, goalLine: goalLine(for: running),
-                                  paused: state.paused, resumedEnds: resumedEnds))
+                                  paused: state.paused, resumedEnds: resumedEnds, overrun: currentOverrun,
+                                  schoolDay: isSchoolDay(now)))
+    }
+
+    var currentOverrun: EntryOverrun? {
+        guard let entry = running, !state.dismissed.contains(EntryOverrun.dismissalKey(entry.id)),
+              state.prefs.prompts[.questions] != .off else { return nil }
+        return EntryOverrun.estimate(entry, entries: state.entries, tree: state.categories,
+                                     plannedEnd: resumedEnds ?? Sessions.block(for: entry, in: state.plan, now: Date())?.end)
+    }
+
+    func answerOverrun(_ id: UUID, action: String) {
+        guard running?.id == id, let overrun = currentOverrun else { return }
+        switch action {
+        case "yes":
+            state.dismissed.insert(EntryOverrun.dismissalKey(id))
+            replan()
+        case "usual": endOverrun(id, at: overrun.usualEnd)
+        case "pick":
+            overrunToEdit = running
+        default: break
+        }
+    }
+
+    func endOverrun(_ id: UUID, at: Date) {
+        guard let entry = running, entry.id == id, at > entry.start else { return }
+        applyUI([BoxOp(.entry, .stop, BoxFields(end: QuickParse.stamp(min(at, Date()), cal)))], what: "correct overrun")
     }
 
     /// After every replan, intent and button press (each keeps it alive), and when the app goes to the background (B2).
-    func syncNowActivity() {
+    func syncNowActivity(fromIntent: Bool = false) {
         let foreground = UIApplication.shared.applicationState != .background
-        RunningActivity.sync(nowState(), rings: rings(Date()), busy: aiWorking, foreground: foreground)
+        RunningActivity.sync(nowState(), rings: rings(Date()), busy: aiWorking, foreground: foreground, mayStart: foreground || fromIntent)
         checkRings()
     }
 
     /// A Now activity button (`NowActionIntent`), run in the app's process.
-    func nowAction(_ action: String) {
+    func nowAction(_ action: String, fromIntent: Bool = false) {
         log(.intent, "now_action", ["action": String(action.prefix(60))])
         let parts = action.split(separator: ":", maxSplits: 1).map(String.init)
         let arg = parts.count > 1 ? parts[1] : ""
@@ -49,13 +75,16 @@ extension AppModel {
             if let id = UUID(uuidString: arg), let item = state.items.first(where: { $0.id == id && $0.isOpen }) { startTask(item) }
         case "done":
             if let id = UUID(uuidString: arg) { complete(id) }
+        case "overrun":
+            let bits = arg.split(separator: ":").map(String.init)
+            if bits.count == 2, let id = UUID(uuidString: bits[0]) { answerOverrun(id, action: bits[1]) }
         case "extend":
             let bits = arg.split(separator: ":").map(String.init)
             if let id = bits.first.flatMap(UUID.init(uuidString:)) { extend(id, minutes: bits.count > 1 ? Int(bits[1]) ?? 15 : 15) }
         default:
             break
         }
-        syncNowActivity()
+        syncNowActivity(fromIntent: fromIntent)
     }
 
     // MARK: v1.5: how focused a session was
@@ -84,7 +113,31 @@ extension AppModel {
     var ringLimit: Int { DayRings.limit(goals: state.goals, taper: state.taper, tree: state.categories) }
 
     func rings(_ day: Date) -> DayRings {
-        memo("rings-" + DayKeys.key(day, cal), now: Date()) { ringsNow(day) }
+        let now = Date(), cal = cal
+        let id = DayKeys.key(day, cal)
+        let snapshot = state
+        let minute = cal.isDate(day, inSameDayAs: now) ? Int(now.timeIntervalSince1970 / 60) : 0
+        let key = MemoKey(state: snapshot, minute: minute, extra: "")
+        let cached = ringResults[id]
+        if cached?.key != key, ringRequests[id] == nil {
+            ringRequests[id] = key
+            Task { [weak self] in
+                let value = await Task.detached(priority: .userInitiated) {
+                    let limit = DayRings.limit(goals: snapshot.goals, taper: snapshot.taper, tree: snapshot.categories)
+                    return DayRings.make(day, asked: Accountability.asked(on: day, state: snapshot, calendar: cal), entries: snapshot.entries, items: snapshot.items,
+                                         tree: snapshot.categories, limit: limit, now: now, book: snapshot.dayRules, calendar: cal)
+                }.value
+                guard let self else { return }
+                self.ringRequests.removeValue(forKey: id)
+                self.ringResults[id] = (key, value)
+                if self.ringResults.count > 35, let oldest = self.ringResults.keys.min() {
+                    self.ringResults.removeValue(forKey: oldest)
+                }
+                if cal.isDateInToday(day) { self.syncNowActivity() }
+            }
+        }
+        return cached?.value ?? DayRings(workMinutes: 0, workGoal: 0, wakingMinutes: 0, trackedMinutes: 0,
+                                         gaps: 0, limitMinutes: 0, limitGoal: ringLimit)
     }
 
     /// F1: the days the rings page through (oldest first, up to 30, from when you started).
@@ -102,14 +155,13 @@ extension AppModel {
         }
     }
 
-    private func ringsNow(_ day: Date) -> DayRings {
-        DayRings.make(day, asked: state.dayPlans[DayKeys.key(day, cal)] ?? [:], entries: state.entries, items: state.items,
-                      tree: state.categories, limit: ringLimit, now: Date(), book: state.dayRules, calendar: cal)
-    }
-
     /// The Work ring closing gets the goal celebration (once a day; the Tracked ring has the tracked-day one at bedtime).
     func checkRings() {
-        if rings(Date()).workClosed { celebrate(.goalClosed(title: "Work", weekly: false, daysThisMonth: nil)) }
+        let now = Date()
+        let key = MemoKey(state: state, minute: Int(now.timeIntervalSince1970 / 60), extra: "")
+        if let cached = ringResults[DayKeys.key(now, cal)], cached.key == key, cached.value.workClosed {
+            celebrate(.goalClosed(title: "Work", weekly: false, daysThisMonth: nil))
+        }
     }
 
     // MARK: A: the activity grid

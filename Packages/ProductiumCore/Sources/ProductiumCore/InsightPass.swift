@@ -199,7 +199,10 @@ public enum InsightPass {
         public var goal_changes: [GoalChange]?
         public var grid: [GridLine]?
 
-        public var review: WeeklyReview { WeeklyReview(headline: headline, wins: wins, suggestions: Array(suggestions.prefix(2))) }
+        public var review: WeeklyReview {
+            let review = WeeklyReview(headline: headline, wins: wins, suggestions: suggestions).cleaned
+            return WeeklyReview(headline: review.headline, wins: review.wins, suggestions: Array(review.suggestions.prefix(2)))
+        }
     }
 
     public static func request(_ x: InsightInput) -> String {

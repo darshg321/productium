@@ -81,9 +81,19 @@ public enum Accountability {
                           tasks: tasks, deadlinesMet: met, deadlinesMissed: missed)
     }
 
-    /// What a day's plan asks for, per task: the snapshot to keep in `AppState.dayPlans` at the day's first plan.
+    public static func asked(on day: Date, state: AppState, calendar cal: Calendar) -> [UUID: Int] {
+        let key = DayKeys.key(day, cal)
+        let blocks = state.planHistory[key] ?? state.plan.blocks
+        return (state.dayPlans[key] ?? [:]).merging(asked(by: blocks, on: day, calendar: cal), uniquingKeysWith: max)
+    }
+
+    /// What a day's plan asks for, per task.
     public static func asked(by plan: Plan, on day: Date, calendar cal: Calendar) -> [UUID: Int] {
-        plan.blocks.filter { $0.isStudy && cal.isDate($0.start, inSameDayAs: day) }
+        asked(by: plan.blocks, on: day, calendar: cal)
+    }
+
+    private static func asked(by blocks: [PlannedBlock], on day: Date, calendar cal: Calendar) -> [UUID: Int] {
+        blocks.filter { $0.isStudy && cal.isDate($0.start, inSameDayAs: day) }
             .reduce(into: [UUID: Int]()) { if let id = $1.itemId { $0[id, default: 0] += $1.minutes } }
     }
 }

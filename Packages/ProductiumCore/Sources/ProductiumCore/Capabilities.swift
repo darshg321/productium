@@ -105,6 +105,7 @@ public enum Registry {
         KnobSpec("schoolDays", .data, "weekday numbers, e.g. 2,3,4,5,6"),
         KnobSpec("autoWake", .data, "true|false (work the wake-up back from the first class)"),
         KnobSpec("windDownMinutes", .data, "0-90"),
+        KnobSpec("assumeRoutines", .data, "true|false (planned sleep, wind-down and getting ready)", reflectionForbidden: true),
         KnobSpec("nudgeLevel", .data, "gentle|standard|persistent"),
         KnobSpec("alarms", .data, "true|false"), KnobSpec("wakeAlarms", .data, "true|false (the morning alarm)"),
         KnobSpec("movementNudges", .data, "true|false"), KnobSpec("daylightNudges", .data, "true|false"),
@@ -360,6 +361,7 @@ enum PreferenceKnobs {
         case "schooldaywake": guard let x = time() else { return nil }; p.schoolDayWake = x
         case "freedaywake": guard let x = time() else { return nil }; p.freeDayWake = x
         case "autowake": guard let b = bool() else { return nil }; p.autoWake = b
+        case "assumeroutines": guard let b = bool() else { return nil }; p.assumeRoutines = b
         case "winddownminutes": guard let n = int(0, 90) else { return nil }; p.windDownMinutes = n
         case "allowsleeptradeoffs": guard let b = bool() else { return nil }; p.allowSleepTradeoffs = b
         case "schooldays":

@@ -134,16 +134,31 @@ struct DayEntryList: View {
             let now = ctx.date
             let cal = Calendar.current
             let span = Days.dayInterval(day, cal)
-            let rows = model.dayEntries(day).filter { $0.end > span.start && $0.start < span.end && $0.end > $0.start }
-            let gaps = day <= now
-                ? Goals.gaps(TimeLog.past(model.state.entries, in: span, now: now, book: model.state.dayRules, calendar: cal))
-                : []
+            let rows = Days.expand(model.state.entries, in: span, now: now, book: model.state.dayRules, calendar: cal,
+                                   keepWorkedPlans: true)
+            let planned = rows.filter { $0.source == .plan || $0.source == .calendar || $0.entry.repeats != nil
+                || $0.isPlannedSession || ($0.source == .you && $0.entry.createdAt < $0.start.addingTimeInterval(-60)) }
+            let plannedIDs = Set(planned.map(\.id))
+            let slices = TimeLog.past(model.state.entries, in: span, now: now, book: model.state.dayRules, calendar: cal)
+            let worked = Set(planned.filter { p in
+                guard let task = p.taskId else { return false }
+                return slices.contains { $0.entry?.taskId == task && $0.entry?.source == .you
+                    && $0.start < p.end && $0.end > p.start }
+            }.map(\.id))
+            let actual = slices.filter { $0.entry.map { !plannedIDs.contains($0.id) } ?? false }
+            let gaps = slices.filter { $0.entry == nil }
             let due = model.state.items.filter { $0.isOpen && $0.parentId == nil && cal.isDate($0.due, inSameDayAs: day) }
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if !due.isEmpty { dueCard(due).padding(.horizontal, 16).padding(.top, 12) }
-                        grid(rows: rows, gaps: gaps, span: span, now: now)
+                        HStack(spacing: 0) {
+                            Text("Planned").frame(maxWidth: .infinity)
+                            Text("What happened").frame(maxWidth: .infinity)
+                        }
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.leading, Self.gutter).padding(.trailing, 12).padding(.top, 12)
+                        grid(rows: planned, actual: actual, gaps: gaps, worked: worked, span: span, now: now)
                             .padding(.top, 12)
                             .padding(.bottom, 24)
                     }
@@ -179,11 +194,12 @@ struct DayEntryList: View {
         CGFloat(min(max(d.timeIntervalSince(span.start), 0), span.duration) / 3600) * Self.hourHeight
     }
 
-    private func grid(rows: [DayEntry], gaps: [LogSlice], span: DateInterval, now: Date) -> some View {
+    private func grid(rows: [DayEntry], actual: [LogSlice], gaps: [LogSlice], worked: Set<String>,
+                      span: DateInterval, now: Date) -> some View {
         let hours = Int((span.duration / 3600).rounded())
-        let placed = Self.columns(rows)
+        let planned = TimeLog.resolve(rows, in: span).filter { $0.entry != nil }
         return GeometryReader { geo in
-            let width = geo.size.width - Self.gutter - 12
+            let width = max(0, (geo.size.width - Self.gutter) / 2)
             ZStack(alignment: .topLeading) {
                 ForEach(0...hours, id: \.self) { h in
                     HStack(alignment: .center, spacing: 6) {
@@ -200,29 +216,40 @@ struct DayEntryList: View {
                         Text("\(minutesLabel(g.minutes)) untracked")
                             .font(.caption).foregroundStyle(.secondary)
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .frame(width: width, height: max(y(g.end, span) - y(g.start, span) - 2, 20), alignment: .topLeading)
+                            .frame(width: width, height: max(y(g.end, span) - y(g.start, span) - 2, 0), alignment: .topLeading)
                             .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .strokeBorder(Color(.systemGray3), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
                     }
                     .buttonStyle(.plain)
-                    .offset(x: Self.gutter, y: y(g.start, span) + 1)
+                    .clipped()
+                    .offset(x: Self.gutter + width, y: y(g.start, span) + 1)
                     .accessibilityLabel("\(minutesLabel(g.minutes)) untracked from \(g.start.hm). Fill in.")
                 }
-                ForEach(placed) { p in
-                    let w = width / CGFloat(p.of)
-                    let top = y(p.entry.start, span)
-                    EntryBlock(entry: p.entry, now: now, height: max(y(p.entry.end, span) - top - 2, 20))
-                        .frame(width: w - 2)
-                        .offset(x: Self.gutter + w * CGFloat(p.column), y: top + 1)
-                        .onTapGesture {
-                            // G3: the planned night opens the sleep settings it comes from.
-                            if p.entry.source == .plan && model.state.categories.isUnder(p.entry.category, CategoryTree.sleep) {
-                                sleepSettings = true
-                            } else {
-                                editing = p.entry
+                ForEach(actual, id: \.start) { slice in
+                    if let entry = slice.entry {
+                        EntryBlock(entry: entry, now: now, height: max(y(slice.end, span) - y(slice.start, span) - 2, 0))
+                            .frame(width: max(0, width - 2))
+                            .offset(x: Self.gutter + width, y: y(slice.start, span) + 1)
+                            .onTapGesture { editing = entry }
+                            .contextMenu { menu(entry, span: span, now: now) }
+                    }
+                }
+                ForEach(planned, id: \.start) { slice in
+                    if let entry = slice.entry {
+                        let top = y(slice.start, span)
+                        EntryBlock(entry: entry, now: now, height: max(y(slice.end, span) - top - 2, 0),
+                                   worked: worked.contains(entry.id))
+                            .frame(width: max(0, width - 2))
+                            .offset(x: Self.gutter, y: top + 1)
+                            .onTapGesture {
+                                if entry.source == .plan && model.state.categories.isUnder(entry.category, CategoryTree.sleep) {
+                                    sleepSettings = true
+                                } else {
+                                    editing = entry
+                                }
                             }
-                        }
-                        .contextMenu { menu(p.entry, span: span, now: now) }
+                            .contextMenu { menu(entry, span: span, now: now) }
+                    }
                 }
                 if span.contains(now) {
                     HStack(spacing: 0) {
@@ -263,40 +290,6 @@ struct DayEntryList: View {
         return d.formatted(.dateTime.hour())
     }
 
-    /// Overlapping blocks share the width side by side, as in Calendar.
-    struct Placed: Identifiable {
-        let entry: DayEntry
-        let column: Int
-        let of: Int
-        var id: String { entry.id }
-    }
-
-    static func columns(_ rows: [DayEntry]) -> [Placed] {
-        let sorted = rows.filter { $0.mark != .skipped }.sorted { ($0.start, $1.end) < ($1.start, $0.end) }
-        var out: [Placed] = []
-        var cluster: [(entry: DayEntry, column: Int)] = []
-        var ends: [Date] = []
-        var clusterEnd = Date.distantPast
-        func flush() {
-            out += cluster.map { Placed(entry: $0.entry, column: $0.column, of: max(ends.count, 1)) }
-            cluster = []
-            ends = []
-        }
-        for e in sorted {
-            if e.start >= clusterEnd { flush() }
-            if let c = ends.firstIndex(where: { $0 <= e.start }) {
-                ends[c] = e.end
-                cluster.append((e, c))
-            } else {
-                ends.append(e.end)
-                cluster.append((e, ends.count - 1))
-            }
-            clusterEnd = max(clusterEnd, e.end)
-        }
-        flush()
-        return out
-    }
-
     private func dueCard(_ due: [WorkItem]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(due.enumerated()), id: \.element.id) { i, t in
@@ -320,13 +313,14 @@ struct EntryBlock: View {
     let entry: DayEntry
     let now: Date
     let height: CGFloat
+    var worked = false
 
     var body: some View {
         let tree = model.state.categories
         let task = entry.taskId.flatMap { id in model.state.items.first { $0.id == id } }
         // Task time looks like the task does in Tasks (its colour), not like its category.
         let colour = task.map { Theme.color(for: $0, in: model.state) } ?? Theme.color(category: entry.category, tree: tree)
-        let planned = entry.isPlannedSession || (entry.source == .plan && entry.start > now)
+        let planned = !worked && (entry.isPlannedSession || (entry.source == .plan && entry.start > now))
         let pale = entry.assumed && entry.end <= now
         let title = entry.title
         HStack(spacing: 0) {
@@ -375,6 +369,7 @@ struct EntryBlock: View {
     private var detail: String {
         var parts: [String] = []
         if entry.running { parts.append("Now") }
+        else if worked { parts.append("Tracked") }
         else if entry.isPlannedSession { parts.append(entry.end < now ? "Not started" : "\(minutesLabel(entry.minutes)) planned") }
         else if entry.mark == .confirmed { parts.append(minutesLabel(entry.minutes)) }
         else if entry.assumed && entry.end <= now { parts.append("Assumed") }

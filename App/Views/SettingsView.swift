@@ -300,8 +300,14 @@ struct SleepSettings: View {
                 Stepper(value: $m.state.prefs.sleepNeedMinutes, in: 450...600, step: 15) {
                     LabeledContent("Sleep need", value: durationLabel(model.state.prefs.sleepNeedMinutes))
                 }
-                Stepper(value: $m.state.prefs.windDownMinutes, in: 15...60, step: 5) {
-                    LabeledContent("Wind-down", value: "\(model.state.prefs.windDownMinutes) min")
+                Toggle("Assume Daily Routines", isOn: Binding(
+                    get: { model.state.prefs.assumeRoutines != false },
+                    set: { model.state.prefs.assumeRoutines = $0 }
+                ))
+                if model.state.prefs.assumeRoutines != false {
+                    Stepper(value: $m.state.prefs.windDownMinutes, in: 15...60, step: 5) {
+                        LabeledContent("Wind-down", value: "\(model.state.prefs.windDownMinutes) min")
+                    }
                 }
             } footer: {
                 Text("Teens need 8–10 hours (AASM).")

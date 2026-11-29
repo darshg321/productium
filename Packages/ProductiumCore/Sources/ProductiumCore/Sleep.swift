@@ -20,6 +20,7 @@ public struct SleepNight: Hashable, Sendable {
     public var source: SleepSource
     /// Time awake in the night (steps or phone use between bed and wake), taken off the total.
     public var awakeMinutes: Int = 0
+    public var phoneGap = false
     public var minutes: Int { max(0, Int(wake.timeIntervalSince(bedtime) / 60) - awakeMinutes) }
 }
 
@@ -80,6 +81,23 @@ public enum SleepEstimator {
             let bed = still.map { min($0.start, w.at) } ?? w.at.addingTimeInterval(-Double(sleepNeedMinutes) * 60)
             return SleepNight(day: dayStart, bedtime: bed, wake: w.at, source: still == nil ? .plan : .checkIns)
         }
+        let uses = Array(Set(phoneUse + (firstPickup.map { [$0] } ?? []))).sorted()
+        var gap: (Date, Date)?
+        var longest: TimeInterval = 0
+        let earliestWake = dayStart.addingTimeInterval(3 * 3600)
+        for (bed, wake) in zip(uses, uses.dropFirst()) {
+            let duration = wake.timeIntervalSince(bed)
+            guard bed >= from, wake > earliestWake, wake < to, duration >= 10_800, duration <= 50_400,
+                  duration > longest, !awake.contains(where: { $0 > bed && $0 < wake }) else { continue }
+            if let still, abs(still.end.timeIntervalSince(wake)) > 90 * 60 { continue }
+            gap = (bed, wake)
+            longest = duration
+        }
+        if let (bed, wake) = gap {
+            var night = SleepNight(day: dayStart, bedtime: bed, wake: wake, source: .motion)
+            night.phoneGap = true
+            return night
+        }
         if let s = still {
             // v1.6 A5: lying still while tracking work isn't asleep: the night starts after the last thing you tracked
             // in its first half, and after any phone use up to 30 min past it.
@@ -125,6 +143,7 @@ public enum SleepEstimator {
             h.bedtime = n.bedtime
             h.wake = n.wake
             h.sleepSource = n.source
+            h.sleepDevice = n.phoneGap ? "estimated from last phone use and first pickup" : nil
             byDay[d] = h
         }
         return byDay.values.sorted { $0.day < $1.day }

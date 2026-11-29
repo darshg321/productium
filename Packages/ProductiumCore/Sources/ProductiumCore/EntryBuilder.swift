@@ -22,13 +22,19 @@ public enum EntryBuilder {
             let mid = night.start.addingTimeInterval(end.timeIntervalSince(night.start) / 2)
             let mine = uses.filter { $0.end <= now && $0.end > $0.start && $0.end > night.start && $0.start < end }
                 .sorted { $0.start < $1.start }
-            // v1.6 E2: pickups under 15 min apart are one stretch, and one under 2 min isn't worth asking about.
+            // Merge nearby pickups before dropping stretches under three minutes.
             var spans: [PhoneUse] = []
             for u in mine {
                 if let last = spans.last, u.start.timeIntervalSince(last.end) < 15 * 60 { spans[spans.count - 1].end = max(last.end, u.end) }
                 else { spans.append(u) }
             }
-            spans = spans.filter { $0.end.timeIntervalSince($0.start) >= 120 }
+            spans = spans.filter {
+                let start = max($0.start, night.start), stop = min($0.end, end)
+                return stop.timeIntervalSince(start) >= TimeLog.mistapSeconds && !entries.contains {
+                    $0.source == .sensor && $0.category == CategoryTree.scrolling && $0.title != "Phone"
+                        && $0.start <= start && ($0.end ?? now) >= stop
+                }
+            }
             let keep = Set(spans.map { Entry.sensorId($0.key) })
             let window = DateInterval(start: night.start, end: max(night.start, end))
             entries.removeAll { e in
@@ -119,7 +125,7 @@ public enum EntryBuilder {
             let s = r.first
             r.merged.forEach { drop(Entry.sensorId("scroll|\($0.id.uuidString)")) }
             let id = Entry.sensorId("scroll|\(s.id.uuidString)")
-            guard r.end.timeIntervalSince(s.openedAt) >= 60, let cat = category(s) else { drop(id); continue }
+            guard r.end.timeIntervalSince(s.openedAt) >= TimeLog.mistapSeconds, let cat = category(s) else { drop(id); continue }
             let estimated = (r.merged.last ?? s).endSource?.observed == false
             let e = Entry(id: id, title: s.app, start: s.openedAt, end: r.end, category: cat,
                           note: estimated ? "estimated end" : nil, source: .sensor, createdAt: r.end)
@@ -135,6 +141,31 @@ public enum EntryBuilder {
             out.append(id)
         }
         return out
+    }
+
+    public static func mergeScrolling(_ entries: inout [Entry], tree: CategoryTree) {
+        let candidates = entries.indices.filter { i in
+            let e = entries[i]
+            return e.source == .sensor && e.end != nil && e.title != "Phone" && e.marks.isEmpty
+                && !e.filedByYou && tree.isUnder(e.category, CategoryTree.scrolling)
+        }.sorted { entries[$0].start < entries[$1].start }
+        var latest: [CategoryID: Int] = [:]
+        var removed = Set<UUID>()
+        for i in candidates {
+            let e = entries[i]
+            if let previous = latest[e.category], let end = entries[previous].end, e.start < end, let nextEnd = e.end {
+                entries[previous].end = max(end, nextEnd)
+                removed.insert(e.id)
+            } else {
+                latest[e.category] = i
+            }
+        }
+        let scrolling = latest.isEmpty ? [] : candidates.map { entries[$0] }.filter { !removed.contains($0.id) }
+        entries.removeAll { e in
+            if removed.contains(e.id) { return true }
+            guard e.source == .sensor, e.title == "Phone", e.marks.isEmpty, !e.filedByYou, let end = e.end else { return false }
+            return scrolling.contains { $0.start <= e.start && ($0.end ?? .distantPast) >= end }
+        }
     }
 
     /// Sessions of one app this close together are one stretch of using it.

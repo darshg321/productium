@@ -31,8 +31,7 @@ public struct PlannedShare: Hashable, Sendable {
     }
 }
 
-/// v1.3 Review → Your Week: the recap you can open any time (Spotify Wrapped style). Everything is counted from the
-/// log; nothing the model says is a number here.
+/// Review → Your Week, counted from the log.
 public struct WeekRecap: Hashable, Sendable {
     public struct Slice: Hashable, Sendable {
         public var id: CategoryID
@@ -40,6 +39,18 @@ public struct WeekRecap: Hashable, Sendable {
         public var minutes: Int
     }
 
+    public struct Day: Hashable, Identifiable, Sendable {
+        public var id: Date
+        public var score: DayScore
+        public var night: DateInterval?
+        public var categories: [CategoryID: Int]
+        public var mood: Double?
+        public var scrollLimit: Int?
+    }
+
+    public var days: [Day]
+    public var focusShare: Double?
+    public var wakeVariation: Int?
     public var start: Date
     public var end: Date
     public var trackedMinutes: Int
@@ -60,16 +71,15 @@ public struct WeekRecap: Hashable, Sendable {
 
     /// `scores` are the week's days in order; `before` the 4 weeks before it (any number of days, averaged to a week).
     public static func make(days: [Date], scores: [DayScore], before: [DayScore], entries: [Entry], tree: CategoryTree,
-                            moods: [MoodEntry], now: Date, book: DayRuleBook = DayRuleBook(), calendar cal: Calendar) -> WeekRecap? {
+                            moods: [MoodEntry], now: Date, book: DayRuleBook = DayRuleBook(), taper: ScreenTaper = ScreenTaper(),
+                            calendar cal: Calendar) -> WeekRecap? {
         guard let first = days.first, let last = days.last, days.count == scores.count else { return nil }
         let range = DateInterval(start: cal.startOfDay(for: first), end: Days.dayInterval(last, cal).end)
         let slices = TimeLog.past(entries, in: range, now: now, book: book, calendar: cal)
         var byCat: [CategoryID: Int] = [:]
         var apps: [String: Int] = [:]
-        var sleep = 0
         for s in slices {
-            guard let e = s.entry else { continue }
-            if tree.isUnder(s.category, CategoryTree.sleep) { sleep += s.minutes; continue }
+            guard let e = s.entry, !tree.isUnder(s.category, CategoryTree.sleep) else { continue }
             byCat[RingModel.level2(s.category, tree), default: 0] += s.minutes
             if tree.isUnder(s.category, CategoryTree.scrolling) && e.source == .sensor { apps[e.title, default: 0] += s.minutes }
         }
@@ -80,8 +90,26 @@ public struct WeekRecap: Hashable, Sendable {
         let weeks = Double(max(1, before.count)) / 7
         let tracked = scores.reduce(0) { $0 + $1.wakingMinutes - $1.untrackedMinutes }
         let mine = moods.filter { range.contains($0.at) }
-        let nights = days.filter { $0 <= now }.count
-        return WeekRecap(start: range.start, end: range.end, trackedMinutes: tracked,
+        let nights = SleepNights.measured(entries, wakingIn: range, now: now, calendar: cal)
+        let byWake = Dictionary(uniqueKeysWithValues: nights.map { (cal.startOfDay(for: $0.end), $0) })
+        let daily = zip(days, scores).map { day, score in
+            let key = cal.startOfDay(for: day)
+            let log = TimeLog.past(entries, in: Days.dayInterval(day, cal), now: now, book: book, calendar: cal)
+            let categories = log.reduce(into: [CategoryID: Int]()) { totals, slice in
+                guard slice.entry != nil else { return }
+                totals[tree.path(slice.category).first?.id ?? slice.category, default: 0] += slice.minutes
+            }
+            let ratings = mine.filter { cal.isDate($0.at, inSameDayAs: day) }
+            let mood = ratings.isEmpty ? nil : Double(ratings.reduce(0) { $0 + $1.mood }) / Double(ratings.count)
+            let limit = taper.history.filter { $0.weekStart <= day }.max { $0.weekStart < $1.weekStart }?.target
+                ?? (taper.history.isEmpty ? taper.targetMinutes : nil)
+            return Day(id: key, score: score, night: byWake[key], categories: categories, mood: mood, scrollLimit: limit)
+        }
+        let wakeTimes = nights.map { cal.component(.hour, from: $0.end) * 60 + cal.component(.minute, from: $0.end) }
+        let wakeVariation = wakeTimes.count < 2 ? nil : wakeTimes.max()! - wakeTimes.min()!
+        let focus = TimeLog.focusStats(entries, in: range, calendar: cal)
+        return WeekRecap(days: daily, focusShare: focus.total > 0 ? focus.share : nil, wakeVariation: wakeVariation,
+                         start: range.start, end: range.end, trackedMinutes: tracked,
                          workMinutes: scores.reduce(0) { $0 + $1.workMinutes },
                          usualWorkMinutes: before.isEmpty ? nil : Int(Double(before.reduce(0) { $0 + $1.workMinutes }) / weeks),
                          scrollingMinutes: scores.reduce(0) { $0 + $1.scrollingMinutes },
@@ -89,7 +117,7 @@ public struct WeekRecap: Hashable, Sendable {
                          deadlinesMet: scores.reduce(0) { $0 + $1.deadlinesMet }, deadlinesDue: scores.reduce(0) { $0 + $1.deadlinesDue },
                          bestDay: best.map { $0.0 }, bestScore: best.map { $0.1.score },
                          averageScore: scores.isEmpty ? 0 : scores.reduce(0) { $0 + $1.score } / scores.count,
-                         top: Array(top.prefix(5)), sleepPerNight: sleep > 0 && nights > 0 ? sleep / nights : nil,
+                         top: Array(top.prefix(5)), sleepPerNight: nights.isEmpty ? nil : nights.reduce(0) { $0 + Int(($1.duration / 60).rounded()) } / nights.count,
                          topApp: apps.max { ($0.value, $1.key) < ($1.value, $0.key) }.map { Slice(id: CategoryTree.scrolling, name: $0.key, minutes: $0.value) },
                          mood: mine.isEmpty ? nil : Double(mine.reduce(0) { $0 + $1.mood }) / Double(mine.count))
     }

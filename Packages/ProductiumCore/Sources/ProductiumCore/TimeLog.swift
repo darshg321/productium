@@ -36,8 +36,10 @@ public struct LogSlice: Hashable, Sendable {
 
 public enum TimeLog {
     /// v1.6 E4: fixed time (a class from the timetable, a calendar event) counts as happened without asking.
-    public static func isFixed(_ d: DayEntry, tree: CategoryTree) -> Bool {
+    public static func isFixed(_ d: DayEntry, tree: CategoryTree, schoolDay: Bool = false) -> Bool {
         d.source == .calendar || (d.entry.repeats != nil && tree.isUnder(d.category, CategoryTree.school))
+            || (schoolDay && d.source == .plan && (d.category == CategoryTree.gettingReady
+                || ["walktoschool", "walkhome"].contains(d.title.plainKey)))
     }
 
     public static func running(_ entries: [Entry]) -> Entry? {
@@ -59,9 +61,9 @@ public enum TimeLog {
     }
 
     /// Stopped this soon after starting, it was a mis-tap: the entry goes instead of leaving a 0-minute stretch.
-    public static let mistapSeconds: TimeInterval = 60
+    public static let mistapSeconds: TimeInterval = 3 * 60
 
-    /// Ends the running entry at `at`. One that would end before it began, or under a minute after, is removed.
+    /// Ends the running entry at `at`. One that would end before it began, or under three minutes after, is removed.
     @discardableResult
     public static func stop(at: Date, entries: inout [Entry], calendar cal: Calendar) -> LogReceipt {
         var r = LogReceipt()
@@ -70,7 +72,7 @@ public enum TimeLog {
                 r.removed.append(entries[i])
                 r.lines.append("Removed \(entries[i].title) (it hadn't started yet)")
                 entries.remove(at: i)
-            } else if at.timeIntervalSince(entries[i].start) < mistapSeconds && entries[i].createdAt > at.addingTimeInterval(-mistapSeconds) {
+            } else if at.timeIntervalSince(entries[i].start) < mistapSeconds && entries[i].source == .you {
                 r.removed.append(entries[i])
                 r.lines.append("Cancelled \(entries[i].title)")
                 entries.remove(at: i)
@@ -98,8 +100,7 @@ public enum TimeLog {
                 var parts: [Entry] = []
                 if xs < ns { var a = x; a.end = ns; parts.append(a) }
                 if xe > ne && new.end != nil { var b = x; b.start = ne; if !parts.isEmpty { b.id = UUID() }; parts.append(b) }
-                // v1.6 A7: a sliver under a minute isn't kept.
-                parts.removeAll { ($0.end ?? .distantFuture).timeIntervalSince($0.start) < 60 }
+                parts.removeAll { ($0.end ?? .distantFuture).timeIntervalSince($0.start) < mistapSeconds }
                 if !parts.isEmpty && !parts.contains(where: { $0.id == x.id }) { parts[0].id = x.id }
                 if parts.isEmpty {
                     r.removed.append(x)

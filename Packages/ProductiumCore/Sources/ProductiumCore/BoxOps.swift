@@ -102,7 +102,7 @@ public struct BoxFields: Codable, Hashable, Sendable {
 }
 
 public struct BoxOp: Codable, Hashable, Sendable {
-    public enum Noun: String, Codable, CaseIterable, Sendable { case entry, task, rule, setting, mood, screen_time, query, goal, place, category }
+    public enum Noun: String, Codable, CaseIterable, Sendable { case entry, task, rule, setting, mood, screen_time, query, goal, place, category, quick_start }
     public enum Verb: String, Codable, CaseIterable, Sendable {
         case add, change, remove, start, stop, skip, confirm, done, drop
     }
@@ -150,7 +150,12 @@ public struct BoxReceipt: Hashable, Sendable {
     /// v1.5 C4: the reply follows what actually happened, not the model's text. When nothing it asked for worked, the
     /// reply says so; when some of it failed, what failed is added.
     public func honest(_ reply: String, asked ops: Int) -> String {
-        guard !problems.isEmpty else { return reply }
+        if !held.isEmpty {
+            let waiting = "Waiting for your approval: " + held.map(\.why).joined(separator: "; ") + "."
+            return (lines.isEmpty ? "" : "Other changes were applied. ")
+                + waiting + (problems.isEmpty ? "" : " " + problems.joined(separator: " "))
+        }
+        guard !problems.isEmpty else { return ModelText.clean(reply) }
         let failed = problems.joined(separator: " ")
         if lines.isEmpty && held.isEmpty && ops > 0 { return "That didn't work: \(failed)" }
         return (reply.isEmpty ? "" : reply + " ") + "But this didn't work: \(failed)"
@@ -164,6 +169,7 @@ public struct BoxState: Sendable {
     public var items: [WorkItem]
     public var taskHistory = TaskHistory()
     public var learned = LearnedModel()
+    public var quickStarts = QuickStarts()
     public var categories: CategoryTree
     public var dayRules: DayRuleBook
     public var sleepFloorMinutes: Int
@@ -197,7 +203,7 @@ public enum BoxApplier {
             var trial = s
             var tctx = ctx
             tctx.apply(op, &trial)
-            if !approved, let why = risk(before: s, after: trial, now: now) {
+            if !approved, let why = risk(before: s, after: trial, op: op, now: now) {
                 ctx.r.held.append(HeldOp(op: op, why: why))
                 continue
             }
@@ -208,7 +214,7 @@ public enum BoxApplier {
     }
 
     /// Why a change needs your Approve, if it does.
-    static func risk(before: BoxState, after: BoxState, now: Date) -> String? {
+    static func risk(before: BoxState, after: BoxState, op: BoxOp, now: Date) -> String? {
         let afterIds = Set(after.entries.map(\.id))
         if let gone = before.entries.first(where: { $0.repeats != nil && !afterIds.contains($0.id) }) {
             return "Removes “\(gone.title)” every time it repeats"
@@ -218,7 +224,18 @@ public enum BoxApplier {
             es.filter { $0.source == .you && $0.repeats == nil && ids.contains($0.id) && !$0.marks.values.contains(.skipped) }
                 .reduce(0) { $0 + max(0, Int((min($1.end ?? now, now).timeIntervalSince($1.start)) / 60)) }
         }
-        let existing = Set(before.entries.map(\.id))
+        let cutoff = now.addingTimeInterval(-2 * 3600)
+        let revised = Dictionary(after.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let existing = Set(before.entries.filter { e in
+            guard e.source == .you, e.repeats == nil else { return true }
+            if op.verb == .stop, e.isRunning { return false }
+            guard op.verb == .change, op.noun == .entry, e.isRunning || (e.end ?? .distantPast) >= cutoff,
+                  let next = revised[e.id], next.start >= e.start,
+                  (next.end ?? now) <= (e.end ?? now),
+                  next.title == e.title, next.category == e.category,
+                  !next.marks.values.contains(.skipped) else { return true }
+            return false
+        }.map(\.id))
         let lost = ownPast(before.entries, only: existing) - ownPast(after.entries, only: existing)
         if lost >= approvalMinutes { return "Removes or replaces \(minutesLabel(lost)) you logged" }
         let oldAlarms = Set(before.entries.filter { $0.alert?.kind == .alarm }.map(\.id))
@@ -310,13 +327,11 @@ public enum BoxApplier {
         /// A category id, or a path created as needed (depth ≤3; the taxonomy pass tidies later).
         mutating func category(_ raw: String?, fallback: CategoryID, _ s: inout BoxState) -> CategoryID {
             guard let raw = raw?.trimmingCharacters(in: .whitespaces), !raw.isEmpty else { return fallback }
-            if s.categories.node(raw) != nil { return raw }
-            let names = raw.components(separatedBy: CharacterSet(charactersIn: "›>/")).map {
-                $0.trimmingCharacters(in: .whitespaces)
-            }.filter { !$0.isEmpty }
+            if let hit = s.categories.resolve(raw) { return hit.id }
             var parent: CategoryID?
-            for n in names {
-                if let hit = s.categories.find(n, under: parent) { parent = hit.id; continue }
+            for n in CategoryTree.pathNames(raw) {
+                let hit = parent.flatMap { s.categories.find(n, under: $0) } ?? (parent == nil ? s.categories.resolve(n) : nil)
+                if let hit { parent = hit.id; continue }
                 if r.categoriesBefore == nil { r.categoriesBefore = s.categories }
                 guard let made = s.categories.add(n, under: parent) else { break }
                 r.lines.append("New category \(s.categories.pathText(made.id))")
@@ -360,14 +375,18 @@ public enum BoxApplier {
             let end = time(f.end, f)
             // end == start is a moment (an alarm, a reminder): it shows on the day but counts no time.
             if let end, end < start { return problem("“\(title)” ends before it starts") }
-            let ti = task(f.task, s)
-            let fallback = ti.flatMap { s.items[$0].category } ?? CategoryTree.other
+            let matched = f.task == nil && f.repeats == nil ? TaskMatch.task(for: title, in: s.items) : nil
+            let ti = task(f.task, s) ?? matched.flatMap { item in s.items.firstIndex { $0.id == item.id } }
+            let button = ti == nil && f.repeats == nil ? TaskMatch.button(for: title, in: s.quickStarts.live) : nil
+            let fallback = ti.flatMap { s.items[$0].category } ?? button?.category ?? CategoryTree.other
             let running = end == nil && f.repeats == nil && start <= now
             var cat = category(f.category, fallback: fallback, &s)
             if ti != nil { cat = s.categories.studyNode(for: cat) }
-            var e = Entry(title: String(title.prefix(120)), start: start,
+            let canonical = ti.map { s.items[$0].title }
+                ?? button.flatMap { f.category == nil || $0.category == cat ? $0.title : nil } ?? title
+            var e = Entry(title: String(canonical.prefix(120)), start: start,
                           end: running ? nil : (end ?? start.addingTimeInterval(1800)),
-                          category: cat, topics: f.topics ?? [], note: f.note,
+                          category: cat, topics: f.topics ?? [], note: originalNote(for: title, canonical: canonical, note: f.note),
                           taskId: ti.map { s.items[$0].id }, open: f.open ?? false, source: .you, createdAt: now)
             if let rep = f.repeats { e.repeats = Repeat(rep, from: dayOnly(f.from), until: dayOnly(f.until)) }
             if case .some(let a) = alert(f.alert) { e.alert = a }
@@ -486,7 +505,7 @@ public enum BoxApplier {
                 snapAll(old, s.entries)
                 return r.lines.append("Skipped \(s.entries[i].title) on \(key)")
             }
-            guard let raw = f.category, let cat = s.categories.node(raw)?.id ?? s.categories.find(raw)?.id else {
+            guard let raw = f.category, let cat = s.categories.resolve(raw)?.id else {
                 return problem("Skip needs an entry, or a category and a day")
             }
             if r.dayRulesBefore == nil { r.dayRulesBefore = s.dayRules }
@@ -513,7 +532,13 @@ public enum BoxApplier {
             r.lines.append("Confirmed \(s.entries[i].title) on \(key)")
         }
 
+        func originalNote(for title: String, canonical: String, note: String?) -> String? {
+            guard title.plainKey != canonical.plainKey else { return note }
+            return [note, title].compactMap { $0 }.joined(separator: " · ")
+        }
+
         mutating func start(_ op: BoxOp, _ s: inout BoxState) {
+            let original = op.fields.title
             var f = op.fields
             if op.noun == .task, f.task == nil { f.task = op.ref }
             var ti = task(f.task, s)
@@ -526,11 +551,13 @@ public enum BoxApplier {
             }
             guard let title = f.title ?? ti.map({ s.items[$0].title }), !title.isEmpty else { return problem("Start what?") }
             let at = min(time(f.start, f) ?? now, now)
-            let fallback = ti.map { s.items[$0].category ?? CategoryTree.studying } ?? CategoryTree.other
+            let button = ti == nil ? TaskMatch.button(for: title, in: s.quickStarts.live) : nil
+            let fallback = ti.map { s.items[$0].category ?? CategoryTree.studying } ?? button?.category ?? CategoryTree.other
             var cat = category(f.category, fallback: fallback, &s)
             if ti != nil { cat = s.categories.studyNode(for: cat) }
-            let e = Entry(title: title, start: at, end: nil, category: cat,
-                          topics: f.topics ?? [], note: f.note, taskId: ti.map { s.items[$0].id }, source: .you, createdAt: now)
+            let canonical = button.flatMap { f.category == nil || $0.category == cat ? $0.title : nil } ?? title
+            let e = Entry(title: canonical, start: at, end: nil, category: cat,
+                          topics: f.topics ?? [], note: originalNote(for: original ?? title, canonical: canonical, note: f.note), taskId: ti.map { s.items[$0].id }, source: .you, createdAt: now)
             let old = s.entries
             r.lines += TimeLog.start(e, at: at, now: now, entries: &s.entries, calendar: cal).lines
             snapAll(old, s.entries)
@@ -777,7 +804,7 @@ public enum BoxApplier {
                 let id = category(path, fallback: CategoryTree.other, &s)
                 if let i = s.categories.nodes.firstIndex(where: { $0.id == id }) { s.categories.nodes[i].yours = true }
             case .change:
-                guard let id = op.ref.flatMap({ s.categories.node($0)?.id ?? s.categories.find($0)?.id }),
+                guard let id = op.ref.flatMap({ s.categories.resolve($0)?.id }),
                       let i = s.categories.nodes.firstIndex(where: { $0.id == id }) else { return problem("Couldn't find category \(op.ref ?? "?")") }
                 if let t = f.title?.trimmingCharacters(in: .whitespaces), !t.isEmpty { s.categories.nodes[i].name = t }
                 if let c = f.colour?.lowercased().trimmingCharacters(in: .whitespaces), !c.isEmpty { s.categories.nodes[i].colour = c }
@@ -792,7 +819,7 @@ public enum BoxApplier {
                 s.categories.nodes[i].yours = true
                 r.lines.append("Category: \(s.categories.pathText(id))")
             case .remove:
-                guard let id = op.ref.flatMap({ s.categories.node($0)?.id ?? s.categories.find($0)?.id }) else {
+                guard let id = op.ref.flatMap({ s.categories.resolve($0)?.id }) else {
                     return problem("Couldn't find category \(op.ref ?? "?")")
                 }
                 guard !TaxonomyPass.seedIds.contains(id) else { return problem("\(s.categories.pathText(id)) is one the app needs") }

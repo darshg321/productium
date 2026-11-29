@@ -9,6 +9,7 @@ extension AppModel {
     /// What's on but not working, not dismissed today.
     var setupProblems: [SetupProblem] {
         var x = SetupProblems.Input(now: Date())
+        x.localBackupsOnly = !BackupService.hasFolder
         x.locationWanted = state.integrations.location
         switch LocationService.shared.status {
         case .authorizedAlways: x.location = "always"
@@ -32,6 +33,7 @@ extension AppModel {
         case .settings: if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
         case .health: if let u = URL(string: "x-apple-health://") { UIApplication.shared.open(u) }
         case .shortcutsGuide: showShortcutsGuide = true
+        case .backupFolder: pickBackupFolder = true
         }
     }
 

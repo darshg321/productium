@@ -35,6 +35,57 @@ final class MigrationTests: XCTestCase {
         print("READ_EXPORT plan", plan.blocks.filter(\.isStudy).count, "study blocks;", plan.warnings.map(\.message))
     }
 
+    func testExportDailyPerformance() throws {
+        guard let path = ProcessInfo.processInfo.environment["READ_EXPORT"] else { return }
+        let b = try ExportBundle.read(Data(contentsOf: URL(fileURLWithPath: path)))
+        let s = b.state
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = try XCTUnwrap(TimeZone(identifier: b.device.timeZone))
+        let now = b.exportedAt
+        var day = cal.startOfDay(for: s.trackingSince ?? now)
+        let limit = DayRings.limit(goals: s.goals, taper: s.taper, tree: s.categories)
+        func measure(_ name: String, _ work: () -> Void) {
+            let start = ContinuousClock.now
+            work()
+            let elapsed = start.duration(to: .now)
+            print(DayKeys.key(day, cal), name, elapsed)
+            XCTAssertLessThan(elapsed, .milliseconds(50), "\(DayKeys.key(day, cal)) \(name)")
+        }
+        while day <= now {
+            let cutoff = min(now, Days.dayInterval(day, cal).end.addingTimeInterval(-1))
+            measure("rings") {
+                _ = DayRings.make(day, asked: s.dayPlans[DayKeys.key(day, cal)] ?? [:], entries: s.entries, items: s.items,
+                                  tree: s.categories, limit: limit, now: cutoff, book: s.dayRules, calendar: cal)
+            }
+            measure("slices") {
+                _ = TimeLog.past(s.entries, in: Days.dayInterval(day, cal), now: cutoff, book: s.dayRules, calendar: cal)
+            }
+            measure("buttons") {
+                let covered = QuickStarts.covered(today: day, items: s.items, planned: s.entries.filter { $0.source == .plan }, calendar: cal)
+                _ = s.quickStarts.ranked(entries: s.entries, now: cutoff, covered: covered,
+                                         book: s.dayRules, schoolDays: s.prefs.schoolDays, calendar: cal)
+            }
+            day = Days.dayInterval(day, cal).end
+        }
+    }
+
+    func testRepairsDuplicateFreeTimeBranch() throws {
+        var state = AppState()
+        state.schema = 8
+        let duplicate = try XCTUnwrap(state.categories.add("free", under: nil))
+        let chatting = try XCTUnwrap(state.categories.add("Chatting", under: duplicate.id, yours: true))
+        let original = try XCTUnwrap(state.categories.add("Chatting", under: CategoryTree.free))
+        let logged = Entry(title: "Chatting", start: Fx.mon(11), end: Fx.mon(12), category: CategoryTree.messaging, source: .you)
+        state.entries = [logged]
+        state.taxonomy.runs = [TaxonomyRun(at: Fx.mon(14), lines: [], treeBefore: state.categories, remapped: [logged.id: original.id])]
+        state.categories.nodes.removeAll { $0.id == original.id }
+        let restored = try decoder().decode(AppState.self, from: encoder().encode(state))
+        XCTAssertEqual(restored.schema, 9)
+        XCTAssertNil(restored.categories.node(duplicate.id))
+        XCTAssertEqual(restored.categories.resolve("Free Time › Chatting")?.id, chatting.id)
+        XCTAssertEqual(restored.entries.first?.category, chatting.id)
+    }
+
     func testFixtureIsTheBaseline() throws {
         XCTAssertEqual(Migrations.storedSchema(try Self.fixture()), Migrations.oldest)
     }

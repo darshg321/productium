@@ -372,14 +372,18 @@ extension NudgeTests {
         XCTAssertFalse(n.contains { $0.title == "How did it go?" })
     }
 
-    func testNoFollowUpWhileYouTrackSomethingElse() {
+    func testQuietWhileTrackingProductiveWork() {
         let e = essay()
         let plan = samplePlan(essay: e.id)
         let running = Entry(title: "Volleyball", start: Fx.mon(15, 30), end: nil, category: CategoryTree.extracurricular, source: .you)
         var s = NudgeSettings(); s.level = .persistent
         let n = NudgePlanner.plan(NudgeInput(now: Fx.mon(15, 45), calendar: cal, plan: plan, items: [e], settings: s, running: running))
         XCTAssertFalse(n.contains { $0.kind == .followUp })
-        XCTAssertTrue(n.contains { $0.kind == .start }, "the start itself still comes")
+        XCTAssertFalse(n.contains { $0.kind == .start })
+        let leisure = Entry(title: "Chatting", start: running.start, end: nil, category: CategoryTree.free, source: .you)
+        let duringLeisure = NudgePlanner.plan(NudgeInput(now: Fx.mon(15, 45), calendar: cal, plan: plan, items: [e],
+                                                        settings: s, running: leisure))
+        XCTAssertTrue(duringLeisure.contains { $0.kind == .start })
     }
 }
 

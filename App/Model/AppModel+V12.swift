@@ -172,7 +172,7 @@ extension AppModel {
     func trackedScore(_ day: Date) -> DayScore? { isTracked(day) ? dayScore(day) : nil }
 
     func dayScore(_ day: Date) -> DayScore {
-        DayScore.make(day, asked: state.dayPlans[DayKeys.key(day, cal)] ?? [:], entries: state.entries, items: state.items,
+        DayScore.make(day, asked: Accountability.asked(on: day, state: state, calendar: cal), entries: state.entries, items: state.items,
                       tree: state.categories, now: Date(), book: state.dayRules, calendar: cal)
     }
 
@@ -199,6 +199,13 @@ extension AppModel {
     func noteVisit(_ v: PlaceVisit) {
         state.trace.add(v)
         state.visits = Array(state.trace.visits.suffix(200))
+        if LocationService.shared.status == .authorizedAlways,
+           let place = state.places.first(where: { p in
+               (p.id == "home" || p.id == "school")
+                   && PlaceSuggester.meters(p.latitude, p.longitude, v.latitude, v.longitude) <= p.radius
+           }) {
+            recordSchoolArrival(place.id, at: v.arrival)
+        }
         let made = state.placeBook.cluster([v].filter { $0.departure != nil }, now: Date())
         if let p = made.first { Task { await nameFromMap(p) } }
         log(.sensor, "visit", ["arrival": "\(v.arrival)", "departure": v.departure.map { "\($0)" } ?? "open",
@@ -212,6 +219,13 @@ extension AppModel {
               let i = state.placeBook.places.firstIndex(where: { $0.id == p.id }) else { return }
         state.placeBook.setPOI(p.id, found.name)
         state.placeBook.places[i].address = found.address
+        if let address = found.address, !state.placeBook.places[i].confirmed,
+           let same = state.placeBook.places.first(where: {
+               $0.id != p.id && !$0.confirmed && $0.address?.plainKey == address.plainKey
+                   && $0.title.plainKey == state.placeBook.places[i].title.plainKey
+           }) {
+            mergePlace(p.id, into: same.id)
+        }
         save()
     }
 
@@ -224,6 +238,53 @@ extension AppModel {
         for p in state.placeBook.places.filter({ $0.address == nil }).sorted(by: { $0.visits > $1.visits }).prefix(8) {
             await nameFromMap(p)
             try? await Task.sleep(nanoseconds: 1_200_000_000)
+        }
+    }
+
+    func setSchoolLocation(_ place: Place) {
+        state.places.removeAll { $0.id == "school" }
+        state.places.append(SavedPlace(id: "school", name: place.title, latitude: place.latitude,
+                                       longitude: place.longitude, radius: place.radius))
+        if state.integrations.location { LocationService.shared.monitor(state.places) }
+        save()
+    }
+
+    func recordSchoolArrival(_ place: String, at arrival: Date) {
+        guard state.integrations.location, LocationService.shared.status == .authorizedAlways, isSchoolDay(arrival) else { return }
+        let towardSchool = place == "school"
+        let origin = towardSchool ? "home" : "school"
+        let saved = state.places.first { $0.id == origin }
+        let geofence = LocalStore.defaults.double(forKey: "commute.departure.\(origin)")
+        let visit = saved.flatMap { p in
+            state.trace.visits.compactMap { v -> Date? in
+                guard let end = v.departure, end < arrival,
+                      PlaceSuggester.meters(p.latitude, p.longitude, v.latitude, v.longitude) <= p.radius else { return nil }
+                return end
+            }.max()
+        }
+        let observed = Date(timeIntervalSince1970: geofence)
+        let departure = max(observed < arrival ? observed : .distantPast, visit ?? .distantPast)
+        guard cal.isDate(departure, inSameDayAs: arrival), !towardSchool || isSchoolLeaveTime(departure) else { return }
+        SchoolCommute.record(from: departure, to: arrival, towardSchool: towardSchool, entries: &state.entries)
+    }
+
+    func isSchoolLeaveTime(_ at: Date) -> Bool {
+        if let window = state.prefs.schoolLeaveWindow { return window.contains(at, calendar: cal) }
+        if let planned = state.entries.first(where: { $0.source == .plan && $0.title.plainKey == "walktoschool"
+            && cal.isDate($0.start, inSameDayAs: at) }) {
+            return abs(at.timeIntervalSince(planned.start)) <= 30 * 60
+        }
+        return SchoolLeaveWindow().contains(at, calendar: cal)
+    }
+
+    func recordSchoolWalks(now: Date) {
+        guard state.integrations.location, LocationService.shared.status == .authorizedWhenInUse else { return }
+        let today = Days.dayInterval(now, cal)
+        guard isSchoolDay(now) else { return }
+        let walks = state.motion.filter { $0.kind == .walking && $0.confidence >= 1
+            && $0.start >= today.start && $0.end <= now && isSchoolLeaveTime($0.start) }
+        if let walk = walks.max(by: { $0.minutes < $1.minutes }) {
+            SchoolCommute.record(from: walk.start, to: walk.end, towardSchool: true, entries: &state.entries)
         }
     }
 
@@ -318,15 +379,27 @@ extension AppModel {
 
     // MARK: Inferences (N)
 
-    func signals(now: Date) async -> [Signal] {
+    func signals(now: Date, forceSensors: Bool) async -> [Signal] {
         let since = now.addingTimeInterval(-2 * 86400)
-        var steps: [StepBucket] = []
-        for s in state.motion where s.end > since && (s.kind == .walking || s.kind == .running) && s.minutes >= 8 {
-            if let n = await MotionService.shared.steps(from: s.start, to: s.end) { steps.append(StepBucket(start: s.start, end: s.end, steps: n)) }
+        if state.integrations.motion && (forceSensors || now.timeIntervalSince(inferenceSteps.at) >= 900) {
+            inferenceSteps.at = now
+            var steps: [StepBucket] = []
+            for s in state.motion where s.end > since && (s.kind == .walking || s.kind == .running) && s.minutes >= 8 {
+                if let n = await MotionService.shared.steps(from: s.start, to: s.end) {
+                    steps.append(StepBucket(start: s.start, end: s.end, steps: n))
+                }
+            }
+            inferenceSteps.values = steps
         }
         let plugs = (LocalStore.defaults.array(forKey: LocalStore.Key.chargingTimes) as? [Double] ?? [])
             .map { (Date(timeIntervalSince1970: $0), true) }.filter { $0.0 > since }
-        let workouts = state.integrations.health ? await HealthService.shared.workouts(since: since) : []
+        if state.integrations.health && UIApplication.shared.isProtectedDataAvailable
+            && (forceSensors || now.timeIntervalSince(inferenceWorkouts.at) >= 900) {
+            inferenceWorkouts.at = now
+            inferenceWorkouts.values = await HealthService.shared.workouts(since: since)
+        }
+        let workouts = state.integrations.health ? inferenceWorkouts.values : []
+        let steps = state.integrations.motion ? inferenceSteps.values : []
         return Signals.make(visits: state.trace.visits.filter { ($0.departure ?? now) > since.addingTimeInterval(-12 * 86400) },
                             book: state.placeBook, motion: state.motion.filter { $0.end > since }, steps: steps,
                             pickups: phoneUse.filter { $0 > since }, charger: plugs, alarms: state.inference.alarmStops,
@@ -335,9 +408,9 @@ extension AppModel {
 
     /// N: run the detectors; sure ones log themselves (as sensor time you can fix), fairly sure ones become the one
     /// question, guesses are left as hints.
-    func runInferences() async {
+    func runInferences(forceSensors: Bool = false) async {
         let now = Date()
-        let sig = await signals(now: now)
+        let sig = await signals(now: now, forceSensors: forceSensors)
         let input = InferenceInput(now: now, calendar: cal, signals: sig, entries: state.entries, tree: state.categories,
                                    book: state.placeBook, dayRules: state.dayRules, learner: state.inference.learner,
                                    done: Set(state.inference.done.keys))
@@ -364,6 +437,7 @@ extension AppModel {
                 let cat = TimeQueryEngine.categoryId(op.fields.category ?? "", tree)
                     ?? addPath(op.fields.category ?? CategoryTree.other, &tree)
                 state.categories = tree
+                guard e.timeIntervalSince(s) >= TimeLog.mistapSeconds else { continue }
                 let id = Entry.sensorId("inference|\(i.id)|\(k)")
                 guard !state.entries.contains(where: { $0.id == id }) else { continue }
                 state.entries.append(Entry(id: id, title: title, start: s, end: e, category: cat, note: i.evidence.joined(separator: "; "),
@@ -513,6 +587,7 @@ extension AppModel {
         let ids = EntryBuilder.apps(Friction.log.sessions, entries: &entries, now: now, since: now.addingTimeInterval(-3 * 86400)) {
             AppKinds.category(for: $0.app, list: list, rules: rules, tree: &tree, pausedApp: $0.scrolling == nil)
         }
+        EntryBuilder.mergeScrolling(&entries, tree: tree)
         if tree != state.categories { state.categories = tree }
         if entries != state.entries { state.entries = entries }
         if shouldSave { save() }
@@ -551,17 +626,31 @@ extension AppModel {
     }
 
     /// The last 7 days, for Review → Your Week.
-    func weekRecap() -> WeekRecap? {
-        let today = cal.startOfDay(for: Date())
-        let days = (0..<7).reversed().compactMap { cal.date(byAdding: .day, value: -$0, to: today) }.filter(isTracked)
-        let before = (7..<35).compactMap { cal.date(byAdding: .day, value: -$0, to: today) }.compactMap(trackedScore)
-        return WeekRecap.make(days: days, scores: days.map(dayScore), before: before, entries: state.entries, tree: state.categories,
-                              moods: state.moods, now: Date(), book: state.dayRules, calendar: cal)
+    func weekRecap() async -> WeekRecap? {
+        let snapshot = state, cal = cal, now = Date(), first = trackingStart
+        let key = MemoKey(state: snapshot, minute: Int(now.timeIntervalSince1970 / 60), extra: "")
+        if let cache = recapCache, cache.key == key, cache.moods == snapshot.moods, cache.first == first { return cache.value }
+        let value = await Task.detached(priority: .userInitiated) {
+            let today = cal.startOfDay(for: now)
+            func days(_ offsets: [Int]) -> [Date] {
+                offsets.compactMap { cal.date(byAdding: .day, value: -$0, to: today) }.filter { $0 >= first }
+            }
+            func score(_ day: Date) -> DayScore {
+                DayScore.make(day, asked: Accountability.asked(on: day, state: snapshot, calendar: cal), entries: snapshot.entries,
+                              items: snapshot.items, tree: snapshot.categories, now: now, book: snapshot.dayRules, calendar: cal)
+            }
+            let week = days(Array((0..<7).reversed()))
+            return WeekRecap.make(days: week, scores: week.map(score), before: days(Array(7..<35)).map(score),
+                                  entries: snapshot.entries, tree: snapshot.categories, moods: snapshot.moods,
+                                  now: now, book: snapshot.dayRules, taper: snapshot.taper, calendar: cal)
+        }.value
+        recapCache = (key, snapshot.moods, first, value)
+        return value
     }
 
     // MARK: The daily pipeline (called from refresh)
 
-    func refreshLog() async {
+    func refreshLog(forceSensors: Bool = false) async {
         let now = Date()
         // B2: scroll sessions, places on entries, nights; H1: tasks past due end as dropped.
         let scrolled = rebuildAppEntries(save: false)
@@ -572,7 +661,7 @@ extension AppModel {
         let expired = state.taskHistory.expire(state.items, entries: state.entries, now: now, calendar: cal)
         log(.log, "rebuild", level: .debug,
             ["scroll": "\(scrolled.count)", "placed": "\(placed)", "named": "\(named.count)", "expired": "\(expired.count)"])
-        await runInferences()
+        await runInferences(forceSensors: forceSensors)
         await ReminderService.shared.sync(self)
     }
 }

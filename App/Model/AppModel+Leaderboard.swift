@@ -6,8 +6,8 @@ import ProductiumCore
 enum LeaderboardClient {
     enum Failure: Error { case status(Int), url }
 
-    private static func request(_ g: BoardGroup, member: Bool, method: String, body: Data? = nil) async throws -> Data {
-        let path = "/v1/g/\(g.id)" + (member ? "/m/\(g.memberId)" : "")
+    private static func request(_ g: BoardGroup, member: Bool, activity: Bool = false, method: String, body: Data? = nil) async throws -> Data {
+        let path = "/v1/g/\(g.id)" + (member ? "/m/\(g.memberId)" : "") + (activity ? "/activity" : "")
         guard let url = URL(string: ProductiumServer.current(g.server) + path) else { throw Failure.url }
         var r = URLRequest(url: url, timeoutInterval: 15)
         r.httpMethod = method
@@ -27,14 +27,33 @@ enum LeaderboardClient {
         _ = try await request(g, member: true, method: "PUT", body: try JSONEncoder().encode(p))
     }
 
+    static func activity(_ g: BoardGroup) async throws -> GroupActivityBoard {
+        guard ProductiumServer.current(g.server) == ProductiumServer.url else { throw Failure.url }
+        return try JSONDecoder().decode(GroupActivityBoard.self, from: try await request(g, member: true, activity: true, method: "GET"))
+    }
+
+    static func postActivity(_ post: GroupActivity, to g: BoardGroup) async throws {
+        guard ProductiumServer.current(g.server) == ProductiumServer.url else { throw Failure.url }
+        _ = try await request(g, member: true, activity: true, method: "PUT", body: try JSONEncoder().encode(post))
+    }
+
     static func leave(_ g: BoardGroup) async throws {
         _ = try await request(g, member: true, method: "DELETE")
     }
 }
 
 extension AppModel {
-    var myBoardPost: BoardPost {
-        Leaderboard.post(name: state.leaderboard.displayName, today: Date(), calendar: cal) { trackedScore($0) }
+    private func makeBoardPost() async -> BoardPost {
+        let snapshot = state, cal = cal, now = Date()
+        return await Task.detached(priority: .utility) {
+            let first = cal.startOfDay(for: snapshot.trackingSince ?? now)
+            return Leaderboard.post(name: snapshot.leaderboard.displayName, today: now, calendar: cal) { day in
+                guard day >= first else { return nil }
+                return DayScore.make(day, asked: Accountability.asked(on: day, state: snapshot, calendar: cal),
+                                     entries: snapshot.entries, items: snapshot.items, tree: snapshot.categories,
+                                     now: now, book: snapshot.dayRules, calendar: cal)
+            }
+        }.value
     }
 
     /// A new group on the default server; you're its first member.
@@ -48,20 +67,27 @@ extension AppModel {
     @discardableResult
     func joinLeaderboard(_ link: String) async -> Bool {
         guard let i = Leaderboard.readInvite(link) else { toast = "That isn't a Productium invite link."; return false }
+        guard i.server == ProductiumServer.url else { toast = "That invite uses an unsupported server."; return false }
         guard !state.leaderboard.displayName.isEmpty else { pendingInvite = link; return false }
-        pendingInvite = nil
-        if state.leaderboard.groups.contains(where: { $0.id == i.group }) { toast = "You're already in \(i.name)."; return true }
+        if state.leaderboard.groups.contains(where: { $0.id == i.group }) {
+            pendingInvite = nil
+            toast = "You're already in \(i.name)."
+            return true
+        }
         let g = BoardGroup(id: i.group, name: i.name, server: i.server, memberId: Leaderboard.randomId(),
                            memberKey: Leaderboard.randomId(), joinedAt: Date())
         return await add(g)
     }
 
     private func add(_ g: BoardGroup) async -> Bool {
+        let post = await makeBoardPost()
         do {
-            try await LeaderboardClient.post(myBoardPost, to: g)
+            try await LeaderboardClient.post(post, to: g)
             state.leaderboard.groups.append(g)
-            state.leaderboard.lastPost[g.id] = myBoardPost
+            pendingInvite = nil
+            state.leaderboard.lastPost[g.id] = post
             state.leaderboard.lastPostAt[g.id] = Date()
+            queueGroupActivity()
             log(.lifecycle, "leaderboard_joined", ["group": g.name])
             await refreshLeaderboards(force: true)
             save()
@@ -74,8 +100,14 @@ extension AppModel {
     }
 
     func leaveLeaderboard(_ id: String) async {
-        guard let g = state.leaderboard.groups.first(where: { $0.id == id }) else { return }
-        try? await LeaderboardClient.leave(g)
+        guard leavingGroup == nil, let g = state.leaderboard.groups.first(where: { $0.id == id }) else { return }
+        leavingGroup = id
+        defer { leavingGroup = nil }
+        do { try await LeaderboardClient.leave(g) }
+        catch {
+            toast = "Couldn't leave \(g.name). Try again when you're online."
+            return
+        }
         state.leaderboard.groups.removeAll { $0.id == id }
         state.leaderboard.boards[id] = nil
         state.leaderboard.lastPost[id] = nil
@@ -85,16 +117,20 @@ extension AppModel {
 
     /// Sends your days when they changed (at most every 15 min) and fetches each board. Launch, refresh, Review.
     func refreshLeaderboards(force: Bool = false) async {
-        guard !state.leaderboard.groups.isEmpty, !state.leaderboard.displayName.isEmpty else { return }
+        guard !refreshingLeaderboards, !state.leaderboard.groups.isEmpty, !state.leaderboard.displayName.isEmpty else { return }
+        refreshingLeaderboards = true
+        defer { refreshingLeaderboards = false }
         for i in state.leaderboard.groups.indices {
             state.leaderboard.groups[i].server = ProductiumServer.current(state.leaderboard.groups[i].server)
         }
-        let post = myBoardPost
-        for g in state.leaderboard.groups {
-            let due = force || Date().timeIntervalSince(state.leaderboard.lastPostAt[g.id] ?? .distantPast) > 15 * 60
-            if due, state.leaderboard.lastPost[g.id] != post {
+        let post = await makeBoardPost()
+        for g in state.leaderboard.groups where groupIsActive(g.id) {
+            let age = Date().timeIntervalSince(state.leaderboard.lastPostAt[g.id] ?? .distantPast)
+            let due = force || age > 15 * 60
+            if due, state.leaderboard.lastPost[g.id] != post || age > 86400 {
                 do {
                     try await LeaderboardClient.post(post, to: g)
+                    guard groupIsActive(g.id) else { continue }
                     state.leaderboard.lastPost[g.id] = post
                     state.leaderboard.lastPostAt[g.id] = Date()
                 } catch {
@@ -102,8 +138,40 @@ extension AppModel {
                 }
             }
             let fetched = (try? await LeaderboardClient.board(g)) ?? state.leaderboard.boards[g.id] ?? Board(members: [])
-            state.leaderboard.boards[g.id] = Leaderboard.withYou(fetched, you: g.memberId, post: post)
+            if groupIsActive(g.id) {
+                state.leaderboard.boards[g.id] = Leaderboard.withYou(fetched, you: g.memberId, post: post)
+            }
         }
+        queueGroupActivity()
         save()
+    }
+
+    private func groupIsActive(_ id: String) -> Bool {
+        leavingGroup != id && state.leaderboard.groups.contains { $0.id == id }
+    }
+
+    func queueGroupActivity() {
+        guard state.leaderboard.groups.contains(where: { ProductiumServer.current($0.server) == ProductiumServer.url }) else { return }
+        groupActivityPending = true
+        guard groupActivityTask == nil else { return }
+        groupActivityTask = Task {
+            defer { groupActivityTask = nil }
+            while groupActivityPending, !Task.isCancelled {
+                let wait = 31 - Date().timeIntervalSince(groupActivitySentAt)
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                guard !Task.isCancelled else { return }
+                groupActivityPending = false
+                let groups = state.leaderboard.groups.filter { groupIsActive($0.id) && ProductiumServer.current($0.server) == ProductiumServer.url }
+                guard !groups.isEmpty else { continue }
+                let snapshot = state, cal = cal
+                let post = await Task.detached(priority: .utility) {
+                    GroupActivity.make(state: snapshot, now: Date(), calendar: cal)
+                }.value
+                for group in groups where groupIsActive(group.id) {
+                    try? await LeaderboardClient.postActivity(post, to: group)
+                }
+                groupActivitySentAt = Date()
+            }
+        }
     }
 }

@@ -72,11 +72,15 @@ public struct NowInput {
     /// v1.6 C1: a paused session, and a resumed session's countdown end.
     public var paused: PausedSession?
     public var resumedEnds: Date?
+    public var overrun: EntryOverrun?
+    public var schoolDay: Bool
 
     public init(now: Date, calendar: Calendar, entries: [Entry], plan: Plan, items: [WorkItem], book: DayRuleBook = DayRuleBook(),
                 tree: CategoryTree, question: Inference? = nil, tiles: [QuickStart] = [], prompts: PromptSettings = PromptSettings(),
-                goalLine: String? = nil, paused: PausedSession? = nil, resumedEnds: Date? = nil) {
+                goalLine: String? = nil, paused: PausedSession? = nil, resumedEnds: Date? = nil, overrun: EntryOverrun? = nil, schoolDay: Bool = false) {
         self.paused = paused
+        self.overrun = overrun
+        self.schoolDay = schoolDay
         self.resumedEnds = resumedEnds
         self.now = now
         self.calendar = calendar
@@ -101,17 +105,29 @@ public enum NowActivity {
         let hm = DateFormatter.local("H:mm", x.calendar)
         let on = { (k: PromptKind) in x.prompts[k] == .liveActivity }
         if let r = TimeLog.running(x.entries) {
+            let decorate = { (state: NowState) -> NowState in
+                guard let overrun = x.overrun else { return state }
+                let id = r.id.uuidString
+                let question = NowCard(kind: .running, title: "Still tracking \(r.title)?",
+                                       subtitle: "Started \(hm.string(from: r.start))", since: r.start,
+                                       buttons: [NowButton("overrun:\(id):yes", "Yes"),
+                                                 NowButton("overrun:\(id):usual", "Stopped at \(hm.string(from: overrun.usualEnd))"),
+                                                 NowButton("overrun:\(id):pick", "Stopped…")])
+                if overrun.askAt <= x.now { return NowState(card: question) }
+                if let until = state.until, until < overrun.askAt { return state }
+                return NowState(card: state.card, then: question, until: overrun.askAt)
+            }
             if let task = r.taskId, x.items.contains(where: { $0.id == task && $0.isOpen }) {
                 var s = session(r, task: task, x, hm)
                 if let e = x.resumedEnds, e > x.now { s.card.ends = e }
-                return s
+                return decorate(s)
             }
             var buttons = [NowButton("stop", "Stop", "stop.fill")]
             if let t = x.tiles.first(where: { $0.key != CategoryRules.key(r.title) }) {
                 buttons.append(NowButton("start:\(t.title)", t.title, t.symbol))
             }
-            return NowState(card: NowCard(kind: .running, title: r.title, subtitle: x.goalLine ?? x.tree.pathText(r.category),
-                                          since: r.start, buttons: buttons, other: true))
+            return decorate(NowState(card: NowCard(kind: .running, title: r.title, subtitle: x.goalLine ?? x.tree.pathText(r.category),
+                                                   since: r.start, buttons: buttons, other: true)))
         }
         if let p = x.paused {
             return NowState(card: NowCard(kind: .running, title: "Paused: \(p.title)", subtitle: "Paused at \(hm.string(from: p.pausedAt))",
@@ -135,7 +151,7 @@ public enum NowActivity {
         }
         if on(.assumed), let a = assumed {
             // v1.6 E4: fixed time (classes, calendar events) counts as happened; it's shown, not asked about.
-            let fixed = TimeLog.isFixed(a, tree: x.tree)
+            let fixed = TimeLog.isFixed(a, tree: x.tree, schoolDay: x.schoolDay)
             let card = fixed
                 ? NowCard(kind: .assumed, title: "\(a.title) until \(hm.string(from: a.end))", subtitle: x.tree.pathText(a.category),
                           buttons: urgent.map { [taskButton($0)] } ?? [])

@@ -41,8 +41,55 @@ def clean(p) -> dict | None:
     return {"name": name, "usual": usual, "days": days}
 
 
+def clean_activity(p, now: float) -> dict | None:
+    if not isinstance(p, dict):
+        return None
+    start = _int(p.get("dayStart"), 0, 10**10)
+    end = _int(p.get("dayEnd"), 0, 10**10)
+    if start is None or end is None or not (22 * 3600 <= end - start <= 26 * 3600 and start <= now < end):
+        return None
+
+    def activity(item, timed: bool):
+        if not isinstance(item, dict):
+            return None
+        title, category = item.get("title"), item.get("category")
+        since = item.get("start")
+        until = item.get("end") if timed else None
+        if not isinstance(title, str) or not title.strip() or not isinstance(category, str):
+            return None
+        if type(since) is not int or not start <= since < end:
+            return None
+        if timed and (type(until) is not int or not since < until <= end):
+            return None
+        title = title.strip()[:120].encode("utf-8", errors="replace").decode()
+        category = category.strip()[:80].encode("utf-8", errors="replace").decode()
+        row = {"title": title, "category": category, "start": since}
+        return {**row, "end": until} if timed else row
+
+    rows, rings = p.get("schedule"), p.get("rings")
+    if not isinstance(rows, list) or len(rows) > Board.MAX_SLICES or not isinstance(rings, dict):
+        return None
+    schedule = [activity(row, True) for row in rows]
+    if any(row is None for row in schedule):
+        return None
+    if any(a["end"] > b["start"] for a, b in zip(schedule, schedule[1:])):
+        return None
+    fields = ("workMinutes", "workGoal", "wakingMinutes", "trackedMinutes", "gaps", "limitMinutes", "limitGoal")
+    ring = {k: _int(rings.get(k), 0, 26 * 60) for k in fields}
+    if any(v is None for v in ring.values()) or ring["trackedMinutes"] > ring["wakingMinutes"]:
+        return None
+    running = activity(p.get("current"), False)
+    last = activity(p.get("last"), True)
+    if (p.get("current") is not None and running is None) or (p.get("last") is not None and last is None):
+        return None
+    if (running is not None and running["start"] > now + 60) or (last is not None and last["end"] > now + 60):
+        return None
+    return {"dayStart": start, "dayEnd": end, "current": running, "last": last, "schedule": schedule, "rings": ring}
+
+
 class Board:
     MAX_DAYS, MAX_MEMBERS, MAX_BODY, TTL = 8, 50, 4096, 60 * 86400
+    MAX_SLICES, MAX_ACTIVITY_BODY, ACTIVITY_INTERVAL = 120, 160 * 1024, 30
 
     def __init__(self, path: Path):
         self._lock = threading.Lock()
@@ -51,20 +98,25 @@ class Board:
         self._db.execute("""CREATE TABLE IF NOT EXISTS members (
             grp TEXT NOT NULL, member TEXT NOT NULL, key_hash TEXT NOT NULL, row TEXT NOT NULL,
             expires REAL NOT NULL, PRIMARY KEY (grp, member))""")
+        self._db.execute("""CREATE TABLE IF NOT EXISTS group_activity (
+            grp TEXT NOT NULL, member TEXT NOT NULL, row TEXT NOT NULL, updated REAL NOT NULL,
+            expires REAL NOT NULL, PRIMARY KEY (grp, member))""")
         self._db.commit()
 
     def _prune(self) -> None:
-        self._db.execute("DELETE FROM members WHERE expires < ?", (time.time(),))
+        now = time.time()
+        self._db.execute("DELETE FROM members WHERE expires < ?", (now,))
+        self._db.execute("DELETE FROM group_activity WHERE expires <= ?", (now,))
 
     def members(self, group: str) -> list[dict]:
-        with self._lock:
+        with self._lock, self._db:
             self._prune()
             rows = self._db.execute("SELECT member, row FROM members WHERE grp=? ORDER BY member LIMIT ?",
                                     (group, self.MAX_MEMBERS)).fetchall()
         return [{"id": m, **json.loads(r)} for m, r in rows]
 
     def owner(self, group: str, member: str) -> str | None:
-        with self._lock:
+        with self._lock, self._db:
             self._prune()
             row = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
         return row[0] if row else None
@@ -81,7 +133,39 @@ class Board:
                              (group, member, key_hash, json.dumps(row), time.time() + self.TTL))
             self._db.commit()
 
+    def activity_members(self, group: str) -> list[dict]:
+        with self._lock, self._db:
+            self._prune()
+            rows = self._db.execute("""SELECT m.member, m.row, a.row, a.updated FROM members m
+                LEFT JOIN group_activity a ON a.grp=m.grp AND a.member=m.member WHERE m.grp=?
+                ORDER BY m.member LIMIT ?""", (group, self.MAX_MEMBERS)).fetchall()
+        now = time.time()
+        out = []
+        for member, public, private, updated in rows:
+            live = json.loads(private) if private else None
+            if live:
+                live["updatedAt"] = int(updated)
+                if now - updated > 2 * 3600:
+                    live["current"] = None
+            out.append({"id": member, "name": json.loads(public)["name"], "activity": live})
+        return out
+
+    def put_activity(self, group: str, member: str, key_hash: str, post: dict) -> int:
+        with self._lock, self._db:
+            self._prune()
+            now = time.time()
+            owner = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
+            if not owner or owner[0] != key_hash:
+                return 403
+            recent = self._db.execute("SELECT updated FROM group_activity WHERE grp=? AND member=?", (group, member)).fetchone()
+            if recent and now - recent[0] < self.ACTIVITY_INTERVAL:
+                return 429
+            self._db.execute("INSERT OR REPLACE INTO group_activity VALUES (?,?,?,?,?)",
+                             (group, member, json.dumps(post, ensure_ascii=False), now, post["dayEnd"]))
+        return 200
+
     def delete(self, group: str, member: str) -> None:
         with self._lock:
             self._db.execute("DELETE FROM members WHERE grp=? AND member=?", (group, member))
+            self._db.execute("DELETE FROM group_activity WHERE grp=? AND member=?", (group, member))
             self._db.commit()
