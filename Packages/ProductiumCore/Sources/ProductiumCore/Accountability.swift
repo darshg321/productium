@@ -32,6 +32,22 @@ public struct DayAccount: Hashable, Sendable {
     public var behind: [UUID] { met ? [] : tasks.filter { !$0.deferred && $0.did < $0.asked }.map(\.taskId) }
 }
 
+struct DayAccountFacts {
+    let slices: [LogSlice]
+    let account: DayAccount
+    let wakingMinutes: Int
+    let untrackedMinutes: Int
+
+    init(_ day: Date, asked: [UUID: Int], entries: [Entry], items: [WorkItem], tree: CategoryTree,
+         now: Date, book: DayRuleBook, calendar cal: Calendar) {
+        let slices = TimeLog.past(entries, in: Days.dayInterval(day, cal), now: now, book: book, calendar: cal)
+        self.slices = slices
+        account = Accountability.account(day, asked: asked, slices: slices, items: items, now: now, calendar: cal)
+        wakingMinutes = slices.filter { $0.entry == nil || !tree.isUnder($0.category, CategoryTree.sleep) }.reduce(0) { $0 + $1.minutes }
+        untrackedMinutes = slices.filter { $0.entry == nil }.reduce(0) { $0 + $1.minutes }
+    }
+}
+
 public enum Accountability {
     public static func day(_ day: Date, asked: [UUID: Int], entries: [Entry], items: [WorkItem], now: Date,
                            book: DayRuleBook = DayRuleBook(), calendar cal: Calendar) -> DayAccount {
@@ -99,13 +115,10 @@ public struct DayScore: Hashable, Sendable {
 
     public static func make(_ day: Date, asked: [UUID: Int], entries: [Entry], items: [WorkItem], tree: CategoryTree,
                             now: Date, book: DayRuleBook = DayRuleBook(), calendar cal: Calendar) -> DayScore {
-        let slices = TimeLog.past(entries, in: Days.dayInterval(day, cal), now: now, book: book, calendar: cal)
-        let acct = Accountability.account(day, asked: asked, slices: slices, items: items, now: now, calendar: cal)
-        let asleep = slices.filter { $0.entry.map { tree.isUnder($0.category, CategoryTree.sleep) } ?? false }.reduce(0) { $0 + $1.minutes }
-        let total = slices.reduce(0) { $0 + $1.minutes }
-        let untracked = slices.filter { $0.entry == nil }.reduce(0) { $0 + $1.minutes }
-        let scrolling = slices.filter { $0.entry.map { tree.isUnder($0.category, CategoryTree.scrolling) } ?? false }.reduce(0) { $0 + $1.minutes }
-        return DayScore(wakingMinutes: max(0, total - asleep), untrackedMinutes: untracked, workMinutes: acct.did,
+        let day = DayAccountFacts(day, asked: asked, entries: entries, items: items, tree: tree, now: now, book: book, calendar: cal)
+        let acct = day.account
+        let scrolling = day.slices.filter { $0.entry.map { tree.isUnder($0.category, CategoryTree.scrolling) } ?? false }.reduce(0) { $0 + $1.minutes }
+        return DayScore(wakingMinutes: day.wakingMinutes, untrackedMinutes: day.untrackedMinutes, workMinutes: acct.did,
                         askedMinutes: acct.asked, deadlinesDue: acct.deadlinesMet.count + acct.deadlinesMissed.count,
                         deadlinesMet: acct.deadlinesMet.count, scrollingMinutes: scrolling)
     }

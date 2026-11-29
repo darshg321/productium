@@ -69,6 +69,11 @@ public enum Planner {
         return plan
     }
 
+    public static func wakePlan(for day: Date, input: PlannerInput) -> WakePlan {
+        let range = Days.dayInterval(day, input.calendar)
+        return Context(input: input, range: range).wakePlan(on: range.start)
+    }
+
     public static func merge(previous: Plan, new: Plan, now: Date, calendar: Calendar) -> Plan {
         let keep = previous.blocks.filter { $0.end <= now && calendar.isDate($0.start, inSameDayAs: now) }
         let keptIds = Set(keep.map(\.id))
@@ -139,13 +144,13 @@ public enum Planner {
         let entryDays: [DayKey: [DayEntry]]
         let timetableInEntries: Bool
 
-        init(input: PlannerInput) {
+        init(input: PlannerInput, range: DateInterval? = nil) {
             self.input = input
             let ev = DayRuleEvaluator(book: input.dayRules, calendar: input.calendar)
             self.evaluator = ev
             let today = input.calendar.startOfDay(for: input.now)
             let end = input.calendar.date(byAdding: .day, value: input.horizonDays + 1, to: today) ?? today
-            let occ = Days.expand(input.entries.filter { $0.source != .plan }, in: DateInterval(start: today, end: end),
+            let occ = Days.expand(input.entries.filter { $0.source != .plan }, in: range ?? DateInterval(start: today, end: end),
                                   now: input.now, book: input.dayRules, calendar: input.calendar, evaluator: ev)
             self.entryDays = Dictionary(grouping: occ, by: { DayKeys.key($0.start, input.calendar) })
             self.timetableInEntries = Days.hasTimetable(input.entries, tree: input.categories)

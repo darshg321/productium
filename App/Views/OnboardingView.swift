@@ -226,13 +226,17 @@ struct OnboardingView: View {
             Text("Write your school hours, your activities and anything coming up. A screenshot of your timetable works too. For example: “school mon–fri 8:30 to 3, soccer mon and wed 4–5:30, chem test thursday, college essay due dec 1”.")
                 .lineSpacing(3)
             DumpBox()
-            let known = model.legacyCommitments
+            let known = model.state.entries.filter {
+                $0.source == .you && $0.repeats != nil && $0.end != nil && $0.category != CategoryTree.sleep
+            }.sorted { ($0.start, $0.title) < ($1.start, $1.title) }
             if !known.isEmpty || !model.state.items.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("So far").font(.subheadline.weight(.semibold))
-                    ForEach(known) { c in
-                        Text("\(c.title), \(c.weekdays.sorted().map { Calendar.current.shortWeekdaySymbols[$0 - 1] }.joined(separator: " ")), \(c.start.label) to \(c.end.label)")
-                            .font(.subheadline)
+                    ForEach(known) { entry in
+                        if let repeatRule = entry.repeats, let end = entry.end {
+                            Text("\(entry.title), \(repeatRule.days.text(model.cal)), \(entry.start.hm) to \(end.hm)")
+                                .font(.subheadline)
+                        }
                     }
                     ForEach(model.state.items.filter { $0.isOpen && $0.parentId == nil }) { i in
                         Text("\(i.title), due \(i.due.relativeDay)").font(.subheadline)
@@ -245,12 +249,9 @@ struct OnboardingView: View {
 
     private var sleep: some View {
         @Bindable var m = model
-        let monday = Calendar.current.nextDate(after: Date(), matching: DateComponents(weekday: 2), matchingPolicy: .nextTime) ?? Date()
-        let wake = WakePlanner.plan(for: monday, events: model.legacyCommitments.compactMap { c in
-                                        Calendar.current.date(bySettingHour: c.start.hour, minute: c.start.minute, second: 0, of: monday)
-                                            .map { FixedEvent(id: c.id.uuidString, title: c.title, start: $0, end: $0.addingTimeInterval(3600), kind: c.kind) }
-                                    }, routines: model.routines,
-                                    prefs: model.state.prefs, calendar: .current)
+        let now = Date()
+        let monday = model.cal.nextDate(after: now, matching: DateComponents(weekday: 2), matchingPolicy: .nextTime) ?? now
+        let wake = Planner.wakePlan(for: monday, input: model.plannerInput(now: now))
         return VStack(alignment: .leading, spacing: 18) {
             IconTile(symbol: "bed.double.fill", color: Theme.sleep, size: 56)
             Text("Sleep").font(.largeTitle.weight(.bold))
@@ -259,7 +260,7 @@ struct OnboardingView: View {
             Stepper(value: $m.state.prefs.sleepNeedMinutes, in: 480...600, step: 15) {
                 Text("About \(durationLabel(model.state.prefs.sleepNeedMinutes)) a night").font(.headline)
             }
-            Text("On a school day that means up at \(wake.wake.hm) and in bed by \(wake.wake.addingTimeInterval(-Double(model.state.prefs.sleepNeedMinutes) * 60).hm).")
+            Text("For next Monday: up at \(wake.wake.hm) and in bed by \(wake.wake.addingTimeInterval(-Double(model.state.prefs.sleepNeedMinutes) * 60).hm).")
                 .foregroundStyle(.secondary)
         }
     }

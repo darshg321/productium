@@ -141,8 +141,10 @@ public struct BoxReceipt: Hashable, Sendable {
     public var dayRulesBefore: DayRuleBook?
     public var goalsBefore: [Goal]?
     public var placesBefore: PlaceBook?
-    /// Planned entries this turn made yours (Undo puts them back in the plan).
-    public var plannedAdopted: [Entry] = []
+    var plannedRemoved: [Entry] = []
+    var taskRecordsBefore: [UUID: TaskRecord?] = [:]
+    var estimatesBefore: [String: LearnedModel.RunningMean?] = [:]
+    var estimatesAfter: [String: LearnedModel.RunningMean] = [:]
     public init() {}
 
     /// v1.5 C4: the reply follows what actually happened, not the model's text. When nothing it asked for worked, the
@@ -160,6 +162,8 @@ public struct BoxState: Sendable {
     public var entries: [Entry]
     public var rules: [Rule]
     public var items: [WorkItem]
+    public var taskHistory = TaskHistory()
+    public var learned = LearnedModel()
     public var categories: CategoryTree
     public var dayRules: DayRuleBook
     public var sleepFloorMinutes: Int
@@ -241,7 +245,15 @@ public enum BoxApplier {
         if let t = r.categoriesBefore { s.categories = t }
         if let b = r.dayRulesBefore { s.dayRules = b }
         if let g = r.goalsBefore { s.goals = g }
-        for e in r.plannedAdopted { var p = e; p.source = .plan; s.planned.append(p) }
+        let plannedIds = Set(s.planned.map(\.id))
+        s.planned += r.plannedRemoved.filter { !plannedIds.contains($0.id) }
+        for (id, old) in r.taskRecordsBefore {
+            s.taskHistory.records.removeAll { $0.id == id }
+            if let old { s.taskHistory.add(old) }
+        }
+        for (kind, old) in r.estimatesBefore where s.learned.estimateRatio[kind] == r.estimatesAfter[kind] {
+            s.learned.estimateRatio[kind] = old
+        }
         if let p = r.placesBefore { s.places = p }
     }
 
@@ -384,10 +396,10 @@ public enum BoxApplier {
             let hits = s.planned.indices.filter { EntryRef.matches(p, s.planned[$0].id) }
             guard hits.count == 1 else { return nil }
             var e = s.planned.remove(at: hits[0])
+            r.plannedRemoved.append(e)
             e.source = .you
             e.createdAt = now
             r.before[e.id] = .some(nil)
-            r.plannedAdopted.append(e)
             s.entries.append(e)
             return (s.entries.count - 1, p.occurrence)
         }
@@ -567,25 +579,19 @@ public enum BoxApplier {
             snapTask(s.items[i].id, s)
             let f = op.fields
             switch op.verb {
-            case .done:
-                s.items[i].state = .done
-                s.items[i].doneAt = now
-                if TimeLog.running(s.entries)?.taskId == s.items[i].id { stop(BoxFields(), &s) }
-                clearSessions(s.items[i].id, &s)
-                return r.lines.append("Done: \(s.items[i].title)")
-            case .drop:
-                s.items[i].state = .dropped
-                s.items[i].doneAt = now
-                clearSessions(s.items[i].id, &s)
-                return r.lines.append("Dropped: \(s.items[i].title)")
+            case .done, .drop:
+                finishTask(i, done: op.verb == .done, why: f.note, &s)
+                return
             default: break
             }
             var t = s.items[i]
             // v1.5: "it isn't actually done" puts a finished or cleared task back.
-            if ["reopen", "open", "not done"].contains(f.text?.lowercased() ?? ""), t.state != .open {
-                t.state = .open
-                t.doneAt = nil
-                s.items[i] = t
+            if ["reopen", "open", "not done"].contains(f.text?.lowercased() ?? "") {
+                guard !t.isOpen else { return }
+                reopenTask(i, &s)
+                if let parent = t.parentId, let j = s.items.firstIndex(where: { $0.id == parent && $0.isDone }) {
+                    reopenTask(j, &s)
+                }
                 return r.lines.append("Reopened: \(t.title)")
             }
             if let v = f.title { t.title = String(v.prefix(120)) }
@@ -605,12 +611,48 @@ public enum BoxApplier {
             r.lines.append("Changed task \(t.title)")
         }
 
-        /// v1.6 A6: a closed task keeps only the time you tracked on it.
-        mutating func clearSessions(_ task: UUID, _ s: inout BoxState) {
+        mutating func finishTask(_ i: Int, done: Bool, why: String?, _ s: inout BoxState) {
+            let target: TaskState = done ? .done : .dropped
+            guard s.items[i].state != target else { return }
+            let id = s.items[i].id
+            snapTask(id, s)
+            if TimeLog.running(s.entries)?.taskId == id { stop(BoxFields(), &s) }
             let old = s.entries
-            Sessions.clearPlanned(of: task, in: &s.entries)
-            Sessions.clearPlanned(of: task, in: &s.planned)
+            r.plannedRemoved += s.planned.filter { $0.taskId == id && Sessions.isUnworkedPlan($0) }
+            Sessions.clearPlanned(of: id, in: &s.entries)
+            Sessions.clearPlanned(of: id, in: &s.planned)
             snapAll(old, s.entries)
+            s.items[i].state = target
+            s.items[i].doneAt = now
+            let t = s.items[i]
+            snapTaskRecord(id, s)
+            s.taskHistory.add(TaskHistory.record(t, cleared: !done, why: why, entries: s.entries, now: now, calendar: cal))
+            if done, t.completedMinutes >= 10 {
+                let kind = t.kind.rawValue
+                if r.estimatesBefore[kind] == nil { r.estimatesBefore[kind] = .some(s.learned.estimateRatio[kind]) }
+                s.learned.recordCompletion(kind: t.kind, estimated: t.estimateMinutes, actual: t.completedMinutes)
+                r.estimatesAfter[kind] = s.learned.estimateRatio[kind]
+            }
+            if done, let parent = t.parentId, !s.items.contains(where: { $0.parentId == parent && $0.isOpen }),
+               let j = s.items.firstIndex(where: { $0.id == parent }) {
+                finishTask(j, done: true, why: nil, &s)
+            }
+            r.lines.append("\(done ? "Done" : "Dropped"): \(t.title)")
+        }
+
+        mutating func snapTaskRecord(_ id: UUID, _ s: BoxState) {
+            if r.taskRecordsBefore[id] == nil {
+                r.taskRecordsBefore[id] = .some(s.taskHistory.records.first { $0.id == id })
+            }
+        }
+
+        mutating func reopenTask(_ i: Int, _ s: inout BoxState) {
+            let id = s.items[i].id
+            snapTask(id, s)
+            snapTaskRecord(id, s)
+            s.items[i].state = .open
+            s.items[i].doneAt = nil
+            s.taskHistory.records.removeAll { $0.id == id }
         }
 
         mutating func removeTask(_ op: BoxOp, _ s: inout BoxState) {

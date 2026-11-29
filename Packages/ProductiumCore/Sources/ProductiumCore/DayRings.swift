@@ -60,17 +60,11 @@ public struct DayRings: Codable, Hashable, Sendable {
 
     public static func make(_ day: Date, asked: [UUID: Int], entries: [Entry], items: [WorkItem], tree: CategoryTree, limit: Int,
                             now: Date, book: DayRuleBook = DayRuleBook(), calendar cal: Calendar) -> DayRings {
-        let slices = TimeLog.past(entries, in: Days.dayInterval(day, cal), now: now, book: book, calendar: cal)
-        let acct = Accountability.account(day, asked: asked, slices: slices, items: items, now: now, calendar: cal)
-        let under = { (s: LogSlice, c: CategoryID) in s.entry.map { tree.isUnder($0.category, c) } ?? false }
-        let asleep = slices.filter { under($0, CategoryTree.sleep) }.reduce(0) { $0 + $1.minutes }
-        let total = slices.reduce(0) { $0 + $1.minutes }
-        let untracked = slices.filter { $0.entry == nil }.reduce(0) { $0 + $1.minutes }
-        let waking = max(0, total - asleep)
-        let unproductive = slices.filter { under($0, CategoryTree.unproductive) }.reduce(0) { $0 + $1.minutes }
-        let gaps = Goals.gaps(slices).count
-        return DayRings(workMinutes: acct.did, workGoal: acct.asked, wakingMinutes: waking, trackedMinutes: max(0, waking - untracked),
-                        gaps: gaps, limitMinutes: unproductive, limitGoal: limit)
+        let day = DayAccountFacts(day, asked: asked, entries: entries, items: items, tree: tree, now: now, book: book, calendar: cal)
+        let unproductive = day.slices.filter { $0.entry.map { tree.isUnder($0.category, CategoryTree.unproductive) } ?? false }.reduce(0) { $0 + $1.minutes }
+        return DayRings(workMinutes: day.account.did, workGoal: day.account.asked, wakingMinutes: day.wakingMinutes,
+                        trackedMinutes: max(0, day.wakingMinutes - day.untrackedMinutes), gaps: Goals.gaps(day.slices).count,
+                        limitMinutes: unproductive, limitGoal: limit)
     }
 
     /// Your usual day of this kind: the median of each ring over the last 4 days of the same kind (school / free).
