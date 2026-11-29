@@ -182,4 +182,15 @@ final class EntryBuilderTests: XCTestCase {
         EntryBuilder.phoneAfterBedtime(uses, entries: &entries, now: Fx.mon(8, plusDays: 1))
         XCTAssertEqual(entries.filter { $0.source == .sensor }.count, 2)
     }
+
+    func testPhoneUseAlreadyLoggedAsAnAppIsNotLoggedTwice() {
+        let sleep = Entry(title: "Sleep", start: Fx.mon(23), end: Fx.mon(7, plusDays: 1), category: CategoryTree.sleep,
+                          alert: .wake, source: .plan)
+        let app = Entry(title: "TikTok", start: Fx.mon(23, 5), end: Fx.mon(23, 30), category: CategoryTree.scrolling + ".tiktok",
+                        source: .sensor)
+        var entries = [sleep, app]
+        EntryBuilder.phoneAfterBedtime([EntryBuilder.PhoneUse(start: Fx.mon(23, 10), end: Fx.mon(23, 25))], entries: &entries,
+                                       now: Fx.mon(8, plusDays: 1))
+        XCTAssertFalse(entries.contains { $0.title == "Phone" })
+    }
 }

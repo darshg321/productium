@@ -6,6 +6,13 @@ public struct GroupActivity: Codable, Hashable, Sendable {
         public let category: String
         public let start: Int
         public let end: Int?
+
+        public init(title: String, category: String, start: Int, end: Int?) {
+            self.title = title
+            self.category = category
+            self.start = start
+            self.end = end
+        }
     }
 
     public let dayStart: Int
@@ -15,6 +22,8 @@ public struct GroupActivity: Codable, Hashable, Sendable {
     public let schedule: [Block]
     public let rings: DayRings
     public var updatedAt: Int? = nil
+    /// The day's Planned column (1.7.3; older members send none).
+    public var planned: [Block]? = nil
 
     public static func make(state: AppState, now: Date, calendar cal: Calendar) -> Self {
         let day = Days.dayInterval(now, cal)
@@ -47,8 +56,11 @@ public struct GroupActivity: Codable, Hashable, Sendable {
                                  entries: state.entries, items: state.items, tree: tree,
                                  limit: DayRings.limit(goals: state.goals, taper: state.taper, tree: tree), now: now,
                                  book: state.dayRules, calendar: cal)
+        let planned = Days.expand(state.entries, in: day, now: now, book: state.dayRules, calendar: cal, keepWorkedPlans: true)
+            .filter(\.showsAsPlanned)
         return Self(dayStart: seconds(day.start), dayEnd: seconds(day.end), current: current, last: past.last,
-                    schedule: Array(past.suffix(120 - min(60, future.count))) + future.prefix(60), rings: rings)
+                    schedule: Array(past.suffix(120 - min(60, future.count))) + future.prefix(60), rings: rings,
+                    planned: Array(scheduled(TimeLog.resolve(planned, in: day)).prefix(120)))
     }
 }
 

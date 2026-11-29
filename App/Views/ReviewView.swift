@@ -145,6 +145,7 @@ struct TodaySummaryCard: View {
             HStack(alignment: .top) {
                 LabeledNumber(label: "Day Score", value: "\(score.score)")
                 if let vs { LabeledNumber(label: vs.2.capitalizedFirst, value: "\(vs.1)") }
+                if score.onPlan >= 0.5 { LabeledNumber(label: "On Plan", value: "+\(Int(score.onPlan.rounded()))") }
             }
         }
         .sheet(isPresented: $showingDay) { RingDaySheet(day: day) }

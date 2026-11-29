@@ -18,6 +18,11 @@ struct ScheduleView: View {
                 WeekStrip(selected: $day, weekStart: $weekStart)
                 Divider()
                 DayEntryList(day: day)
+                    .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { v in
+                        let w = v.translation.width
+                        guard abs(w) > 80, abs(w) > abs(v.translation.height) * 2 else { return }
+                        step(w < 0 ? 1 : -1)
+                    })
             }
             .background(Theme.background)
             .navigationTitle(title)
@@ -35,6 +40,15 @@ struct ScheduleView: View {
                 }
             }
             .usageMeter()
+        }
+    }
+
+    /// Swiping the day grid moves a day, and the week strip follows.
+    private func step(_ days: Int) {
+        let cal = Calendar.current
+        withAnimation(.snappy) {
+            day = cal.date(byAdding: .day, value: days, to: day) ?? day
+            weekStart = ScheduleView.week(of: day)
         }
     }
 
@@ -125,9 +139,17 @@ struct DayEntryList: View {
     @State private var editing: DayEntry?
     @State private var filling: LogSlice?
     @State private var sleepSettings = false
+    @AppStorage("schedule.zoom") private var zoom: Double = 1
+    @State private var pinch: CGFloat = 1
 
     static let hourHeight: CGFloat = 64
     static let gutter: CGFloat = 52
+    static let zoomRange: ClosedRange<Double> = 0.5...3
+
+    /// Pinch to zoom the hour grid; the zoom is kept.
+    private var hourHeight: CGFloat {
+        Self.hourHeight * CGFloat(min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, zoom * Double(pinch))))
+    }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { ctx in
@@ -136,8 +158,7 @@ struct DayEntryList: View {
             let span = Days.dayInterval(day, cal)
             let rows = Days.expand(model.state.entries, in: span, now: now, book: model.state.dayRules, calendar: cal,
                                    keepWorkedPlans: true)
-            let planned = rows.filter { $0.source == .plan || $0.source == .calendar || $0.entry.repeats != nil
-                || $0.isPlannedSession || ($0.source == .you && $0.entry.createdAt < $0.start.addingTimeInterval(-60)) }
+            let planned = rows.filter(\.showsAsPlanned)
             let plannedIDs = Set(planned.map(\.id))
             let slices = TimeLog.past(model.state.entries, in: span, now: now, book: model.state.dayRules, calendar: cal)
             let worked = Set(planned.filter { p in
@@ -163,6 +184,12 @@ struct DayEntryList: View {
                             .padding(.bottom, 24)
                     }
                 }
+                .simultaneousGesture(MagnifyGesture()
+                    .onChanged { pinch = $0.magnification }
+                    .onEnded { v in
+                        zoom = min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, zoom * Double(v.magnification)))
+                        pinch = 1
+                    })
                 .onAppear { scrollToStart(proxy, rows: rows, span: span, now: now) }
                 .onChange(of: day) { _, _ in scrollToStart(proxy, rows: rows, span: span, now: now) }
             }
@@ -175,12 +202,20 @@ struct DayEntryList: View {
             .confirmationDialog(filling.map { "\($0.start.hm) – \($0.end.hm)" } ?? "", isPresented: Binding(
                 get: { filling != nil }, set: { if !$0 { filling = nil } }), titleVisibility: .visible) {
                 if let g = filling {
+                    ForEach(openTasks) { t in
+                        Button(t.title) { model.logStretch(t, DateInterval(start: g.start, end: g.end)) }
+                    }
                     ForEach(model.startButtons(now: now).row.prefix(6)) { b in
                         Button(b.title) { model.logStretch(b.title, DateInterval(start: g.start, end: g.end)) }
                     }
                 }
             }
         }
+    }
+
+    /// Any open task can fill an untracked stretch, soonest due first.
+    private var openTasks: [WorkItem] {
+        model.state.items.filter { $0.isOpen && $0.parentId == nil }.sorted { $0.due < $1.due }
     }
 
     private func scrollToStart(_ proxy: ScrollViewProxy, rows: [DayEntry], span: DateInterval, now: Date) {
@@ -191,7 +226,7 @@ struct DayEntryList: View {
     }
 
     private func y(_ d: Date, _ span: DateInterval) -> CGFloat {
-        CGFloat(min(max(d.timeIntervalSince(span.start), 0), span.duration) / 3600) * Self.hourHeight
+        CGFloat(min(max(d.timeIntervalSince(span.start), 0), span.duration) / 3600) * hourHeight
     }
 
     private func grid(rows: [DayEntry], actual: [LogSlice], gaps: [LogSlice], worked: Set<String>,
@@ -208,7 +243,7 @@ struct DayEntryList: View {
                         Rectangle().fill(Color(.separator)).frame(height: 0.5)
                     }
                     .frame(height: 12)
-                    .padding(.top, max(0, CGFloat(h) * Self.hourHeight - 6))
+                    .padding(.top, max(0, CGFloat(h) * hourHeight - 6))
                     .id(h)
                 }
                 ForEach(gaps, id: \.start) { g in
@@ -261,7 +296,7 @@ struct DayEntryList: View {
                 }
             }
         }
-        .frame(height: CGFloat(hours) * Self.hourHeight)
+        .frame(height: CGFloat(hours) * hourHeight)
         .padding(.trailing, 12)
     }
 

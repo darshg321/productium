@@ -74,6 +74,12 @@ def clean_activity(p, now: float) -> dict | None:
         return None
     if any(a["end"] > b["start"] for a, b in zip(schedule, schedule[1:])):
         return None
+    planned_rows = p.get("planned") or []
+    if not isinstance(planned_rows, list) or len(planned_rows) > Board.MAX_SLICES:
+        return None
+    planned = [activity(row, True) for row in planned_rows]
+    if any(row is None for row in planned) or any(a["end"] > b["start"] for a, b in zip(planned, planned[1:])):
+        return None
     fields = ("workMinutes", "workGoal", "wakingMinutes", "trackedMinutes", "gaps", "limitMinutes", "limitGoal")
     ring = {k: _int(rings.get(k), 0, 26 * 60) for k in fields}
     if any(v is None for v in ring.values()) or ring["trackedMinutes"] > ring["wakingMinutes"]:
@@ -84,7 +90,8 @@ def clean_activity(p, now: float) -> dict | None:
         return None
     if (running is not None and running["start"] > now + 60) or (last is not None and last["end"] > now + 60):
         return None
-    return {"dayStart": start, "dayEnd": end, "current": running, "last": last, "schedule": schedule, "rings": ring}
+    return {"dayStart": start, "dayEnd": end, "current": running, "last": last, "schedule": schedule, "rings": ring,
+            "planned": planned}
 
 
 class Board:

@@ -195,6 +195,7 @@ struct PeekStack<Content: View>: View {
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .offset(x: drag)
                 .opacity(1 - min(0.5, abs(drag) / 400))
+                .background { if drag != 0 { reveal } }
                 .simultaneousGesture(DragGesture(minimumDistance: 24)
                     .onChanged { v in
                         guard abs(v.translation.width) > abs(v.translation.height) else { return }
@@ -227,6 +228,21 @@ struct PeekStack<Content: View>: View {
             }
         }
         .animation(.snappy, value: remaining)
+    }
+
+    /// What a swipe will do, shown under the card as it moves: right is the first action, left dismisses.
+    private var reveal: some View {
+        let right = drag > 0
+        return HStack {
+            if !right { Spacer() }
+            Image(systemName: right ? "checkmark" : "xmark").font(.title3.weight(.bold)).foregroundStyle(.white)
+                .opacity(min(1, abs(drag) / 90))
+            if right { Spacer() }
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(right ? Color.green : Color.red, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .allowsHitTesting(false)
     }
 }
 

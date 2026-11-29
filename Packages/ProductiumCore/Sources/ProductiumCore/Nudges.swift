@@ -459,15 +459,18 @@ public enum NudgePlanner {
 
     /// D2: at most `cap` notifications a day (alarms aren't counted). The least important go first. v1.6 C4: sleep
     /// (wind-down, bedtime, the sleep question) and the morning summary outrank leaving and session starts; with the Live
-    /// Activity showing, session starts (which it already shows) go first.
-    public static func capped(_ xs: [PlannedNudge], cap: Int, liveActivity: Bool = false,
+    /// Activity showing, session starts (which it already shows) go first, but only while it lasts (`liveUntil`: iOS
+    /// ends it after 8 hours and can't start one from the background).
+    public static func capped(_ xs: [PlannedNudge], cap: Int, liveActivity: Bool = false, liveUntil: Date? = nil,
                               calendar cal: Calendar) -> (kept: [PlannedNudge], dropped: [PlannedNudge]) {
         guard cap > 0 else { return (xs, []) }
         var kept: [PlannedNudge] = [], dropped: [PlannedNudge] = []
-        let priority = { (k: NudgeKind) in liveActivity && k == .start ? 99 : capRank(k) }
+        let priority = { (n: PlannedNudge) in
+            liveActivity && n.kind == .start && (liveUntil.map { n.at < $0 } ?? true) ? 99 : capRank(n.kind)
+        }
         for (_, day) in Dictionary(grouping: xs, by: { cal.startOfDay(for: $0.at) }) {
             let counted = day.filter { $0.kind != .running }
-            let order = counted.sorted { (priority($0.kind), $0.at) < (priority($1.kind), $1.at) }
+            let order = counted.sorted { (priority($0), $0.at) < (priority($1), $1.at) }
             let keep = Set(order.prefix(cap).map(\.id))
             for n in day { if n.kind == .running || keep.contains(n.id) { kept.append(n) } else { dropped.append(n) } }
         }

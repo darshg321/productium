@@ -31,6 +31,16 @@ final class OutboxTests: XCTestCase {
         XCTAssertEqual(box.items.count, 1)
     }
 
+    func testSendingAFailedReplyAgainIsTheSameReply() throws {
+        var box = Outbox()
+        let id = try XCTUnwrap(box.add("math hw 2hrs today", source: .app, at: t0))
+        box.failed(id, error: "usage limit", at: t0)
+        let later = t0.addingTimeInterval(8 * 60)
+        XCTAssertEqual(box.add("math hw 2hrs today", source: .app, at: later), id)
+        box.sent(id)
+        XCTAssertTrue(box.items.isEmpty, "nothing left to apply twice")
+    }
+
     func testALateAnswerKeepsWhenAndWhatItAnswered() {
         let item = OutboxItem(text: "gym", at: t0, source: .notification, context: "What are you up to? (15:40)")
         XCTAssertEqual(item.boxText(now: t0.addingTimeInterval(60), calendar: Fx.cal), "(Answering: What are you up to? (15:40)) gym")

@@ -200,6 +200,15 @@ final class V16TaskTwinTests: XCTestCase {
                                      to: &s, now: Fx.mon(13), calendar: Fx.cal)
         XCTAssertEqual(s.items.count, 3, "\(other.lines)")
     }
+
+    func testTasksThatShareOneWordAreNotTwins() {
+        let icey = WorkItem(title: "Film Icey reel", kind: .project, due: Fx.mon(23, 59), estimateMinutes: 90)
+        var s = BoxState(items: [icey])
+        _ = BoxApplier.apply([BoxOp(.task, .add, BoxFields(title: "ASIC reel", due: "2026-11-16 23:59", minutes: 60))],
+                             to: &s, now: Fx.mon(13), calendar: Fx.cal)
+        XCTAssertEqual(s.items.map(\.title).sorted(), ["ASIC reel", "Film Icey reel"])
+        XCTAssertEqual(s.items.first { $0.id == icey.id }?.estimateMinutes, 90)
+    }
 }
 
 final class V16CategoryTests: XCTestCase {
@@ -292,6 +301,8 @@ final class V16NudgeCapTests: XCTestCase {
         XCTAssertEqual(Set(kept.map(\.id)), ["wind", "bed", "sleep", "go"])
         let (la, _) = NudgePlanner.capped(xs, cap: 5, liveActivity: true, calendar: cal)
         XCTAssertFalse(la.contains { $0.kind == .start })
+        let (ending, _) = NudgePlanner.capped(xs, cap: 5, liveActivity: true, liveUntil: Fx.mon(17), calendar: cal)
+        XCTAssertEqual(ending.filter { $0.kind == .start }.map(\.id), ["s2"], "after the Live Activity ends, starts are sent")
     }
 }
 

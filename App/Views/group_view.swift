@@ -149,11 +149,9 @@ private struct GroupMemberCard: View {
                     Text("Updated \(time(updated).formatted(.relative(presentation: .named)))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if !activity.schedule.isEmpty {
+                if !activity.schedule.isEmpty || !(activity.planned ?? []).isEmpty {
                     DisclosureGroup("Today’s Schedule") {
-                        ForEach(Array(activity.schedule.enumerated()), id: \.offset) { _, block in
-                            activityRow(block, label: nil, subtitle: span(block)).padding(.vertical, 3)
-                        }
+                        GroupDayGrid(activity: activity).padding(.top, 8)
                     }
                 }
             } else {
@@ -176,6 +174,83 @@ private struct GroupMemberCard: View {
         let start = time(block.start).formatted(date: .omitted, time: .shortened)
         guard let end = block.end else { return start }
         return "\(start)–\(time(end).formatted(date: .omitted, time: .shortened))"
+    }
+}
+
+/// A member's day drawn like Schedule: Planned on the left, what happened on the right, to scale.
+private struct GroupDayGrid: View {
+    @Environment(AppModel.self) private var model
+    let activity: GroupActivity
+    static let hourHeight: CGFloat = 44, gutter: CGFloat = 44
+
+    var body: some View {
+        let now = Int(Date().timeIntervalSince1970)
+        let planned = activity.planned ?? activity.schedule.filter { $0.start >= (activity.updatedAt ?? now) }
+        let plannedKeys = Set(planned.map { "\($0.title)|\($0.start)|\($0.end ?? 0)" })
+        var happened = activity.schedule.filter { ($0.end ?? now) <= (activity.updatedAt ?? now)
+            && !plannedKeys.contains("\($0.title)|\($0.start)|\($0.end ?? 0)") }
+        if let c = activity.current { happened.append(GroupActivity.Block(title: c.title, category: c.category, start: c.start, end: now)) }
+        let all = planned + happened
+        let first = (all.map(\.start).min() ?? activity.dayStart) / 3600 * 3600
+        let last = min(activity.dayEnd, ((all.compactMap(\.end).max() ?? now) + 3599) / 3600 * 3600)
+        let start = max(activity.dayStart, min(first, last - 6 * 3600))
+        let hours = max(1, (last - start) / 3600)
+        return VStack(spacing: 6) {
+            HStack(spacing: 0) {
+                Text("Planned").frame(maxWidth: .infinity)
+                Text("What happened").frame(maxWidth: .infinity)
+            }
+            .font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, Self.gutter)
+            GeometryReader { geo in
+                let width = max(0, (geo.size.width - Self.gutter) / 2)
+                ZStack(alignment: .topLeading) {
+                    ForEach(0...hours, id: \.self) { h in
+                        HStack(spacing: 6) {
+                            Text(Date(timeIntervalSince1970: Double(start + h * 3600)).formatted(.dateTime.hour()))
+                                .font(.caption2).foregroundStyle(.secondary).frame(width: Self.gutter - 8, alignment: .trailing)
+                            Rectangle().fill(Color(.separator)).frame(height: 0.5)
+                        }
+                        .frame(height: 12)
+                        .offset(y: CGFloat(h) * Self.hourHeight - 6)
+                    }
+                    ForEach(Array(planned.enumerated()), id: \.offset) { _, b in
+                        block(b, dashed: true, start: start).frame(width: max(0, width - 2)).offset(x: Self.gutter, y: y(b.start, start))
+                    }
+                    ForEach(Array(happened.enumerated()), id: \.offset) { _, b in
+                        block(b, dashed: false, start: start).frame(width: max(0, width - 2))
+                            .offset(x: Self.gutter + width, y: y(b.start, start))
+                    }
+                    if now > start && now < last {
+                        Rectangle().fill(Color.red).frame(height: 1.5).offset(x: Self.gutter, y: y(now, start)).allowsHitTesting(false)
+                    }
+                }
+            }
+            .frame(height: CGFloat(hours) * Self.hourHeight)
+        }
+    }
+
+    private func y(_ t: Int, _ start: Int) -> CGFloat { CGFloat(t - start) / 3600 * Self.hourHeight }
+
+    private func block(_ b: GroupActivity.Block, dashed: Bool, start: Int) -> some View {
+        let tree = model.state.categories
+        let colour = tree.nodes.first { $0.name == b.category }.map { Theme.color(category: $0.id, tree: tree) } ?? .gray
+        let height = max(y(b.end ?? b.start, start) - y(b.start, start) - 2, 0)
+        return HStack(spacing: 0) {
+            Rectangle().fill(colour).frame(width: 3)
+            Text(b.title).font(.caption2.weight(.semibold)).lineLimit(height < 24 ? 1 : 2)
+                .padding(.horizontal, 4).padding(.vertical, 1)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .frame(height: height, alignment: .top)
+        .background(dashed ? Theme.card : colour.opacity(0.2))
+        .overlay {
+            if dashed {
+                RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(colour, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(b.title), \(b.category)")
     }
 }
 

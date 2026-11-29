@@ -168,4 +168,31 @@ final class AtSchoolTests: XCTestCase {
         let t = WorkItem(title: "Quick thing", kind: .chore, due: Fx.mon(15), estimateMinutes: 10)
         XCTAssertEqual(Planner.shownMinutes(15, for: t, learned: LearnedModel()), 10)
     }
+
+    func testWorkDueTodayUsesFreeTimeBeyondTheUsualDailyAmount() {
+        let big = WorkItem(title: "Catch up", kind: .assignment, due: Fx.mon(23, 59, plusDays: 5), estimateMinutes: 400)
+        let plan = Planner.plan(Fx.input(now: Fx.mon(8, 0, plusDays: 5), items: [big]))
+        XCTAssertNil(plan.shortfalls[big.id], "\(plan.shortfalls)")
+        XCTAssertTrue(plan.warnings.contains { $0.message.contains("heavy") })
+    }
+
+    func testAfterMidnightTonightsSleepIsStillPlanned() {
+        let sat = Fx.mon(23, 0, plusDays: 5)
+        let before = Planner.plan(Fx.input(now: sat, items: []))
+        let night = before.blocks.first { $0.kind == .sleep }!
+        let after = Planner.plan(Fx.input(now: night.start.addingTimeInterval(55 * 60), items: []))
+        let kept = after.blocks.first { $0.kind == .sleep }!
+        XCTAssertEqual(kept.id, night.id)
+        XCTAssertEqual(kept.start, night.start)
+        XCTAssertEqual(kept.end, night.end)
+
+        let now = night.start.addingTimeInterval(55 * 60)
+        var es: [Entry] = []
+        PlanEntries.replace(in: &es, with: PlanEntries.from(after, items: [], now: now, calendar: cal), now: now)
+        XCTAssertTrue(es.contains { $0.id == night.id })
+        let logged = Entry(title: "Sleep", start: night.start, end: night.end, category: CategoryTree.sleep, source: .you)
+        es = [logged]
+        PlanEntries.replace(in: &es, with: PlanEntries.from(after, items: [], now: now, calendar: cal), now: now)
+        XCTAssertFalse(es.contains { $0.id == night.id })
+    }
 }

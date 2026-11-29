@@ -255,7 +255,7 @@ final class AppModel {
     }
 
     /// Main-thread time of a Today computation, logged when slow (at most once per name per 10 minutes).
-    func notePerf(_ name: String, since started: ContinuousClock.Instant) {
+    func notePerf(_ name: String, since started: SuspendingClock.Instant) {
         let took = started.duration(to: .now)
         let ms = Int(took.components.seconds * 1000 + took.components.attoseconds / 1_000_000_000_000_000)
         guard ms >= 100, Date().timeIntervalSince(perfLogged[name] ?? .distantPast) > 600 else { return }
@@ -336,7 +336,7 @@ final class AppModel {
 
     func replan() {
         let now = Date()
-        let started = ContinuousClock.now
+        let started = SuspendingClock.now
         var locked: [PlannedBlock] = []
         if var b = Sessions.block(for: running, in: state.plan, now: now) {
             b.end = max(b.end, now.addingTimeInterval(60))
@@ -403,7 +403,7 @@ final class AppModel {
     func memo<T>(_ name: String, now: Date, extra: String = "", _ make: () -> T) -> T {
         let key = MemoKey(state: state, minute: Int(now.timeIntervalSince1970 / 60), extra: extra)
         if let m = memos[name], m.key == key, let v = m.value as? T { return v }
-        let started = ContinuousClock.now
+        let started = SuspendingClock.now
         let v = make()
         notePerf(name, since: started)
         memos[name] = (key: key, value: v as Any)
@@ -455,12 +455,15 @@ final class AppModel {
                 planned.removeAll { $0.kind == .untracked || ($0.blockId.map(blocks.contains) ?? false) }
             }
             // v1.6 C3: leaving shows on the Live Activity's card; as notifications only without it.
-            if RunningActivity.showing { planned.removeAll { $0.kind == .leaveSoon || $0.kind == .leaveNow } }
+            if let until = RunningActivity.showingUntil {
+                planned.removeAll { ($0.kind == .leaveSoon || $0.kind == .leaveNow) && $0.at < until }
+            }
             // D2: at most 8 a day; alarms ring on their own and aren't counted.
             let ringing = Set(state.prefs.prompts.alarms(from: planned, alarmsAllowed: state.integrations.alarms).compactMap { $0.key.split(separator: ".", maxSplits: 1).last.map(String.init) })
             planned = NudgePlanner.quietWhileWorking(planned, running: running, tree: state.categories)
             let (kept, dropped) = NudgePlanner.capped(planned.filter { !ringing.contains($0.id) }, cap: NudgePlanner.dailyCap,
-                                                     liveActivity: RunningActivity.showing, calendar: cal)
+                                                     liveActivity: RunningActivity.showing, liveUntil: RunningActivity.showingUntil,
+                                                     calendar: cal)
             planned = kept + planned.filter { ringing.contains($0.id) }
             log(.notification, "scheduled", ["count": "\(planned.count)", "prompts": "\(prompts.count)",
                                              "dropped": dropped.map { "\($0.kind.rawValue) \($0.title) at \($0.at.hm)" }.joined(separator: " | "),
@@ -551,6 +554,13 @@ final class AppModel {
                           category: state.quickStarts.button(for: title)?.category
                               ?? state.categoryRules.category(for: title, tree: state.categories, scrollingApps: state.scrollingApps))
         applyUI([BoxOp(.entry, .add, f)], what: "stretch \(title)")
+    }
+
+    /// An untracked stretch was work on a task.
+    func logStretch(_ item: WorkItem, _ window: DateInterval) {
+        let f = BoxFields(title: item.title, start: QuickParse.stamp(window.start, cal), end: QuickParse.stamp(min(window.end, Date()), cal),
+                          task: Ref.task(item.id))
+        applyUI([BoxOp(.entry, .add, f)], what: "stretch task")
     }
 
     /// The place you're at now (the last open visit's place), for ranking buttons and filing entries.

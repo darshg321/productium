@@ -227,7 +227,7 @@ final class TestHooks {
         l.append("rings: work \(r.workLabel), tracked \(r.trackedLabel) (\(r.trackedSubtitle)), limit \(r.limitLabel)")
         l.append("grid: " + m.startButtons(now: now).row.map { $0.isPinned ? "\($0.title)📌" : $0.title }.joined(separator: ", "))
         let score = m.dayScore(now)
-        l.append("score \(score.score): tracked \(Int(score.tracked)) work \(Int(score.work)) deadlines \(Int(score.deadlines)) scrolling \(Int(score.scrolling)); untracked \(score.untrackedMinutes)m, work \(score.workMinutes)/\(score.askedMinutes)m")
+        l.append("score \(score.score): tracked \(Int(score.tracked)) work \(Int(score.work)) deadlines \(Int(score.deadlines)) scrolling \(Int(score.scrolling)) on plan \(Int(score.onPlan)); untracked \(score.untrackedMinutes)m, work \(score.workMinutes)/\(score.askedMinutes)m")
         l.append("\n## Plan (next 7 days)")
         for b in s.plan.blocks where b.isStudy && b.start < now.addingTimeInterval(7 * 86400) {
             l.append("\(b.start.formatted(.dateTime.weekday(.abbreviated))) \(b.start.hm)–\(b.end.hm) \(b.title)")
