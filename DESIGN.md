@@ -74,8 +74,8 @@ Results go to `results.txt` (`ok` / `ERR` per line, then `DONE`). Taps and typin
 a command. Not reachable from inside the app: the Lock Screen / Live Activity, Control Center, notifications.
 
 - **Setup after updates:** `AppModel.setupVersion` (standard defaults `setup.version`). When an update adds setup steps
-  it's bumped, and onboarding runs once in `updating` mode with only the new pages (v1.4: what's new, scrolling apps and
-  the every-app automation, backups). Test scenarios mark setup done.
+  it's bumped, and onboarding runs once in `updating` mode with only the new pages (v1.7.4, version 4: what's new and
+  the scrolling page with the per-kind automations). Test scenarios mark setup done.
 - **Simulator (no phone, ~10 min):** `scripts/test/sim.sh [script.txt]` runs `.github/workflows/ui-test.yml` on a
   macOS runner and downloads everything to `test-runs/<time>/`. Default script: `smoke.txt` (every screen, every scenario).
 - **iPhone over USB:** install the `dev-build` IPA with Impactor, open Productium Dev, then
@@ -140,6 +140,7 @@ field survives. Main parts:
 - **Learning:** `learned`, `beliefs`, `policy`, `taper`, `changes: ChangeLog`, `patterns`.
 - **Backup (v1.3 H):** `backup` (folder name, last write, last error); the folder's bookmark is in the Keychain.
 - **Feedback:** `feedback` (notes typed in Settings → Backup & Restore; they travel in every export and backup).
+  v1.7.4: All Feedback lists them by app version; tap to edit the text, swipe to delete.
 - **AI / misc:** `conversation`, `archive`, `usage`, `draft`, `review`, `pinnedCharts`, `telemetry`, `prefs`,
   `integrations` (health, calendar, location, motion, alarms, notifications, reminders, photos), `rewards`.
 - **Before you used it:** `AppState.trackingSince` (the first entry you told or the planner made, message, app open or
@@ -201,6 +202,10 @@ work) → `finish` (adds wind-down, sleep, free/gap blocks, warnings, shortfalls
   yesterday's ids), and `PlanEntries.replace` adds that Sleep even once its start has passed unless a night is logged.
   In `.crunch`, work that can only go on one day (due the day it can start) is limited by free time, not the day's
   study cap (the "heavy" warning still says so).
+- v1.7.4: each chunk of paced work (`pacedChunks`) gets a `preferredDay`, its share of the days up to the buffer, so it
+  isn't piled into the first free evenings. In `.normal` mode two sessions of one task are never under an hour apart
+  (and `score` takes 0.8 off any start that close). A past-due task gets no blocks: Home's Past Due card offers
+  Tomorrow (due at the end of tomorrow, `moveToTomorrow`) · Done · Drop (swipe right / left).
 - `PlanHistory.record` (called from `AppModel.replan` before replacing the plan) snapshots finished days.
 
 ### 3.2 Learning and beliefs
@@ -229,6 +234,12 @@ without a Watch); the longest cluster 18:00–15:00 is the night, other clusters
 never clears a value (a locked-phone read comes back empty). Nights become `health` Sleep entries (estimates:
 `sensor`), which outrank the planned Sleep. Phone use after bedtime becomes sensor Scrolling and moves the planned
 Sleep's start. At 10:00, if nothing measured the night: "Slept about 23:20–7:05?" (`TrackPrompts.sleepQuestion`).
+v1.7.4: a night you logged or corrected (a `you` Sleep entry ≥3 h, `SleepEstimator.yours`) beats Health and every
+estimate in `SleepEstimator.fill` (source `checkIns`), so the planner's short-night check and the recap use it, and
+the phone's sensor night for that morning is removed. Re-timing a `sensor` or `health` entry (box or entry sheet)
+makes it `you`, and `EntryBuilder` never overwrites a `you` entry with its id (sleep, apps, phone after bedtime). A
+sleep change re-runs `estimateSleep` before the replan. A phone-only estimate under 4 h is no night (a wake-up read as
+the morning).
 
 ### 3.4 The log, the ring, the forecast
 
@@ -248,7 +259,8 @@ is capped at the task's whole corrected estimate, so shortening a task lowers th
 notification instead (`FOCUS_RATING`, `askFocusIfAway`). `TimeLog.focusStats` (focused share by part of day, 14 days)
 feeds the insight pass ("Focus ratings") and How You Work.
 
-`TimeLog.past` resolves a range; an Untracked slice of 15 minutes or less with something on both sides becomes Transition
+`TimeLog.past` resolves a range; an Untracked slice of 15 minutes or less between two productive or essential things
+(roots School, Work, Essentials, Travel, Sleep; v1.7.4: never next to scrolling or free time) becomes Transition
 (Essentials › Transition, already confirmed, not editable). The tracking goal is no untracked waking stretch over 15
 minutes (`TrackPrompts.goalMinutes`: the Tracked ring's gaps, Goals, Schedule's Untracked rows; "What are you up to?"
 first asks at 12). `RingModel` sums it by group and level-2 category (actual + a forecast for the rest,
@@ -279,7 +291,10 @@ and the best / hardest hour.
 - `GridTidy` (A4): the insight pass's `grid` lines (add / merge / rename / hide) become `InsightChange.grid` in the
   `ChangeLog` (own cap 5 a run), refused for pinned or edited tiles, over 40 live tiles, or hiding one used in 30 days.
 - `NowActivity.make`: running > question > untracked (≥10 min, awake) > assumed (a series occurrence now: "Still at
-  School until 15:00?", with `then` = untracked from its end, shown once stale) > up next. A kind shows only when its
+  School until 15:00?", with `then` = untracked from its end, shown once stale) > up next. v1.7.4: when fixed time
+  (`TimeLog.isFixed`) follows within 10 min, `then` is that class instead ("Lunch, then more until 15:00",
+  `fixedRun`), and an untracked card has `until` = the next fixed start with that class as `then`, so the Lock Screen
+  never asks "What are you doing?" in class. A kind shows only when its
   severity is Live Activity. The app mirrors it into `NowAttributes` (Shared) and the widget draws it; buttons are
   `NowActionIntent(action:)` run in the app (`AppModel.nowAction`). Synced after every replan and on going inactive;
   renewed after 7 h in the foreground (iOS ends it at 8).
@@ -369,18 +384,22 @@ on school mornings) + bedtime / leave / missed start; the reconciler diffs with 
   charger/alarm/Focus, `checkIn`, `checkInIgnored`, `estimated`). A session with no end is credited the median of
   that app's observed sessions (prior 8 min, cap 30), marked estimated. `calibrate` stores per-app over-count
   factors from screenshots ("Shortcuts over-counts Instagram ~1.4×").
-- v1.5 E1: "Opened an App" sending the word "App" (its App field not set to Shortcut Input; `AppKinds.isPlaceholder`)
-  is ignored and Settings → Screen Time says how to fix it (Test It waits for the next app's name). E3: OCR rows that
-  are a stray time or symbol aren't apps (`ScreenOCR.isAppName`); a reading whose apps add up to over 24 h is refused.
-- v1.3 every app: the "Opened an App" intent (`OpenedAppIntent`, an "App is opened" automation with every app ticked
-  and App = Shortcut Input) calls `AppModel.appOpened`: `ScrollLog.seen` ends what was open and starts that app's
-  session (`ScrollSession.scrolling` false for apps not on the list; the pause automation's repeat within 15 s is the same
-  opening). Every app is registered in `scrollingApps` (Settings → Screen Time → Scrolling Apps lists them; onboarding
-  ticks the common ones). `AppKinds.category` files a session: your own filing of that title, else Scrolling › the app
-  (a node per app, created as needed), else Messaging (`AppKinds.messaging`), else no entry (it still counts as
-  screen time). `EntryBuilder.apps` writes them as `sensor` entries (assumed until confirmed; anything told wins), and
-  runs on every open / close / stop intent and on foreground, so the log is current. `screenDays` gives each finished
-  day every app (total when every app is logged); sessions are kept 35 days (`prune`).
+- v1.7.4 screen time by kind: Shortcut Input never passed the app's name (the 1.7.3 save: 932 "Opened an App" calls,
+  all `""` or `"App"`), so time is counted per `AppKind` (Scrolling, Messaging, Video, Games, Other Apps) from a pair of
+  automations per kind: "App is opened" → **App Opened** (`AppOpenedIntent`, Kind, optional App) and "App is closed" →
+  **App Closed** (`AppClosedIntent`). For scrolling apps the open side is Pause Before Scrolling (its Kind parameter,
+  default Scrolling). `ScrollLog.opened(_:app:at:)` ends whatever was open and starts that kind's session (`ScrollSession.kind`;
+  the same kind already open, or the pause's opening within 15 s, is the same stretch); `closed(_:app:at:)` ends it only
+  when the open session is that kind. Unnamed sessions are called by the kind's title. `AppKinds.category(…, kind:)`:
+  your own filing first, then Scrolling (a named scrolling app still gets Scrolling › the app), Scrolling › Video /
+  Games, Messaging, or no entry for Other Apps. Older sessions without a kind count as scrolling when they were
+  (`countsAs`). Settings → Screen Time lists the automations and, per kind, when it last opened and closed
+  (`lastHeard`). The old "Opened an App" still logs a typed name; a run without one is remembered (`appLiteralSeen`)
+  and the setup problem / Settings say to delete it. E3: OCR rows that are a stray time or symbol aren't apps
+  (`ScreenOCR.isAppName`); a reading whose apps add up to over 24 h is refused. `EntryBuilder.apps` writes sessions as
+  `sensor` entries (assumed until confirmed; anything told wins) on every open / close / stop intent and on
+  foreground. `screenDays` gives each finished day its apps and kinds (a total once a non-scrolling kind is logged);
+  sessions are kept 35 days (`prune`).
 - `ScrollingApps` (`ScreenTime.swift`): `state.scrollingApps` decides what counts; defaults social/video/games on.
   `ScreenDay.recomputed`, `addsUp`, `mismatch`, `merged(with:)`; `ScreenReceipt` formats receipts.
 - `ScreenTaper`: week 1 measures; then the limit drops ~10% a week toward a goal derived from the baseline
@@ -444,6 +463,17 @@ leave out).
 - `AIFeature.route`: box, project steps (breakdown), the weekly note / insight pass and the category tidy-up → Sonnet /
   low effort. Only output tokens count toward the daily budget (`UsageLedger`, default 10k); over budget, background
   AI waits (the box always works). Screenshots ≤1280 px.
+- v1.7.4 Hack Club AI: Settings → AI Usage → Provider picks the Productium server or Hack Club AI
+  (`AIProvider`, standard defaults `ai.provider`; its key in the Keychain as `hackclub.key`, checked against
+  `/proxy/v1/stats`). Requests are built as Anthropic Messages and translated by `HackClubAI.body` to
+  `/proxy/v1/chat/completions` (system with `cache_control`, images as data URLs, tool use ↔ `tool_calls` / `tool`
+  messages, schema → `response_format`, effort → `reasoning.effort`), and `HackClubAI.reply` turns the answer back
+  into an Anthropic message, so history and the ledger are unchanged. Same model: the family alias maps to
+  `anthropic/claude-sonnet-5.5` (opus / haiku / fable likewise). There the budget is dollars, not tokens: each record
+  is priced from Hack Club's per-token prices (`HackClubAI.dollars`, records with an `anthropic/…` model), and once
+  $1 is spent in a day everything waits (`AppModel.aiAllowed`, `ClaudeClient.overBudget` → `AIError.overBudget`; Hack
+  Club's own cap is $3, 402). Backups, the leaderboard and server usage still use the Productium server
+  (`serverConfigured`).
 - Everything user-facing the model returns is validated by code; never trust model numbers over data (e.g.
   scrolling minutes).
 
@@ -481,6 +511,11 @@ the Caddy site in place, validates and reloads Caddy (keeping the old site if th
   (`Productium-dev.ipa`) without creating a version tag. CI passes the full version as `MARKETING_VERSION` and the
   run number as `CURRENT_PROJECT_VERSION`;
   unsigned device build; the widget extension, then the app (with the HealthKit entitlement), ad-hoc signed.
+  Every build carries both icons (`ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS`). The dev release also has
+  `build-key.txt` (`scripts/build_key.sh`: a hash of the App, Shared, Packages, Widgets and project.yml trees). On a
+  push to main whose key matches it, `ios-compile` is skipped and `ios-free-ipa` downloads `Productium-dev.ipa` and
+  makes it the release app (`scripts/release_from_dev.sh`: bundle ids, name, URL scheme, icon, version and build
+  number in the Info.plists, ad-hoc signed again) instead of building; if that fails it builds from source.
   `concurrency: release-<branch>`. Local toolchain: `export PATH=$HOME/.local/swift/swift-6.2.1-RELEASE-ubuntu24.04/usr/bin:$PATH`.
 - Variable `BUNDLE_PREFIX` (currently `com.darshg321`) forms bundle ids `<prefix>.productium[.extension]`.
 - Install (free Apple ID, Linux): `scripts/install.sh` (latest release, or `--dev`, signed with Impactor), or SideStore
@@ -506,11 +541,14 @@ Tabs: Today · Schedule · Tasks · Review · Settings; token meter top right.
   stretches today, tiles as answers), "Did these happen?" (a queue, oldest first, the next one peeking out below
   (`PeekStack`); Heads Up warnings queue the same way), the focus question, Rings (swipe back through earlier days,
   `RingPager` over `ringDays`; tap: the day's categories), Up Next (time and length, ⋯: +15 / +30 min). Section titles sit above their cards (Health / Fitness style, `SectionHeader`,
-  `TitledCard`). Seed categories have colours (School orange, Essentials green, Travel brown, Scrolling pink…).
+  `TitledCard`). v1.7.4: tap the running timer to change when it started (`StartTimeSheet`); a Past Due card under
+  the alerts. Seed categories have colours (School orange, Essentials green, Travel brown, Scrolling pink…).
 - **Schedule:** week strip (D1 / D2 under rotating-timetable days, `Rotation`) + the day as Calendar draws it: blocks to scale on an hour grid (overlaps side by side), a
   red now line, scrolled to the hour before now. Past = tinted with a colour bar, assumed = paler, planned = dashed
   outline, untracked stretches = dashed gray (tap: pick any open task or a start button). v1.7.3: swipe the grid for
-  the next / previous day; pinch to zoom the hours (`schedule.zoom`, 0.5–3×). Due items in a card above. Tap a block for the
+  the next / previous day; pinch to zoom the hours (`schedule.zoom`, 0.5–3×). v1.7.4: Planned (left) is the plan, series
+  and calendar at their real times, overlaps in lanes (`DayEntryList.lanes`); What happened (right) is every
+  `TimeLog.past` slice, planned things that happened included. Due items in a card above. Tap a block for the
   entry sheet (the planned Sleep opens Sleep settings); long press: It Happened / Everything Until Here / Start / Edit /
   Didn't Happen.
 - **Tasks:** smart list; swipes Done / Start / Clear (asks why) / Delete; a read-only task sheet (first step, the
@@ -621,7 +659,14 @@ mood repair (Sirois & Pychyl 2013), so respond with easier entry, not pressure. 
   timing earlier and added about 47 min of weeknight sleep, but it was a package with devices, so the nudge only
   suggests ten minutes outside on days with nothing fixed.
 
-## 13. Status and known loose ends (2026-11-28)
+## 13. Status and known loose ends (2026-11-30)
+
+- v1.7.4 (from the 1.7.3 feedback and telemetry in the `darsh` server backup): your corrected sleep wins (§3.3),
+  pull-to-refresh waits only for the phone's own data (`pullToRefresh`: sensors, log, plan; the backup, outbox and
+  Claude passes carry on after the spinner), screen time by kind of app (§6), no Transition next to scrolling, the Live
+  Activity's next card is the next class (§3.4a), Schedule's two columns, tap the timer to move the start, All
+  Feedback, spread-out paced work and the Past Due card (§3.1). Needs a CI compile and a device check: the Lock
+  Screen card through a class change, the new automations firing in Settings → Screen Time.
 
 - v1.6.1: the Productium server (§9a) is live on the Pi and the only server for Claude, the leaderboard and server
   backups; backups twice a day; token limits on claude-server keys (keys `dev`, `darsh`, `fei`, 40k tokens a day).

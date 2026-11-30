@@ -6,6 +6,8 @@
 #      main: releases the next patch for the major.minor in project.yml and updates source.json.
 #      dev:  replaces the rolling "dev-build" pre-release (Productium-dev.ipa). No version tag, no source.json change, so
 #            testing builds never move the version.
+#      A merge to main whose app code is exactly what the dev build was built from reuses that IPA (release identity
+#      and version written into it, scripts/release_from_dev.sh) instead of compiling the same code again.
 name: ios
 
 on:
@@ -37,6 +39,9 @@ jobs:
         working-directory: Packages/ProductiumCore
 
   ios-compile:
+    # Skipped when main reuses the dev build: it already compiled.
+    needs: code-changed
+    if: needs.code-changed.outputs.reuse != 'true'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -62,6 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.diff.outputs.build }}
+      reuse: ${{ steps.reuse.outputs.reuse }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -80,10 +86,28 @@ jobs:
             echo "No app code change since $last: no build."
             echo "build=false" >> "$GITHUB_OUTPUT"
           fi
+      - id: reuse
+        # main: the dev build can be released as is when it was built from this exact app code.
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          key=$(scripts/build_key.sh)
+          dev=$(gh release download dev-build -p build-key.txt -O - 2>/dev/null || true)
+          if [ -n "$dev" ] && [ "$dev" = "$key" ]; then
+            echo "The dev build is this code ($key): reusing it."
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No dev build of this code (dev ${dev:-none}, here $key): building."
+          fi
 
   ios-free-ipa:
     # Releases only from a push to main with code changes; dev also rebuilds on demand (gh workflow run ios.yml --ref dev).
-    if: needs.code-changed.outputs.build == 'true' && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'))
+    if: >-
+      always() && needs.core-tests.result == 'success' && needs.code-changed.result == 'success'
+      && (needs.ios-compile.result == 'success' || (needs.ios-compile.result == 'skipped' && needs.code-changed.outputs.reuse == 'true'))
+      && needs.code-changed.outputs.build == 'true'
+      && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'))
     needs: [core-tests, ios-compile, code-changed]
     runs-on: macos-26
     permissions:
@@ -105,19 +129,7 @@ jobs:
           last=$(git tag --list "v$base.*" --sort=-v:refname | awk -F. '!found && NF == 3 && $3 ~ /^(0|[1-9][0-9]*)$/ { print; found = 1 }')
           if [ -z "$last" ]; then v="$base.0"; else v="$base.$(( ${last##*.} + 1 ))"; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
-      - uses: maxim-lobanov/setup-xcode@v1
-        with: { xcode-version: latest-stable }
-      - run: brew install xcodegen
-      - run: xcodegen generate
-      - name: Build for device, unsigned
-        run: |
-          set -o pipefail
-          xcodebuild -project Productium.xcodeproj -scheme Productium -configuration Release \
-            -destination 'generic/platform=iOS' -derivedDataPath build \
-            MARKETING_VERSION=${{ steps.version.outputs.version }} \
-            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -30
-      - name: Package .ipa (ad-hoc signed so the re-signer keeps the HealthKit entitlement)
+      - name: Entitlements for the ad-hoc signature (the re-signer keeps the HealthKit entitlement)
         run: |
           cat > app.ent <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -128,6 +140,36 @@ jobs:
             <key>com.apple.developer.healthkit.background-delivery</key><true/>
           </dict></plist>
           PLIST
+      - name: Reuse the dev build (same app code, built and tested on dev)
+        id: reuse
+        if: needs.code-changed.outputs.reuse == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download dev-build -p Productium-dev.ipa -O dev.ipa
+          scripts/release_from_dev.sh dev.ipa Productium-free.ipa "$APP_ID" "$APP_NAME" "$APP_SCHEME" "$APP_ICON" \
+            "${{ steps.version.outputs.version }}" "${{ github.run_number }}" app.ent
+          echo "done=true" >> "$GITHUB_OUTPUT"
+      - uses: maxim-lobanov/setup-xcode@v1
+        if: steps.reuse.outputs.done != 'true'
+        with: { xcode-version: latest-stable }
+      - run: brew install xcodegen
+        if: steps.reuse.outputs.done != 'true'
+      - run: xcodegen generate
+        if: steps.reuse.outputs.done != 'true'
+      - name: Build for device, unsigned
+        if: steps.reuse.outputs.done != 'true'
+        run: |
+          set -o pipefail
+          xcodebuild -project Productium.xcodeproj -scheme Productium -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            MARKETING_VERSION=${{ steps.version.outputs.version }} \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -30
+      - name: Package .ipa (ad-hoc signed so the re-signer keeps the HealthKit entitlement)
+        if: steps.reuse.outputs.done != 'true'
+        run: |
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Productium.app Payload/
           for x in Payload/Productium.app/PlugIns/*.appex; do codesign -f -s - "$x"; done
@@ -139,13 +181,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp Productium-free.ipa Productium-dev.ipa
+          scripts/build_key.sh > build-key.txt
           # SideStore source for the dev app: releases/download/dev-build/source-dev.json
           IPA_URL="https://github.com/${{ github.repository }}/releases/download/dev-build/Productium-dev.ipa" \
           NOTES_URL="https://github.com/${{ github.repository }}/releases/tag/dev-build" ICON_SET=AppIconDev \
             python3 scripts/make-source.py "${{ github.repository }}" "$APP_ID" \
               "${{ steps.version.outputs.version }}" "${{ github.run_number }}" Productium-dev.ipa source-dev.json
           gh release delete dev-build --cleanup-tag -y || true
-          gh release create dev-build Productium-dev.ipa source-dev.json --target "${{ github.sha }}" --prerelease --latest=false \
+          gh release create dev-build Productium-dev.ipa source-dev.json build-key.txt --target "${{ github.sha }}" --prerelease --latest=false \
             --title "dev (${{ github.sha }})" --notes "Testing build of ${{ github.sha }} (would be v${{ steps.version.outputs.version }})."
       - name: SideStore source (always the newest build)
         if: github.ref == 'refs/heads/main'

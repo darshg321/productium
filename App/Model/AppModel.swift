@@ -24,9 +24,9 @@ final class AppModel {
     var leavingGroup: String?
     /// Dev test runner: the card id a screen should scroll to (`scroll <card>`).
     var scrollTarget: String?
-    /// Bumped when an update brings setup steps (v1.4: the every-app automation, scrolling apps): onboarding shows
+    /// Bumped when an update brings setup steps (v1.7.4: open / close automations per kind of app): onboarding shows
     /// just those once.
-    static let setupVersion = 3
+    static let setupVersion = 4
     var setupDone = LocalStore.defaults.integer(forKey: "setup.version")
     var needsSetup: Bool { setupDone < Self.setupVersion }
 
@@ -61,6 +61,10 @@ final class AppModel {
     }
     var serverOnline: Bool?
     var serverUsage: ServerUsage?
+    /// Where Claude runs (Settings → AI Usage); kept in standard defaults by `ClaudeClient`.
+    var aiProvider: AIProvider = ClaudeClient.shared.provider {
+        didSet { ClaudeClient.shared.provider = aiProvider }
+    }
     var subscription: SubscriptionStatus?
     var callLog: AICallLog
     var aboutMe: AboutMe {
@@ -175,6 +179,7 @@ final class AppModel {
             self?.recordUsage(feature, model: model, tokens: tokens, callId: callId)
         }
         ClaudeClient.shared.onCall = { [weak self] call in self?.logCall(call) }
+        ClaudeClient.shared.overBudget = { [weak self] in (self?.dollarsToday ?? 0) >= HackClubAI.dailyDollars }
         NotificationService.register()
         LocationService.shared.onTransition = { [weak self] place, entered in
             Task { @MainActor in self?.handleGeofence(place, entered: entered) }
@@ -242,6 +247,18 @@ final class AppModel {
         refreshing = nil
     }
 
+    /// Pull-to-refresh: waits for the phone's own data (sensors, the log, the plan), not the network. The backup,
+    /// outbox and Claude passes carry on after the spinner stops.
+    func pullToRefresh() async {
+        guard refreshing == nil else { replan(); return }
+        lastRefresh = Date()
+        let local = Task { await runLocalRefresh(force: true) }
+        let task = Task { await local.value; await runSlowRefresh(full: false) }
+        refreshing = task
+        Task { await task.value; if refreshing == task { refreshing = nil } }
+        await local.value
+    }
+
     /// A3: the last run didn't reach the background (a crash or a freeze kill): log it with what led up to it.
     private func noteUncleanExit() {
         let d = LocalStore.defaults
@@ -265,6 +282,11 @@ final class AppModel {
     }
 
     private func runRefresh(full: Bool, force: Bool) async {
+        await runLocalRefresh(force: force)
+        await runSlowRefresh(full: full)
+    }
+
+    private func runLocalRefresh(force: Bool) async {
         let now = Date()
         if UIApplication.shared.isProtectedDataAvailable && (force || now.timeIntervalSince(lastHealthRead) >= 900) {
             if state.integrations.health { lastHealthRead = now }
@@ -304,6 +326,9 @@ final class AppModel {
         state.prune(now: Date())
         recordMissedBlocks()
         replan()
+    }
+
+    private func runSlowRefresh(full: Bool) async {
         await backupIfDue()
         if !state.outbox.items.isEmpty { await flushOutbox() }
         if full { await refreshRemote() } else { await taxonomyPass() }
@@ -737,6 +762,16 @@ final class AppModel {
         replan()
     }
 
+    /// A past-due task is due at the end of tomorrow, so it's planned again.
+    func moveToTomorrow(_ id: UUID) {
+        guard let i = state.items.firstIndex(where: { $0.id == id }),
+              let end = cal.date(byAdding: .day, value: 2, to: cal.startOfDay(for: Date())) else { return }
+        state.items[i].due = end.addingTimeInterval(-60)
+        log(.log, "task_moved_tomorrow", ["task": state.items[i].title])
+        toast = "\(state.items[i].title): due tomorrow"
+        replan()
+    }
+
     func delete(_ id: UUID) {
         state.items.removeAll { $0.id == id || $0.parentId == id }
         replan()
@@ -927,7 +962,8 @@ final class AppModel {
         }
         state.health = SleepEstimator.fill(state.health, days: days, markers: recentCheckIns(), motion: state.motion,
                                            phoneUse: phoneUse, sleepNeedMinutes: state.prefs.sleepNeedMinutes, calendar: cal,
-                                           firstPickups: pickups, charging: charging, awake: trackedEnds)
+                                           firstPickups: pickups, charging: charging, awake: trackedEnds,
+                                           yours: SleepEstimator.yours(state.entries, calendar: cal, now: Date()))
         // A5 / B2: nights (measured or estimated) and naps are Sleep entries in the log.
         let written = EntryBuilder.sleep(state.health, entries: &state.entries, now: Date(), calendar: cal)
         if !written.isEmpty { log(.health, "sleep_entries", level: .debug, ["count": "\(written.count)"]) }
@@ -1139,19 +1175,29 @@ final class AppModel {
     func call(_ id: UUID?) -> AICall? { id.flatMap { id in callLog.calls.last { $0.id == id } } }
 
     func refreshSubscription() async {
-        guard ClaudeClient.shared.isConfigured else { return }
+        guard ClaudeClient.shared.serverConfigured else { return }
         if let s = await ClaudeClient.shared.subscription() { subscription = s }
     }
 
     func aiAllowed(_ feature: AIFeature) -> Bool {
-        ClaudeClient.shared.isConfigured && state.usage.allows(feature, now: Date(), calendar: cal)
+        guard ClaudeClient.shared.isConfigured else { return false }
+        if paysInDollars { return dollarsToday < HackClubAI.dailyDollars }
+        return state.usage.allows(feature, now: Date(), calendar: cal)
     }
 
+    /// v1.7.4: on Hack Club AI the budget is $1 a day of what the calls cost, not tokens.
+    var paysInDollars: Bool { aiProvider == .hackClub }
+    var dollarsToday: Double { state.usage.dollars(on: Date(), calendar: cal) }
+
     var tokensToday: Int { state.usage.total(on: Date(), calendar: cal).counted }
-    var usageFraction: Double { state.usage.fractionUsed(now: Date(), calendar: cal) }
+    var usageFraction: Double {
+        paysInDollars ? dollarsToday / HackClubAI.dailyDollars : state.usage.fractionUsed(now: Date(), calendar: cal)
+    }
+    /// Today's use, as the meter shows it: dollars on Hack Club AI, output tokens on the server.
+    var usageLabel: String { paysInDollars ? dollarsLabel(dollarsToday) : tokensLabel(tokensToday) }
 
     func refreshServerUsage() async {
-        guard ClaudeClient.shared.isConfigured else { return }
+        guard ClaudeClient.shared.serverConfigured else { return }
         if let u = await ClaudeClient.shared.usage() { serverUsage = u }
     }
 
@@ -1260,6 +1306,8 @@ final class AppModel {
         }
         if bs.entries != entriesBefore {
             if runningBefore?.id != running?.id { resumedEnds = nil }
+            let sleep = { (es: [Entry]) in Set(es.filter { $0.category == CategoryTree.sleep && $0.source != .plan }) }
+            if sleep(entriesBefore) != sleep(state.entries) { estimateSleep() }
             afterLogChange()
         }
         return receipt

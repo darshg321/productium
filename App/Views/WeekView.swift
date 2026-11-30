@@ -159,14 +159,14 @@ struct DayEntryList: View {
             let rows = Days.expand(model.state.entries, in: span, now: now, book: model.state.dayRules, calendar: cal,
                                    keepWorkedPlans: true)
             let planned = rows.filter(\.showsAsPlanned)
-            let plannedIDs = Set(planned.map(\.id))
             let slices = TimeLog.past(model.state.entries, in: span, now: now, book: model.state.dayRules, calendar: cal)
             let worked = Set(planned.filter { p in
                 guard let task = p.taskId else { return false }
                 return slices.contains { $0.entry?.taskId == task && $0.entry?.source == .you
                     && $0.start < p.end && $0.end > p.start }
             }.map(\.id))
-            let actual = slices.filter { $0.entry.map { !plannedIDs.contains($0.id) } ?? false }
+            // v1.7.4: everything that happened is on the right, planned things that happened too.
+            let actual = slices.filter { $0.entry != nil }
             let gaps = slices.filter { $0.entry == nil }
             let due = model.state.items.filter { $0.isOpen && $0.parentId == nil && cal.isDate($0.due, inSameDayAs: day) }
             ScrollViewReader { proxy in
@@ -232,7 +232,8 @@ struct DayEntryList: View {
     private func grid(rows: [DayEntry], actual: [LogSlice], gaps: [LogSlice], worked: Set<String>,
                       span: DateInterval, now: Date) -> some View {
         let hours = Int((span.duration / 3600).rounded())
-        let planned = TimeLog.resolve(rows, in: span).filter { $0.entry != nil }
+        let planned = rows.filter { $0.end > span.start && $0.start < span.end && $0.end > $0.start }
+        let lanes = Self.lanes(planned)
         return GeometryReader { geo in
             let width = max(0, (geo.size.width - Self.gutter) / 2)
             ZStack(alignment: .topLeading) {
@@ -269,22 +270,22 @@ struct DayEntryList: View {
                             .contextMenu { menu(entry, span: span, now: now) }
                     }
                 }
-                ForEach(planned, id: \.start) { slice in
-                    if let entry = slice.entry {
-                        let top = y(slice.start, span)
-                        EntryBlock(entry: entry, now: now, height: max(y(slice.end, span) - top - 2, 0),
-                                   worked: worked.contains(entry.id))
-                            .frame(width: max(0, width - 2))
-                            .offset(x: Self.gutter, y: top + 1)
-                            .onTapGesture {
-                                if entry.source == .plan && model.state.categories.isUnder(entry.category, CategoryTree.sleep) {
-                                    sleepSettings = true
-                                } else {
-                                    editing = entry
-                                }
+                ForEach(planned, id: \.id) { entry in
+                    let top = y(entry.start, span)
+                    let lane = lanes[entry.id] ?? (lane: 0, of: 1)
+                    let laneWidth = width / CGFloat(max(1, lane.of))
+                    EntryBlock(entry: entry, now: now, height: max(y(entry.end, span) - top - 2, 0),
+                               worked: worked.contains(entry.id))
+                        .frame(width: max(0, laneWidth - 2))
+                        .offset(x: Self.gutter + laneWidth * CGFloat(lane.lane), y: top + 1)
+                        .onTapGesture {
+                            if entry.source == .plan && model.state.categories.isUnder(entry.category, CategoryTree.sleep) {
+                                sleepSettings = true
+                            } else {
+                                editing = entry
                             }
-                            .contextMenu { menu(entry, span: span, now: now) }
-                    }
+                        }
+                        .contextMenu { menu(entry, span: span, now: now) }
                 }
                 if span.contains(now) {
                     HStack(spacing: 0) {
@@ -298,6 +299,29 @@ struct DayEntryList: View {
         }
         .frame(height: CGFloat(hours) * hourHeight)
         .padding(.trailing, 12)
+    }
+
+    /// Planned blocks that overlap sit side by side at their real times: each one's lane and how many lanes its
+    /// overlapping group needs.
+    static func lanes(_ xs: [DayEntry]) -> [String: (lane: Int, of: Int)] {
+        var out: [String: (lane: Int, of: Int)] = [:]
+        var group: [(id: String, lane: Int)] = []
+        var laneEnds: [Date] = []
+        var groupEnd = Date.distantPast
+        func flush() {
+            for g in group { out[g.id] = (g.lane, laneEnds.count) }
+            group = []
+            laneEnds = []
+        }
+        for e in xs.sorted(by: { ($0.start, $1.end) < ($1.start, $0.end) }) {
+            if e.start >= groupEnd { flush() }
+            let lane = laneEnds.firstIndex { $0 <= e.start } ?? laneEnds.count
+            if lane == laneEnds.count { laneEnds.append(e.end) } else { laneEnds[lane] = e.end }
+            group.append((e.id, lane))
+            groupEnd = max(groupEnd, e.end)
+        }
+        flush()
+        return out
     }
 
     @ViewBuilder

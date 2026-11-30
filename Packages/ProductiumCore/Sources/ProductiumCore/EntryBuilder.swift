@@ -46,6 +46,7 @@ public enum EntryBuilder {
                 let e = Entry(id: id, title: "Phone", start: max(u.start, night.start), end: min(u.end, end),
                               category: CategoryTree.scrolling, source: .sensor, createdAt: now)
                 if let j = entries.firstIndex(where: { $0.id == id }) {
+                    guard entries[j].source != .you else { continue }
                     let keep = entries[j].marks
                     entries[j] = e
                     entries[j].marks = keep
@@ -70,6 +71,8 @@ public enum EntryBuilder {
         var written: [UUID] = []
         func put(_ e: Entry) {
             if let j = entries.firstIndex(where: { $0.id == e.id }) {
+                // One you corrected is yours now: a re-read never moves it back.
+                guard entries[j].source != .you else { return }
                 var x = e
                 x.marks = entries[j].marks
                 if entries[j] != x { entries[j] = x }
@@ -79,6 +82,11 @@ public enum EntryBuilder {
             written.append(e.id)
         }
         for d in days {
+            // A night you logged yourself replaces the phone's guess for it.
+            if d.sleepSource == .checkIns {
+                let id = Entry.sensorId("sleep|\(DayKeys.key(d.day, cal))")
+                entries.removeAll { $0.id == id && $0.source == .sensor && $0.marks.isEmpty }
+            }
             guard let bed = d.bedtime, let wake = d.wake, wake > bed, wake <= now.addingTimeInterval(3600),
                   let src = d.sleepSource ?? (d.sleepMinutes != nil ? .health : nil), src == .health || src == .motion else { continue }
             let key = DayKeys.key(d.day, cal)
@@ -108,7 +116,8 @@ public enum EntryBuilder {
     public static func apps(_ sessions: [ScrollSession], entries: inout [Entry], now: Date, since: Date,
                             category: (ScrollSession) -> CategoryID?) -> [UUID] {
         func drop(_ id: UUID) {
-            if let j = entries.firstIndex(where: { $0.id == id }), !entries[j].filedByYou, entries[j].marks.isEmpty { entries.remove(at: j) }
+            if let j = entries.firstIndex(where: { $0.id == id }), entries[j].source == .sensor, !entries[j].filedByYou,
+               entries[j].marks.isEmpty { entries.remove(at: j) }
         }
         var runs: [(first: ScrollSession, end: Date, merged: [ScrollSession])] = []
         for s in sessions.filter({ $0.openedAt >= since }).sorted(by: { $0.openedAt < $1.openedAt }) {
@@ -131,6 +140,7 @@ public enum EntryBuilder {
             let e = Entry(id: id, title: s.app, start: s.openedAt, end: r.end, category: cat,
                           note: estimated ? "estimated end" : nil, source: .sensor, createdAt: r.end)
             if let j = entries.firstIndex(where: { $0.id == id }) {
+                guard entries[j].source != .you else { out.append(id); continue }
                 var x = e
                 x.marks = entries[j].marks
                 if entries[j].filedByYou { x.category = entries[j].category }

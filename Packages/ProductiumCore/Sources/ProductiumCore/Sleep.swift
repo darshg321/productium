@@ -123,16 +123,43 @@ public enum SleepEstimator {
         return SleepNight(day: dayStart, bedtime: w.addingTimeInterval(-Double(sleepNeedMinutes) * 60), wake: w, source: .plan)
     }
 
+    /// Nights you logged or corrected yourself, by the morning they end on. They beat Health and every estimate.
+    public static func yours(_ entries: [Entry], calendar cal: Calendar, now: Date) -> [Date: DateInterval] {
+        var out: [Date: DateInterval] = [:]
+        for e in entries where e.source == .you && e.repeats == nil && e.category == CategoryTree.sleep && e.title.plainKey != "nap" {
+            guard let end = e.end, end <= now, end.timeIntervalSince(e.start) >= 3 * 3600,
+                  e.marks[DayKeys.key(e.start, cal)] != .skipped else { continue }
+            let day = cal.startOfDay(for: end)
+            if let o = out[day], o.duration >= end.timeIntervalSince(e.start) { continue }
+            out[day] = DateInterval(start: e.start, end: end)
+        }
+        return out
+    }
+
+    /// A phone-only estimate shorter than this is a wake-up in the night read as the morning, not a night.
+    static let minEstimateMinutes = 4 * 60
+
     public static func fill(_ health: [HealthDay], days: [Date], markers: [CheckIn], motion: [MotionSpan],
                             phoneUse: [Date], sleepNeedMinutes: Int, calendar cal: Calendar,
-                            firstPickups: [Date: Date] = [:], charging: [Date: Date] = [:], awake: [Date] = []) -> [HealthDay] {
+                            firstPickups: [Date: Date] = [:], charging: [Date: Date] = [:], awake: [Date] = [],
+                            yours: [Date: DateInterval] = [:]) -> [HealthDay] {
         var byDay = Dictionary(health.map { (cal.startOfDay(for: $0.day), $0) }, uniquingKeysWith: { $1 })
         for d in days.map({ cal.startOfDay(for: $0) }) {
             var h = byDay[d] ?? HealthDay(day: d)
+            if let n = yours[d] {
+                h.sleepMinutes = Int(n.duration / 60)
+                h.bedtime = n.start
+                h.wake = n.end
+                h.sleepSource = .checkIns
+                h.sleepDevice = nil
+                byDay[d] = h
+                continue
+            }
             if h.sleepMinutes != nil && (h.sleepSource == nil || h.sleepSource == .health) { continue }
             guard let n = night(morningOf: d, health: nil, markers: markers, motion: motion, phoneUse: phoneUse,
                                 plannedWake: nil, sleepNeedMinutes: sleepNeedMinutes, calendar: cal,
-                                firstPickup: firstPickups[d], charging: charging[d], awake: awake), n.source != .plan else {
+                                firstPickup: firstPickups[d], charging: charging[d], awake: awake), n.source != .plan,
+                  n.source != .motion || n.minutes >= minEstimateMinutes else {
                 if h.sleepSource != nil && h.sleepSource != .health {
                     h.sleepMinutes = nil; h.bedtime = nil; h.wake = nil; h.sleepSource = nil
                     byDay[d] = h

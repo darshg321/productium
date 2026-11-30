@@ -467,8 +467,12 @@ public enum BoxApplier {
             if let o = f.open { e.open = o }
             if case .some(let a) = alert(f.alert) { e.alert = a }
             if f.task != nil { e.taskId = task(f.task, s).map { s.items[$0].id } }
-            // Moving a planned block makes it yours: the planner works around it from now on.
-            if e.source == .plan { e.source = .you; e.createdAt = now }
+            // Moving a planned block makes it yours: the planner works around it from now on. A sensor or Health
+            // entry you re-time is yours too, so the next read doesn't put the old times back.
+            if e.source == .plan || ((e.source == .sensor || e.source == .health) && (f.start != nil || f.end != nil)) {
+                e.source = .you
+                e.createdAt = now
+            }
             s.entries[i] = e
             if e.source == .you && e.repeats == nil {
                 s.entries.remove(at: i)

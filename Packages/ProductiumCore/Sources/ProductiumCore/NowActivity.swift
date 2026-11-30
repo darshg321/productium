@@ -146,7 +146,17 @@ public enum NowActivity {
                     other: true)
         }
         let assumed = currentAssumed(x)
+        // v1.7.4: the Live Activity can't update itself, so the card after this one is the next class when it follows
+        // on, never "What are you doing?" in the middle of class.
+        let fixedCard = { (run: FixedRun) -> NowCard in
+            NowCard(kind: .assumed, title: run.count > 1 ? "\(run.first.title), then more until \(hm.string(from: run.end))"
+                                                        : "\(run.first.title) until \(hm.string(from: run.end))",
+                    subtitle: x.tree.pathText(run.first.category), buttons: urgent.map { [taskButton($0)] } ?? [])
+        }
         if on(.untracked), let since = untrackedSince(x), assumed == nil {
+            if let next = fixedRun(after: x.now, x) {
+                return NowState(card: untracked(since), then: fixedCard(next), until: next.first.start)
+            }
             return NowState(card: untracked(since))
         }
         if on(.assumed), let a = assumed {
@@ -157,6 +167,9 @@ public enum NowActivity {
                           buttons: urgent.map { [taskButton($0)] } ?? [])
                 : NowCard(kind: .assumed, title: "Still at \(a.title) until \(hm.string(from: a.end))?", subtitle: x.tree.pathText(a.category),
                           buttons: [NowButton("yes:\(a.ref)", "Yes", "checkmark"), NowButton("no:\(a.ref)", "No", "xmark")])
+            if let next = fixedRun(after: a.end, x, within: Double(untrackedAfter) * 60) {
+                return NowState(card: card, then: fixedCard(next), until: a.end)
+            }
             return NowState(card: card, then: on(.untracked) && !quiet(a.end, x) ? untracked(a.end) : nil, until: a.end)
         }
         // v1.6 C3: in the 30 minutes before leaving for school, the card counts down to it (instead of notifications).
@@ -176,6 +189,30 @@ public enum NowActivity {
             return NowState(card: card, until: b.end)
         }
         return nil
+    }
+
+    struct FixedRun {
+        var first: DayEntry
+        var end: Date
+        var count: Int
+    }
+
+    /// v1.7.4: the next fixed time (classes, calendar events) starting after `t` today (within `within` of it when
+    /// given), and where its run of back-to-back fixed time ends.
+    static func fixedRun(after t: Date, _ x: NowInput, within: TimeInterval? = nil) -> FixedRun? {
+        let day = Days.dayInterval(t, x.calendar)
+        guard day.end > t else { return nil }
+        let gap = Double(untrackedAfter) * 60
+        let fixed = Days.expand(x.entries, in: DateInterval(start: t, end: day.end), now: x.now, book: x.book, calendar: x.calendar)
+            .filter { $0.start >= t && TimeLog.isFixed($0, tree: x.tree, schoolDay: x.schoolDay) }
+            .sorted { $0.start < $1.start }
+        guard let first = fixed.first, first.start <= t.addingTimeInterval(within ?? day.end.timeIntervalSince(t)) else { return nil }
+        var run = FixedRun(first: first, end: first.end, count: 1)
+        for o in fixed.dropFirst() {
+            guard o.start <= run.end.addingTimeInterval(gap) else { break }
+            if o.end > run.end { run.end = o.end; run.count += 1 }
+        }
+        return run
     }
 
     /// The open task that needs work soonest (it has planned time ahead), other than `besides`.

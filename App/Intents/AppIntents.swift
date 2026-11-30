@@ -116,10 +116,23 @@ struct LogMoodIntent: AppIntent {
     }
 }
 
+/// v1.7.4: the kinds of app the open / close automations report (Shortcut Input never passes the app's name).
+enum AppKindEnum: String, AppEnum {
+    case scrolling, messaging, video, games, other
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Kind of app"
+    static var caseDisplayRepresentations: [AppKindEnum: DisplayRepresentation] = [
+        .scrolling: "Scrolling", .messaging: "Messaging", .video: "Video", .games: "Games", .other: "Other Apps",
+    ]
+
+    var kind: AppKind { AppKind(rawValue: rawValue) ?? .other }
+}
+
 struct PauseBeforeScrollingIntent: AppIntent {
     static var title: LocalizedStringResource = "Pause Before Scrolling"
-    static var description = IntentDescription("Opens a short pause in Productium, unless you chose to continue in the last few minutes. Use it in an “App is opened” automation, one per app, with the app's name filled in. Returns whether it paused.")
+    static var description = IntentDescription("Opens a short pause in Productium, unless you chose to continue in the last few minutes. Use it in an “App is opened” automation with your scrolling apps ticked. It also starts counting their time. Returns whether it paused.")
     @Parameter(title: "App", default: "Scrolling app") var app: String
+    @Parameter(title: "Kind", default: .scrolling) var kind: AppKindEnum
 
     @available(iOS 26.0, *)
     static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
@@ -128,7 +141,7 @@ struct PauseBeforeScrollingIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
         AppModel.shared.log(.intent, "PauseBeforeScrollingIntent")
         defer { AppModel.shared.rebuildAppEntries() }
-        guard Friction.opened(app) else { return .result(value: false) }
+        guard Friction.opened(app, kind: kind.kind) else { return .result(value: false) }
         Friction.pausedAt = Date()
         if #available(iOS 26.0, *), systemContext.currentMode.canContinueInForeground {
             if (try? await continueInForeground(alwaysConfirm: false)) != nil {
@@ -165,11 +178,42 @@ struct ClosedDistractingAppIntent: AppIntent {
     }
 }
 
-/// v1.3: one automation for every app ("App is opened", all apps ticked, App = Shortcut Input). Productium then logs
-/// screen time for each app, files scrolling apps under Scrolling and messaging apps under Messaging, as assumed time.
+/// v1.7.4: screen time per kind of app. One "App is opened" automation per kind (its apps ticked) runs this, and an
+/// "App is closed" one with the same apps runs `AppClosedIntent`.
+struct AppOpenedIntent: AppIntent {
+    static var title: LocalizedStringResource = "App Opened"
+    static var description = IntentDescription("Use it in an “App is opened” automation with the apps of one kind ticked (Messaging: Messages, Discord…). Productium counts that kind's time and fills your day with it as assumed time you can confirm. It never opens Productium.")
+    @Parameter(title: "Kind", default: .messaging) var kind: AppKindEnum
+    @Parameter(title: "App (optional)") var app: String?
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        AppModel.shared.log(.intent, "AppOpenedIntent", ["kind": kind.rawValue, "app": String((app ?? "").prefix(40))])
+        AppModel.shared.appOpened(kind.kind, app: app)
+        return .result()
+    }
+}
+
+struct AppClosedIntent: AppIntent {
+    static var title: LocalizedStringResource = "App Closed"
+    static var description = IntentDescription("Use it in an “App is closed” automation with the same apps as the matching App Opened automation. Productium ends that kind's session and stops the check-ins.")
+    @Parameter(title: "Kind", default: .messaging) var kind: AppKindEnum
+    @Parameter(title: "App (optional)") var app: String?
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<Int> {
+        AppModel.shared.log(.intent, "AppClosedIntent", ["kind": kind.rawValue])
+        let minutes = Friction.closed(kind.kind, app: app)
+        AppModel.shared.rebuildAppEntries()
+        return .result(value: minutes)
+    }
+}
+
+/// v1.3 "every app" (App = Shortcut Input). Shortcut Input never passes the name, so it's kept only for automations
+/// that typed a real one; v1.7.4's App Opened replaces it.
 struct OpenedAppIntent: AppIntent {
     static var title: LocalizedStringResource = "Opened an App"
-    static var description = IntentDescription("Use it in an “App is opened” automation with every app ticked, and App set to Shortcut Input. Productium logs your screen time per app and fills your day with scrolling and messaging (as assumed time you can confirm). It never opens Productium.")
+    static var description = IntentDescription("Older: use App Opened instead. Logs the app named in App (Shortcut Input doesn't work).")
     @Parameter(title: "App") var app: String
 
     @MainActor
@@ -250,10 +294,10 @@ enum Friction {
         Date().timeIntervalSince1970 < LocalStore.defaults.double(forKey: LocalStore.Key.frictionGraceUntil)
     }
 
-    static func opened(_ app: String) -> Bool {
+    static func opened(_ app: String, kind: AppKind = .scrolling) -> Bool {
         let pause = !inGrace
         let wasOpen = log.open?.isScrolling ?? false
-        let measures = update { $0.opened(app, at: Date(), paused: pause, calendar: .current); return $0.measuresClosing }
+        let measures = update { $0.opened(app, at: Date(), paused: pause, calendar: .current, kind: kind); return $0.measuresClosing }
         if pause {
             let key = LocalStore.Key.frictionPrefix + LocalStore.dayKey()
             LocalStore.defaults.set(LocalStore.defaults.integer(forKey: key) + 1, forKey: key)
@@ -274,6 +318,13 @@ enum Friction {
     static func closed(_ app: String? = nil) -> Int {
         let mins = update { $0.closed(app, at: Date()) }
         NotificationService.cancelScrollCheckIns()
+        return mins
+    }
+
+    @discardableResult
+    static func closed(_ kind: AppKind, app: String?) -> Int {
+        let mins = update { $0.closed(kind, app: app, at: Date()) }
+        if kind.isScrolling { NotificationService.cancelScrollCheckIns() }
         return mins
     }
 

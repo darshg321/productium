@@ -26,7 +26,7 @@ struct SettingsView: View {
                     }
                 }
                 NavigationLink { UsageView(inSheet: false) } label: {
-                    LabeledContent { Text("\(tokensLabel(model.tokensToday)) today") } label: {
+                    LabeledContent { Text("\(model.usageLabel) today") } label: {
                         SettingsLabel(title: "AI Usage", symbol: "gauge.with.dots.needle.33percent", color: Theme.meter(model.usageFraction))
                     }
                 }
@@ -65,6 +65,7 @@ struct SettingsView: View {
 
     private var claudeStatus: String {
         guard ClaudeClient.shared.isConfigured else { return "Not connected" }
+        if model.aiProvider == .hackClub { return model.serverOnline == false ? "Offline. Check the internet connection." : "Hack Club AI" }
         switch model.serverOnline {
         case true?: return "Connected · \(ClaudeClient.shared.baseURL?.host ?? "")"
         case false?: return "Offline. Check the internet connection."
@@ -160,9 +161,12 @@ struct UsageView: View {
         let now = Date()
         let ledger = model.state.usage
         let today = ledger.total(on: now, calendar: cal)
-        let f = ledger.fractionUsed(now: now, calendar: cal)
+        let dollars = model.paysInDollars
+        let f = model.usageFraction
         let week = ledger.daily(lastDays: 7, now: now, calendar: cal)
         return List {
+            ProviderSection()
+
             Section {
                 HStack(spacing: 18) {
                     ZStack {
@@ -174,11 +178,29 @@ struct UsageView: View {
                     }
                     .frame(width: 64, height: 64)
                     VStack(alignment: .leading, spacing: 2) {
-                        BigValue(value: tokensLabel(today.counted), unit: "output tokens today")
-                        Text("of a \(tokensLabel(ledger.dailyBudget)) daily budget").font(.subheadline).foregroundStyle(.secondary)
+                        BigValue(value: dollars ? dollarsLabel(model.dollarsToday) : tokensLabel(today.counted),
+                                 unit: dollars ? "spent today" : "output tokens today")
+                        Text(dollars ? "of a \(dollarsLabel(HackClubAI.dailyDollars)) daily limit" : "of a \(tokensLabel(ledger.dailyBudget)) daily budget")
+                            .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
                 .padding(.vertical, 6)
+                if dollars {
+                    Chart {
+                        ForEach(ledger.dailyDollars(lastDays: 7, now: now, calendar: cal), id: \.day) { d in
+                            BarMark(x: .value("Day", d.day, unit: .day), y: .value("Dollars", d.dollars))
+                                .foregroundStyle(Theme.meter(d.dollars / HackClubAI.dailyDollars).gradient)
+                                .cornerRadius(3)
+                        }
+                        RuleMark(y: .value("Limit", HackClubAI.dailyDollars))
+                            .foregroundStyle(.secondary)
+                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    }
+                    .chartXAxis { AxisMarks(values: .stride(by: .day)) { _ in AxisValueLabel(format: .dateTime.weekday(.narrow)) } }
+                    .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) }
+                    .frame(height: 120)
+                    .padding(.vertical, 4)
+                } else {
                 Chart {
                     ForEach(week, id: \.day) { d in
                         BarMark(x: .value("Day", d.day, unit: .day), y: .value("Tokens", d.tokens))
@@ -193,36 +215,61 @@ struct UsageView: View {
                 .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) }
                 .frame(height: 120)
                 .padding(.vertical, 4)
+                }
             } footer: {
-                Text("Counts the tokens Claude writes, including its hidden thinking. Last 7 days: "
-                     + "\(tokensLabel(ledger.total(lastDays: 7, now: now, calendar: cal).counted)).")
+                if dollars {
+                    Text("What Hack Club AI charges for each request, from its prices and the tokens used. Last 7 days: "
+                         + "\(dollarsLabel(ledger.dailyDollars(lastDays: 7, now: now, calendar: cal).reduce(0) { $0 + $1.dollars })).")
+                } else {
+                    Text("Counts the tokens Claude writes, including its hidden thinking. Last 7 days: "
+                         + "\(tokensLabel(ledger.total(lastDays: 7, now: now, calendar: cal).counted)).")
+                }
             }
 
             Section {
-                let parts = ledger.byFeature(on: now, calendar: cal)
-                if parts.isEmpty {
-                    Text("No AI used yet today.").foregroundStyle(.secondary)
-                }
-                ForEach(parts, id: \.feature) { p in
-                    LabeledContent {
-                        Text("\(tokensLabel(p.tokens)) · \(p.requests)×").monospacedDigit()
-                    } label: {
-                        SettingsLabel(title: p.feature.title, symbol: Theme.symbol(for: p.feature), color: Theme.color(for: p.feature))
+                if dollars {
+                    let parts = ledger.dollarsByFeature(on: now, calendar: cal)
+                    if parts.isEmpty { Text("No AI used yet today.").foregroundStyle(.secondary) }
+                    ForEach(parts, id: \.feature) { p in
+                        LabeledContent {
+                            Text("\(dollarsLabel(p.dollars)) · \(p.requests)×").monospacedDigit()
+                        } label: {
+                            SettingsLabel(title: p.feature.title, symbol: Theme.symbol(for: p.feature), color: Theme.color(for: p.feature))
+                        }
+                    }
+                } else {
+                    let parts = ledger.byFeature(on: now, calendar: cal)
+                    if parts.isEmpty { Text("No AI used yet today.").foregroundStyle(.secondary) }
+                    ForEach(parts, id: \.feature) { p in
+                        LabeledContent {
+                            Text("\(tokensLabel(p.tokens)) · \(p.requests)×").monospacedDigit()
+                        } label: {
+                            SettingsLabel(title: p.feature.title, symbol: Theme.symbol(for: p.feature), color: Theme.color(for: p.feature))
+                        }
                     }
                 }
             } header: { Text("Today") }
 
-            Section {
-                Stepper(value: $m.state.usage.dailyBudget, in: 1_000...100_000, step: 1_000) {
-                    LabeledContent("Daily budget", value: tokensLabel(model.state.usage.dailyBudget))
+            if dollars {
+                Section {
+                    LabeledContent("Daily limit", value: dollarsLabel(HackClubAI.dailyDollars))
+                } header: { Text("Budget") } footer: {
+                    Text("Once today's \(dollarsLabel(HackClubAI.dailyDollars)) is spent, everything that uses AI, the box included, waits until tomorrow.")
                 }
-                Toggle("Pause background AI over budget", isOn: $m.state.usage.pauseBackgroundOverBudget)
-            } header: { Text("Budget") } footer: {
-                Text("The box always works. Project steps and the weekly note wait until tomorrow once the budget is spent.")
+            } else {
+                Section {
+                    Stepper(value: $m.state.usage.dailyBudget, in: 1_000...100_000, step: 1_000) {
+                        LabeledContent("Daily budget", value: tokensLabel(model.state.usage.dailyBudget))
+                    }
+                    Toggle("Pause background AI over budget", isOn: $m.state.usage.pauseBackgroundOverBudget)
+                } header: { Text("Budget") } footer: {
+                    Text("The box always works. Project steps and the weekly note wait until tomorrow once the budget is spent.")
+                }
+
+                SubscriptionSection()
             }
 
-            SubscriptionSection()
-
+            if !dollars {
             Section {
                 if let u = model.serverUsage {
                     LabeledContent("Today (server day, UTC)", value: "\(tokensLabel(u.todayTokens)) · \(u.todayRequests)×")
@@ -243,6 +290,7 @@ struct UsageView: View {
             } header: { Text("Server") } footer: {
                 Text("Output tokens claude-server counted for this key. Cached answers count there but use no subscription tokens.")
             }
+            }
 
             let recent = Array(ledger.records.suffix(8).reversed())
             Section {
@@ -260,8 +308,13 @@ struct UsageView: View {
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 1) {
-                                Text(tokensLabel(r.tokens.counted)).font(.subheadline.monospacedDigit())
-                                Text("out").font(.caption2).foregroundStyle(.secondary)
+                                if let cost = HackClubAI.dollars(model: r.model, tokens: r.tokens) {
+                                    Text(dollarsLabel(cost)).font(.subheadline.monospacedDigit())
+                                    Text("\(tokensLabel(r.tokens.counted)) out").font(.caption2).foregroundStyle(.secondary)
+                                } else {
+                                    Text(tokensLabel(r.tokens.counted)).font(.subheadline.monospacedDigit())
+                                    Text("out").font(.caption2).foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
@@ -287,6 +340,56 @@ struct UsageView: View {
         }
         .onChange(of: model.state.usage.dailyBudget) { _, _ in model.save() }
         .onChange(of: model.state.usage.pauseBackgroundOverBudget) { _, _ in model.save() }
+    }
+}
+
+/// v1.7.4: where Claude runs. Hack Club AI uses the same model, and its budget is dollars, not tokens.
+struct ProviderSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var key = ClaudeClient.shared.hackClubKey ?? ""
+    @State private var check: ClaudeClient.Check?
+    @State private var testing = false
+
+    var body: some View {
+        @Bindable var m = model
+        Section {
+            Picker("Claude runs on", selection: $m.aiProvider) {
+                ForEach(AIProvider.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            if model.aiProvider == .hackClub {
+                SecureField("Hack Club AI key", text: $key)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button {
+                    ClaudeClient.shared.hackClubKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+                    testing = true
+                    Task {
+                        check = await ClaudeClient.shared.verifyHackClub()
+                        model.serverOnline = check != .unreachable
+                        testing = false
+                    }
+                } label: {
+                    HStack {
+                        Text("Save & Test")
+                        Spacer()
+                        if testing { ProgressView() }
+                    }
+                }
+                .disabled(testing)
+                if let c = check {
+                    switch c {
+                    case .ok: Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    case .badKey: Label("Hack Club AI didn't accept that key", systemImage: "key.slash").foregroundStyle(Theme.alert)
+                    case .unreachable: Label("Couldn't reach Hack Club AI", systemImage: "wifi.exclamationmark").foregroundStyle(Theme.alert)
+                    }
+                }
+                LabeledContent("Model", value: HackClubAI.model(for: AIFeature.box.route.model))
+                Link("Hack Club AI docs", destination: HackClubAI.docsURL)
+            }
+        } header: { Text("Provider") } footer: {
+            Text(model.aiProvider == .hackClub
+                 ? "The same model at the same effort, through ai.hackclub.com. Usage is counted in dollars, up to \(dollarsLabel(HackClubAI.dailyDollars)) a day. Backups and the leaderboard still use the Productium server."
+                 : "Claude runs through the Productium server, counted in tokens.")
+        }
     }
 }
 
@@ -380,44 +483,30 @@ struct StudySettings: View {
 
 struct ScreenTimeSettings: View {
     @Environment(AppModel.self) private var model
-    @State private var testFrom: Date?
 
     var body: some View {
         List {
-            if let seen = model.appLiteralSeen {
+            if let seen = model.appLiteralSeen, Date().timeIntervalSince(seen) < 2 * 86400 {
                 Section {
-                    Label("“Opened an App” sends the word “App”", systemImage: "exclamationmark.triangle.fill")
+                    Label("The old “Opened an App” automation is still on", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(Theme.alert).font(.subheadline.weight(.semibold))
-                    Text("Productium can't tell which app you opened (last \(seen.relativeDay) at \(seen.hm)). In Shortcuts → Automation, open the “App is opened” automation, tap the blue **App** in the Opened an App action, then pick **Shortcut Input** above the keyboard.")
+                    Text("It can't tell apps apart (last ran \(seen.relativeDay) at \(seen.hm)). In Shortcuts → Automation, delete it, then set up the automations below.")
                         .font(.subheadline)
                 }
             }
             Section {
-                Button(testFrom == nil ? "Test It" : "Testing… open any app, then come back") { testFrom = Date() }
-                if let t = testFrom {
-                    if let s = Friction.log.sessions.last(where: { $0.openedAt > t }) {
-                        Label("Heard \(s.app)", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    } else if let seen = model.appLiteralSeen, seen > t {
-                        Label("Heard “App”: the App field isn't Shortcut Input yet", systemImage: "xmark.circle.fill").foregroundStyle(Theme.alert)
-                    } else {
-                        Text("Nothing heard yet").foregroundStyle(.secondary)
-                    }
-                }
-            } footer: { Text("Checks that the “Opened an App” automation tells Productium the app's name.") }
-            Section {
                 ForEach(Recipe.scrolling) { r in NavigationLink { RecipeView(recipe: r) } label: { RecipeRow(recipe: r) } }
-            } header: { Text("Add a Pause Instead") } footer: {
-                Text("Opening one of those apps brings up a short pause with something better to do. “Go back anyway” skips it for 10 minutes. With the others, Productium counts your minutes and notices when you stop, even if iOS misses you going Home or locking the phone.")
+            } header: { Text("Automations") } footer: {
+                Text("Each kind of app gets two automations: one when its apps open, one when they close. For scrolling apps, the pause is the one that opens.")
             }
             let log = Friction.log
             Section {
-                NavigationLink { RecipeView(recipe: Recipe.scrolling[0]) } label: { RecipeRow(recipe: Recipe.scrolling[0]) }
-                if let last = log.sessions.last {
-                    LabeledContent("Last App Heard", value: "\(last.app), \(last.openedAt.relativeDay) \(last.openedAt.hm)")
-                } else {
-                    LabeledContent("Last App Heard", value: "None yet")
+                ForEach(AppKind.allCases, id: \.self) { k in
+                    LabeledContent(k.title, value: heard(k, log))
                 }
-            } header: { Text("Working?") }
+            } header: { Text("Working?") } footer: {
+                Text("Open one of the apps for a few seconds, then come back: its kind shows when it opened and closed.")
+            }
             if let d = log.today(Date(), calendar: .current) {
                 Section {
                     LabeledContent("Opened", value: "\(d.opens)×")
@@ -443,6 +532,13 @@ struct ScreenTimeSettings: View {
         .listStyle(.insetGrouped)
         .navigationTitle("Screen Time")
         .onChange(of: model.state.prefs) { _, _ in model.replan() }
+    }
+
+    private func heard(_ k: AppKind, _ log: ScrollLog) -> String {
+        let h = log.lastHeard(k)
+        guard let opened = h.opened else { return "Not set up" }
+        let closed = h.closed.map { "closed \($0.hm)" } ?? "never closed"
+        return "opened \(opened.relativeDay) \(opened.hm) · \(closed)"
     }
 }
 
@@ -470,7 +566,7 @@ struct ScrollingAppsView: View {
                         }
                     }
                 } footer: {
-                    Text("On means it counts as scrolling (Scrolling › the app). Social and video start on; messaging apps count as Messaging; you decide about browsers. Every app you open shows up here once “Screen Time for Every App” is set up.")
+                    Text("On means it counts as scrolling (Scrolling › the app). Social and video start on; messaging apps count as Messaging; you decide about browsers. Apps you name in a Shortcuts action show up here too.")
                 }
             }
         }
@@ -791,15 +887,93 @@ struct FeedbackSection: View {
                 model.toast = "Saved. It's in your next backup."
             }
             .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            ForEach(model.state.feedback.suffix(3).reversed()) { f in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(f.text).font(.subheadline).lineLimit(3)
-                    Text([f.appVersion, f.at.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption).foregroundStyle(.secondary)
+            ForEach(model.state.feedback.suffix(3).reversed()) { f in FeedbackRow(feedback: f) }
+            if !model.state.feedback.isEmpty {
+                NavigationLink { AllFeedbackView() } label: {
+                    LabeledContent("All Feedback", value: "\(model.state.feedback.count)")
                 }
             }
         } header: { Text("Feedback") } footer: {
             Text("Goes into your backups and exports, nowhere else. Send the export file to share it.")
+        }
+    }
+}
+
+struct FeedbackRow: View {
+    let feedback: Feedback
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(feedback.text).font(.subheadline).lineLimit(3)
+            Text([feedback.appVersion, feedback.at.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Every note, newest first, by the version it was written in. Tap to edit, swipe to delete.
+struct AllFeedbackView: View {
+    @Environment(AppModel.self) private var model
+    @State private var editing: Feedback?
+
+    var body: some View {
+        let notes = model.state.feedback.sorted { $0.at > $1.at }
+        let versions = notes.reduce(into: [String]()) { out, f in
+            let v = f.appVersion ?? "Unknown version"
+            if !out.contains(v) { out.append(v) }
+        }
+        List {
+            ForEach(versions, id: \.self) { v in
+                Section(v) {
+                    ForEach(notes.filter { ($0.appVersion ?? "Unknown version") == v }) { f in
+                        Button { editing = f } label: { FeedbackRow(feedback: f) }
+                            .buttonStyle(.plain)
+                            .swipeActions {
+                                Button("Delete", systemImage: "trash", role: .destructive) { model.deleteFeedback(f.id) }
+                            }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("All Feedback")
+        .sheet(item: $editing) { f in FeedbackEditor(feedback: f) }
+    }
+}
+
+struct FeedbackEditor: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let feedback: Feedback
+    @State private var text = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Feedback", text: $text, axis: .vertical).lineLimit(3...12)
+                } footer: {
+                    Text([feedback.appVersion, feedback.at.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " · "))
+                }
+                Section {
+                    Button("Delete", role: .destructive) {
+                        model.deleteFeedback(feedback.id)
+                        dismiss()
+                    }
+                }
+            }
+            .navigationTitle("Edit Feedback")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        model.updateFeedback(feedback.id, text: text)
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear { text = feedback.text }
         }
     }
 }

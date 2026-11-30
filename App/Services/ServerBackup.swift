@@ -83,7 +83,7 @@ enum ServerBackup {
 extension AppModel {
     /// After each backup: the same file, sealed, to the server.
     func uploadServerBackup(_ data: Data) async {
-        guard ClaudeClient.shared.isConfigured else { return }
+        guard ClaudeClient.shared.serverConfigured else { return }
         do {
             let bytes = try await ServerBackup.upload(data)
             ServerBackup.lastAt = Date()

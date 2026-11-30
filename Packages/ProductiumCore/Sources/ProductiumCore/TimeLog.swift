@@ -171,11 +171,20 @@ public enum TimeLog {
     /// untracked stretch over 15 minutes).
     public static let transitionMinutes = TrackPrompts.goalMinutes
 
-    /// Untracked slices of at most `transitionMinutes` with something on both sides become Transition (already confirmed:
-    /// there's nothing to ask about).
+    /// Roots whose time is productive or essential (School, Work, Essentials, Travel, Sleep).
+    static let movingRoots = Set(CategoryTree.seedNodes.filter { $0.parentId == nil && ($0.group == .productive || $0.group == .essential) }.map(\.id))
+
+    /// v1.7.4: only moving from one productive or essential thing to another is a transition, never scrolling or free time.
+    static func movesBetween(_ e: DayEntry?) -> Bool {
+        guard let c = e?.category, let root = c.split(separator: ".").first else { return false }
+        return movingRoots.contains(String(root))
+    }
+
+    /// Untracked slices of at most `transitionMinutes` between two productive or essential things become Transition
+    /// (already confirmed: there's nothing to ask about).
     static func transitions(_ slices: [LogSlice]) -> [LogSlice] {
         var out = slices
-        for i in out.indices.dropFirst().dropLast() where out[i].entry == nil && out[i - 1].entry != nil && out[i + 1].entry != nil
+        for i in out.indices.dropFirst().dropLast() where out[i].entry == nil && movesBetween(out[i - 1].entry) && movesBetween(out[i + 1].entry)
             && out[i].end.timeIntervalSince(out[i].start) <= Double(transitionMinutes) * 60 {
             let e = Entry(id: Entry.sensorId("transition|\(Int(out[i].start.timeIntervalSince1970))"), title: "Transition",
                           start: out[i].start, end: out[i].end, category: CategoryTree.transition, source: .sensor,
