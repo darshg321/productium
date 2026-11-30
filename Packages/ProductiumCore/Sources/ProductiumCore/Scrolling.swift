@@ -23,9 +23,11 @@ public struct ScrollSession: Codable, Hashable, Identifiable, Sendable {
     /// False for an app logged by the "Opened an App" automation that isn't on your scrolling list. Nil (older
     /// sessions, the pause automation) is a scrolling app.
     public var scrolling: Bool?
+    /// v1.7.4: the kind the "App Opened" automation (or the pause) said it was; nil for older sessions.
+    public var kind: AppKind?
 
     public init(id: UUID = UUID(), app: String, openedAt: Date, endedAt: Date? = nil, endSource: EndSource? = nil,
-                confirmedUntil: Date? = nil, checkInAt: Date? = nil, scrolling: Bool? = nil) {
+                confirmedUntil: Date? = nil, checkInAt: Date? = nil, scrolling: Bool? = nil, kind: AppKind? = nil) {
         self.id = id
         self.app = app
         self.openedAt = openedAt
@@ -34,12 +36,15 @@ public struct ScrollSession: Codable, Hashable, Identifiable, Sendable {
         self.confirmedUntil = confirmedUntil
         self.checkInAt = checkInAt
         self.scrolling = scrolling
+        self.kind = kind
     }
 
     public var isOpen: Bool { endedAt == nil }
     public var minutes: Int? { endedAt.map { max(0, Int(($0.timeIntervalSince(openedAt) / 60).rounded())) } }
     public var isEstimated: Bool { !(endSource?.observed ?? true) && endSource != .checkIn }
-    public var isScrolling: Bool { scrolling ?? true }
+    public var isScrolling: Bool { scrolling ?? kind?.isScrolling ?? true }
+    /// What it counts as: its kind, or for older sessions scrolling when it was.
+    public var countsAs: AppKind? { kind ?? (isScrolling ? .scrolling : nil) }
 }
 
 public struct ScrollLog: Codable, Hashable, Sendable {
@@ -101,8 +106,9 @@ public struct ScrollLog: Codable, Hashable, Sendable {
         }
     }
 
-    public mutating func opened(_ app: String, at now: Date, paused: Bool, calendar cal: Calendar) {
+    public mutating func opened(_ app: String, at now: Date, paused: Bool, calendar cal: Calendar, kind: AppKind? = nil) {
         resolve(now: now)
+        let app = kind.map { app.plainKey == ScrollingApps.unnamed.plainKey ? $0.title : app } ?? app
         if let i = sessions.indices.last, sessions[i].isOpen {
             if sessions[i].app.plainKey == app.plainKey {
                 bump(cal.startOfDay(for: now)) { $0.opens += 1; if paused { $0.pauses += 1 } }
@@ -110,7 +116,7 @@ public struct ScrollLog: Codable, Hashable, Sendable {
             }
             end(i, at: now, .otherApp)
         }
-        sessions.append(ScrollSession(app: app, openedAt: now))
+        sessions.append(ScrollSession(app: app, openedAt: now, kind: kind))
         bump(cal.startOfDay(for: now)) { $0.opens += 1; if paused { $0.pauses += 1 } }
     }
 
@@ -128,6 +134,41 @@ public struct ScrollLog: Codable, Hashable, Sendable {
     }
 
     public static let repeatWindow: TimeInterval = 15
+
+    /// v1.7.4 "App Opened" (one automation per kind, the app's name optional): ends what was open and starts this
+    /// kind's session. The same kind already open is the same stretch, and so is the pause's opening a moment ago.
+    public mutating func opened(_ kind: AppKind, app: String?, at now: Date) {
+        resolve(now: now)
+        let name = app.flatMap { AppKinds.isPlaceholder($0) ? nil : $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? kind.title
+        if let i = sessions.indices.last, sessions[i].isOpen {
+            let s = sessions[i]
+            if s.countsAs == kind && (s.app.plainKey == name.plainKey || name == kind.title) { return }
+            if s.kind == kind && now.timeIntervalSince(s.openedAt) <= Self.repeatWindow {
+                sessions[i].app = name
+                return
+            }
+            end(i, at: now, .otherApp)
+        }
+        sessions.append(ScrollSession(app: name, openedAt: now, scrolling: kind.isScrolling, kind: kind))
+    }
+
+    /// v1.7.4 "App Closed": ends the open session when it's this kind (and this app, when both are named).
+    @discardableResult
+    public mutating func closed(_ kind: AppKind, app: String?, at now: Date) -> Int {
+        resolve(now: now)
+        measuresClosing = true
+        guard let i = sessions.indices.last, sessions[i].isOpen, sessions[i].countsAs == kind else { return 0 }
+        if let a = app, !AppKinds.isPlaceholder(a), AppKind.named(sessions[i].app) == nil,
+           sessions[i].app.plainKey != ScrollingApps.unnamed.plainKey, a.plainKey != sessions[i].app.plainKey { return 0 }
+        end(i, at: now, .closed)
+        return sessions[i].minutes ?? 0
+    }
+
+    /// When each kind last opened and was last seen closing (Settings → Screen Time: is each automation firing?).
+    public func lastHeard(_ kind: AppKind) -> (opened: Date?, closed: Date?) {
+        let mine = sessions.filter { $0.countsAs == kind }
+        return (mine.map(\.openedAt).max(), mine.filter { $0.endSource == .closed }.compactMap(\.endedAt).max())
+    }
 
     /// Sessions are kept 35 days; each finished day is already in `AppState.screen` by then.
     public mutating func prune(now: Date) {

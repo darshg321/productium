@@ -31,7 +31,7 @@ struct OnboardingView: View {
     }
 
     private var pages: [Page] {
-        updating ? [.welcome, .backup] : Page.allCases
+        updating ? [.welcome, .scrolling] : Page.allCases
     }
 
     var body: some View {
@@ -102,6 +102,7 @@ struct OnboardingView: View {
             model.state.prefs.prompts[.wake] = .off
         }
         if page == pages.last, updating {
+            model.setScrollingApps(scrollApps)
             model.finishSetup()
         } else if page == pages.last {
             model.seedGrid(skipping: unticked)
@@ -138,9 +139,8 @@ struct OnboardingView: View {
             IconTile(symbol: "sparkles", color: .purple, size: 72)
             Text("New in Productium").font(.largeTitle.weight(.bold))
             VStack(alignment: .leading, spacing: 14) {
-                reason("Screen Time for every app", "One Shortcuts automation, and your day fills itself in with the apps you use.", "apps.iphone", .teal)
-                reason("Your scrolling apps", "Pick the apps you scroll on. Each gets its own place under Scrolling.", "hourglass", .pink)
-                reason("Backups by themselves", "Back up twice a day and keep copies outside the app.", "externaldrive.fill", .blue)
+                reason("Screen Time by kind of app", "“Opened an App” couldn't tell apps apart. Delete it and add an open and a close automation for scrolling and messaging apps.", "apps.iphone", .teal)
+                reason("Your sleep, as you say it", "Fix last night's sleep and the plan uses your times, not the phone's guess.", "bed.double.fill", .indigo)
             }
         }
     }
@@ -336,10 +336,10 @@ struct OnboardingView: View {
             Text("Let Productium see your apps").font(.headline).padding(.top, 8)
             VStack(alignment: .leading, spacing: 8) {
                 step(1, "Shortcuts → Automation → + → App.")
-                step(2, "Choose: tick every app. Is Opened on, Is Closed off.")
-                step(3, "Run Immediately → Next → Create New Shortcut.")
-                step(4, "Search for Opened an App and tap it.")
-                step(5, "Tap the blue word App, then Shortcut Input above the keyboard. Done.")
+                step(2, "Choose: tick your scrolling apps. Is Opened on, Is Closed off.")
+                step(3, "Run Immediately → Next → Create New Shortcut → Pause Before Scrolling. Done.")
+                step(4, "Make another with Is Closed on and App Closed (Kind: Scrolling).")
+                step(5, "Do the same for messaging apps with App Opened and App Closed (Kind: Messaging).")
             }
             HStack {
                 Button("Open Shortcuts") { if let u = URL(string: "shortcuts://") { UIApplication.shared.open(u) } }
@@ -347,7 +347,7 @@ struct OnboardingView: View {
                 Button("Full Guide") { showGuide = true }
                     .buttonStyle(.bordered)
             }
-            Text("Productium then counts screen time for every app and fills your day with it as assumed time: one tap confirms it, and whatever you track yourself always wins.")
+            Text("Productium then counts screen time for each kind of app and fills your day with it as assumed time: one tap confirms it, and whatever you track yourself always wins.")
                 .font(.subheadline).foregroundStyle(.secondary)
         }
     }

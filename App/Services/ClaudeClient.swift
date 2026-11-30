@@ -41,13 +41,14 @@ enum AIError: LocalizedError {
         case .server(let code, let msg):
             switch code {
             case 401: return "The server didn't accept the API key. Check it in Settings → Claude."
+            case 402: return "Hack Club AI's daily limit is spent. It resets at midnight UTC."
             case 429: return "Claude is at its usage limit. Try again in a bit."
             case 529, 503: return "The server is busy. Send again in a moment."
             case 200: return "Your server address answered, but not as claude-server. Check the address in Settings → Claude."
             default: return "Server error \(code): \(msg)"
             }
         case .unusable: return "Claude's reply came back empty twice, so nothing was changed. Send it again."
-        case .overBudget: return "Today's AI budget is spent, so this waits until tomorrow."
+        case .overBudget: return "Today's \(dollarsLabel(HackClubAI.dailyDollars)) of Hack Club AI is spent, so this waits until tomorrow."
         }
     }
 }
@@ -112,6 +113,12 @@ struct SubscriptionStatus: Codable, Equatable {
     var fetchedAt: Date? { fetched_at.map { Date(timeIntervalSince1970: $0) } }
 }
 
+/// Where Claude runs: the Productium server (claude-server) or Hack Club AI (v1.7.4).
+enum AIProvider: String, CaseIterable {
+    case server, hackClub
+    var title: String { self == .server ? "Productium Server" : "Hack Club AI" }
+}
+
 final class ClaudeClient {
     static let shared = ClaudeClient()
     /// v1.6.1: every app uses the Productium server on the Pi (Caddy in front of claude-server and productium-server,
@@ -128,7 +135,23 @@ final class ClaudeClient {
         set { Keychain.set(newValue, for: "server.key") }
     }
 
-    var isConfigured: Bool { baseURL != nil && !(apiKey ?? "").isEmpty }
+    /// Backups, the leaderboard and server usage always use the Productium server.
+    var serverConfigured: Bool { baseURL != nil && !(apiKey ?? "").isEmpty }
+
+    var provider: AIProvider {
+        get { AIProvider(rawValue: UserDefaults.standard.string(forKey: "ai.provider") ?? "") ?? .server }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "ai.provider") }
+    }
+
+    var hackClubKey: String? {
+        get { Keychain.get("hackclub.key") }
+        set { Keychain.set(newValue, for: "hackclub.key") }
+    }
+
+    /// Hack Club AI is counted in dollars: true once today's spend is over the limit (set by the app).
+    var overBudget: (@MainActor () -> Bool)?
+
+    var isConfigured: Bool { provider == .hackClub ? !(hackClubKey ?? "").isEmpty : serverConfigured }
 
     private let session: URLSession = {
         let c = URLSessionConfiguration.default
@@ -157,12 +180,22 @@ final class ClaudeClient {
             let c = call
             if let cb = onCall { await MainActor.run { cb(c) } }
         }
-        var r = try request("v1/messages")
+        let hackClub = provider == .hackClub
+        var r: URLRequest
+        if hackClub {
+            guard let key = hackClubKey, !key.isEmpty else { throw AIError.notConfigured }
+            if let check = overBudget, await MainActor.run(body: { check() }) { throw AIError.overBudget }
+            r = URLRequest(url: HackClubAI.chatURL)
+            r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            r.httpBody = try JSONEncoder().encode(HackClubAI.body(req))
+        } else {
+            r = try request("v1/messages")
+            if let ttl = req.cacheTTL { r.setValue(String(ttl), forHTTPHeaderField: "x-cache-ttl") }
+            r.httpBody = try JSONEncoder().encode(req)
+        }
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let ttl = req.cacheTTL { r.setValue(String(ttl), forHTTPHeaderField: "x-cache-ttl") }
         r.timeoutInterval = 120
-        r.httpBody = try JSONEncoder().encode(req)
         var data = Data(), code = 0
         do {
             var (d, resp) = try await session.data(for: r)
@@ -180,12 +213,16 @@ final class ClaudeClient {
         let body = String(data: data, encoding: .utf8) ?? "(\(data.count) bytes, not text)"
         guard code == 200 else {
             struct Err: Decodable { struct E: Decodable { var message: String? }; var error: E? }
-            let msg = (try? JSONDecoder().decode(Err.self, from: data))?.error?.message ?? body
+            struct Plain: Decodable { var error: String? }
+            let msg = (try? JSONDecoder().decode(Err.self, from: data))?.error?.message
+                ?? (try? JSONDecoder().decode(Plain.self, from: data))?.error ?? body
             await log(status: code, body: body, error: "HTTP \(code): \(msg.prefix(300))")
             throw AIError.server(code, String(msg.prefix(200)))
         }
-        guard let res = try? JSONDecoder().decode(AIResponse.self, from: data) else {
-            await log(status: code, body: body, error: "Not a claude-server reply")
+        let parsed: AIResponse? = hackClub ? HackClubAI.reply(data, requestedModel: req.model)
+            : (try? JSONDecoder().decode(AIResponse.self, from: data))
+        guard let res = parsed else {
+            await log(status: code, body: body, error: hackClub ? "Not a Hack Club AI reply" : "Not a claude-server reply")
             throw AIError.server(200, String(body.prefix(200)))
         }
         let tokens = res.tokens, model = res.model ?? req.model
@@ -217,6 +254,11 @@ final class ClaudeClient {
     }
 
     func ping() async -> Bool {
+        if provider == .hackClub {
+            var r = URLRequest(url: HackClubAI.upURL)
+            r.timeoutInterval = 8
+            return (try? await session.data(for: r)).map { ($0.1 as? HTTPURLResponse)?.statusCode == 200 } ?? false
+        }
         guard let base = baseURL else { return false }
         var r = URLRequest(url: base.appendingPathComponent("health"))
         r.timeoutInterval = 8
@@ -226,6 +268,15 @@ final class ClaudeClient {
     }
 
     enum Check: Equatable { case ok, badKey, unreachable }
+
+    /// The Hack Club AI key, checked against its token stats (no tokens used).
+    func verifyHackClub() async -> Check {
+        var r = URLRequest(url: HackClubAI.statsURL)
+        r.timeoutInterval = 8
+        r.setValue("Bearer \(hackClubKey ?? "")", forHTTPHeaderField: "Authorization")
+        guard let (_, resp) = try? await session.data(for: r), let code = (resp as? HTTPURLResponse)?.statusCode else { return .unreachable }
+        return code == 200 ? .ok : code == 401 || code == 403 ? .badKey : .unreachable
+    }
 
     func verify() async -> Check {
         guard let base = baseURL else { return .unreachable }

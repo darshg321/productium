@@ -52,7 +52,7 @@ struct ReviewView: View {
             .background(Theme.background)
             .refreshable {
                 // v1.6 G8: the data first (Health, calendar, the log, screen time), then the Weekly Note.
-                await model.refresh(full: false, force: true)
+                await model.pullToRefresh()
                 Task { await model.insightPass(force: true) }
             }
             .navigationTitle("Review")
@@ -280,10 +280,10 @@ struct ScreenTimeCard: View {
         let week = ScreenSeries.summary(ScreenSeries.daily(screen: model.state.screen, averages: model.state.screenAverages, days: days, calendar: cal))
         let groups = group(apps)
         TitledCard("Screen Time") {
-            Text("Today uses app sessions from Shortcuts. The daily average can also come from a Screen Time screenshot.")
+            Text("Today uses the Shortcuts open and close automations, by kind of app. The daily average can also come from a Screen Time screenshot.")
                 .font(.caption).foregroundStyle(.secondary)
-            if apps.contains(where: { $0.app.plainKey == "scrollingapp" }) || model.appLiteralSeen != nil {
-                Button("App names aren’t coming through · Fix automation") { model.showShortcutsGuide = true }
+            if let seen = model.appLiteralSeen, Date().timeIntervalSince(seen) < 2 * 86400 {
+                Button("Screen Time needs new automations · Fix") { model.showShortcutsGuide = true }
                     .font(.subheadline)
             }
             if !apps.isEmpty {

@@ -557,12 +557,11 @@ extension AppModel {
     /// An app opened (any app, from the automation): its session starts, the log updates now, not at the next refresh.
     func appOpened(_ app: String) {
         let name = app.trimmingCharacters(in: .whitespacesAndNewlines)
-        // E1: the automation's App field left as the word "App": Settings → Screen Time says how to fix it.
+        // Shortcut Input sends nothing or the word "App": the old every-app automation is still on (v1.7.4 replaces it).
         if AppKinds.isPlaceholder(name) {
             LocalStore.defaults.set(Date().timeIntervalSince1970, forKey: LocalStore.Key.appLiteralAt)
             return
         }
-        LocalStore.defaults.removeObject(forKey: LocalStore.Key.appLiteralAt)
         guard !name.lowercased().hasPrefix("productium") else { return }
         ScrollingApps.register([(name, nil)], into: &state.scrollingApps)
         let scrolling = ScrollingApps.isScrolling(name, state.scrollingApps)
@@ -570,10 +569,21 @@ extension AppModel {
         rebuildAppEntries()
     }
 
-    /// When the "Opened an App" automation last sent the word "App" instead of the app's name (nil once fixed).
+    /// When the old "Opened an App" automation last ran without an app's name: it should be deleted.
     var appLiteralSeen: Date? {
         let t = LocalStore.defaults.double(forKey: LocalStore.Key.appLiteralAt)
         return t > 0 ? Date(timeIntervalSince1970: t) : nil
+    }
+
+    /// v1.7.4: the "App Opened" automation for one kind of app.
+    func appOpened(_ kind: AppKind, app: String?) {
+        if let a = app?.trimmingCharacters(in: .whitespacesAndNewlines), !AppKinds.isPlaceholder(a), AppKind.named(a) == nil {
+            if kind.isScrolling { ScrollingApps.register([(a, nil)], into: &state.scrollingApps) }
+        }
+        let wasScrolling = Friction.log.open?.isScrolling ?? false
+        Friction.update { $0.opened(kind, app: app, at: Date()) }
+        if wasScrolling && !kind.isScrolling { NotificationService.cancelScrollCheckIns() }
+        rebuildAppEntries()
     }
 
     /// App sessions as sensor entries: Scrolling › the app, Messaging, or nothing (it still counts as screen time).
@@ -585,7 +595,7 @@ extension AppModel {
         let list = state.scrollingApps, rules = state.categoryRules
         var entries = state.entries
         let ids = EntryBuilder.apps(Friction.log.sessions, entries: &entries, now: now, since: now.addingTimeInterval(-3 * 86400)) {
-            AppKinds.category(for: $0.app, list: list, rules: rules, tree: &tree, pausedApp: $0.scrolling == nil)
+            AppKinds.category(for: $0.app, list: list, rules: rules, tree: &tree, pausedApp: $0.scrolling == nil, kind: $0.kind)
         }
         EntryBuilder.mergeScrolling(&entries, tree: tree)
         if tree != state.categories { state.categories = tree }
@@ -600,6 +610,9 @@ extension AppModel {
     }
 
     func appKind(_ app: String) -> CategoryID? {
+        if let k = AppKind.named(app) ?? Friction.log.sessions.last(where: { $0.app.plainKey == app.plainKey && $0.kind != nil })?.kind {
+            return k.isScrolling ? CategoryTree.scrolling : k == .messaging ? CategoryTree.messaging : nil
+        }
         if ScrollingApps.isScrolling(app, state.scrollingApps) { return CategoryTree.scrolling }
         return AppKinds.isMessaging(app) ? CategoryTree.messaging : nil
     }
@@ -617,6 +630,19 @@ extension AppModel {
         guard !t.isEmpty else { return }
         state.feedback.append(Feedback(at: Date(), text: t, appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String))
         log(.lifecycle, "feedback", ["chars": "\(t.count)"])
+        save()
+    }
+
+    /// Edits a note's text (its date and version stay); an empty text deletes it.
+    func updateFeedback(_ id: UUID, text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let i = state.feedback.firstIndex(where: { $0.id == id }) else { return }
+        if t.isEmpty { state.feedback.remove(at: i) } else { state.feedback[i].text = t }
+        save()
+    }
+
+    func deleteFeedback(_ id: UUID) {
+        state.feedback.removeAll { $0.id == id }
         save()
     }
 

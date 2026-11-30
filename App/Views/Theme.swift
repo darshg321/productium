@@ -469,7 +469,7 @@ struct UsageToolbar: ViewModifier {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showUsage = true } label: { TokenMeter() }
-                        .accessibilityLabel("AI usage today: \(tokensLabel(model.tokensToday)) output tokens")
+                        .accessibilityLabel("AI usage today: \(model.usageLabel)\(model.paysInDollars ? "" : " output tokens")")
                 }
             }
             .sheet(isPresented: $showUsage) { UsageView() }
@@ -493,7 +493,7 @@ struct TokenMeter: View {
                     .rotationEffect(.degrees(-90))
             }
             .frame(width: 16, height: 16)
-            Text(tokensLabel(model.tokensToday))
+            Text(model.usageLabel)
                 .font(.footnote.weight(.semibold).monospacedDigit())
                 .foregroundStyle(.primary)
         }

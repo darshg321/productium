@@ -39,7 +39,7 @@ struct ShortcutsGuideView: View {
                     }
                 }
             } header: { Text("Start Here") } footer: {
-                Text("Set these up in order. The first one is the one that matters: it counts your time in every app and fills in your day. The other two make the counting smarter. Everything below is optional.")
+                Text("Set these up in order. Each kind of app needs one automation when it opens and one when it closes, so Productium can count its time and fill in your day. Everything below is optional.")
             }
 
             Section {
@@ -47,7 +47,7 @@ struct ShortcutsGuideView: View {
                     NavigationLink { RecipeView(recipe: r) } label: { RecipeRow(recipe: r) }
                 }
             } header: { Text("More for Scrolling") } footer: {
-                Text("With Screen Time for Every App set up you don't need Count Scrolling Time or End Scrolling When You Open Another App: opening any app already ends the last one. They're for apps you left out of it.")
+                Text("Opening an app of another kind ends the last one, so the more kinds you set up, the more exact the counting.")
             }
 
             Section("Starting Work") {
@@ -172,35 +172,35 @@ struct Recipe: Identifiable {
     static let runNow = "Choose **Run Immediately**, turn **Notify When Run** off, and tap **Next**."
     static let blank = "Tap **Create New Shortcut** (some versions call it **New Blank Automation**), then **Add Action**."
 
-    /// The three to set up first, in order.
-    static var essentials: [Recipe] { ["every", "pause", "stop"].compactMap { id in scrolling.first { $0.id == id } } }
+    /// The ones to set up first, in order.
+    static var essentials: [Recipe] { ["pause", "count", "messaging", "stop"].compactMap { id in scrolling.first { $0.id == id } } }
+
+    /// v1.7.4: one "is opened" and one "is closed" automation for a kind of app (Shortcut Input never passes the
+    /// app's name, so time is counted per kind).
+    static func kindParts(_ kind: String, apps: String) -> [Part] {
+        [Part(title: "When they open", steps: start("Scroll down to **App** and tap it.") + [
+            "Tap **Choose**, tick \(apps), then tap **Done**.",
+            "Leave **Is Opened** ticked and untick **Is Closed**.",
+            runNow, blank,
+            "Search for **App Opened** (Productium) and tap it. Tap the blue **Kind** and pick **\(kind)**. Tap **Done**.",
+         ]),
+         closePart(kind),
+         Part(title: "Check it works", steps: [
+            "Open one of those apps for a few seconds, then come back to Productium.",
+            "**Settings → Screen Time** shows when \(kind) last opened and closed.",
+         ])]
+    }
+
+    static func closePart(_ kind: String) -> Part {
+        Part(title: "When they close", steps: start("Scroll down to **App** and tap it.") + [
+            "Tap **Choose** and tick the same apps. Tap **Done**.",
+            "Untick **Is Opened** and tick **Is Closed**.",
+            runNow, blank,
+            "Search for **App Closed** (Productium) and tap it. Tap the blue **Kind** and pick **\(kind)**. Tap **Done**.",
+        ], note: "To see each app on its own, make one pair per app and type its name in **App**.")
+    }
 
     static let scrolling: [Recipe] = [
-        Recipe(id: "every", title: "Screen Time for Every App", trigger: "One automation: when any app opens",
-               symbol: "apps.iphone", color: .teal,
-               why: "Each time you open an app, Shortcuts tells Productium which one. Productium then counts your time in every app and fills in your day: apps you scroll on as Scrolling, messaging apps as Messaging. Anything you track yourself always wins.",
-               parts: [
-                Part(title: "Make the automation", steps: [
-                    "Open the **Shortcuts** app and tap **Automation** at the bottom.",
-                    "Tap **+** in the top right (or **New Automation** if it's empty).",
-                    "Scroll down to **App** and tap it.",
-                    "Tap **Choose**. Tick every app on your phone, one by one. Tap **Done**.",
-                    "Make sure **Is Opened** has a tick and **Is Closed** doesn't.",
-                    "Tap **Run Immediately**, then turn **Notify When Run** off. Tap **Next**.",
-                    "Tap **Create New Shortcut**.",
-                ]),
-                Part(title: "Add the Productium action", steps: [
-                    "In the search bar at the bottom, type **Opened an App** and tap it.",
-                    "The action reads **Opened an App App**. Tap the blue word **App**.",
-                    "Above the keyboard, tap **Shortcut Input**. The action now reads **Opened an App Shortcut Input**.",
-                    "Tap **Done** in the top right.",
-                ], note: "No Shortcut Input above the keyboard? Make one automation per app instead, and type the app's name where it says App."),
-                Part(title: "Check it works", steps: [
-                    "Open any other app for a few seconds, then come back to Productium.",
-                    "Go to **Settings → Screen Time**. Under **Working?** it shows the app you just opened.",
-                ]),
-               ],
-               tip: "New apps you install need ticking in the automation too."),
         Recipe(id: "pause", title: "Pause Before Scrolling", trigger: "When Instagram, TikTok… is opened",
                symbol: "hand.raised.fill", color: .purple,
                why: "Opening one of those apps brings up a short pause in Productium with something better to do. Tap “Go back anyway” and there's no pause for 10 minutes. In a study, a pause like this cut how often people opened those apps by more than half.",
@@ -220,29 +220,24 @@ struct Recipe: Identifiable {
                 ]),
                ],
                copy: ["\(AppInfo.scheme)://gap"],
-               tip: "One automation covers all your scrolling apps: in the action, tap **App** and pick **Shortcut Input** (as in Screen Time for Every App) so the pause knows which app it was."),
-        Recipe(id: "count", title: "Count Scrolling Time", trigger: "Optional: not needed with Every App",
+               tip: "The pause also starts counting their time as Scrolling. Add Count Scrolling Time so Productium knows when you leave."),
+        Recipe(id: "count", title: "Count Scrolling Time", trigger: "When your scrolling apps close",
                symbol: "timer", color: .indigo,
-               why: "Tells Productium when you leave one of those apps, so it can count your minutes each day. Be aware: iOS's “Is Closed” trigger is unreliable. It fires when you switch apps from the app switcher, but it can miss going Home or locking the phone. That's why the next two recipes exist, and why a session with no clear end is counted as your usual length (marked estimated), never as the whole evening.",
+               why: "Tells Productium when you leave your scrolling apps, so it counts your minutes each day. iOS's “Is Closed” can miss going Home or locking the phone, so a session with no clear end counts as your usual length (marked estimated), never the whole evening.",
                parts: [
-                Part(title: "Steps", steps: start("Tap **App**.") + [
-                    "Tap **Choose** and tick one scrolling app. Tap **Done**.",
-                    "Untick **Is Opened** and tick **Is Closed**.",
-                    runNow, blank,
-                    "Search for **Closed a Distracting App** (Productium), tap it, type the app's name in **App**, then **Done**.",
-                ], note: "Without this, check-ins arrive on a timer even if you already closed the app."),
-               ]),
-        Recipe(id: "other", title: "End Scrolling When You Open Another App", trigger: "Optional: not needed with Every App",
-               symbol: "arrow.left.arrow.right", color: .teal,
-               why: "Opening any other app proves you stopped scrolling. Productium ends the session at that moment, so “Is Closed” missing a Home or lock doesn't cost you a long, made-up session. This one matters most.",
-               parts: [
-                Part(title: "Steps", steps: start("Tap **App**.") + [
-                    "Tap **Choose** and tick the apps you use that aren't scrolling: Messages, Safari, Camera, Slack, Notes. Tap **Done**.",
-                    "Leave **Is Opened** ticked and untick **Is Closed**.",
-                    runNow, blank,
-                    "Search for **Closed a Distracting App** (Productium) and tap it. Leave **App** empty, which means any. Tap **Done**.",
+                closePart("Scrolling"),
+                Part(title: "No pause?", steps: [
+                    "If you don't want the pause, make the “is opened” automation with **App Opened** (Kind: **Scrolling**) instead of Pause Before Scrolling.",
                 ]),
                ]),
+        Recipe(id: "messaging", title: "Messaging Time", trigger: "When Messages, Discord… open and close",
+               symbol: "message.fill", color: .teal,
+               why: "Counts the time you spend messaging and files it under Messaging, as assumed time you can confirm. Opening a messaging app also ends a scrolling session, so it's never longer than it was.",
+               parts: kindParts("Messaging", apps: "your messaging apps (Messages, Discord, WhatsApp, Snapchat…)")),
+        Recipe(id: "kinds", title: "Video, Games and Other Apps", trigger: "Optional: the same pair for each kind",
+               symbol: "apps.iphone", color: .orange,
+               why: "Video and Games count as Scrolling, each in its own place. Other Apps (Safari, Notes, Camera…) only count as screen time, but opening one ends whatever was open before.",
+               parts: kindParts("Video, Games or Other Apps", apps: "the apps of that kind")),
         Recipe(id: "stop", title: "Stop Counting at Night", trigger: "Charger connected, alarm stopped, a Focus turns on",
                symbol: "powerplug.fill", color: .mint,
                why: "Plugging in, stopping your alarm, or turning on a Sleep, Work or Driving Focus almost always means you're done scrolling. Productium ends any open session then, and cancels the “still scrolling?” check-ins that would otherwise keep firing on a locked phone.",

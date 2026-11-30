@@ -480,9 +480,12 @@ public enum Planner {
                 guard releaseDay < input.horizonDays else { return nil }
                 let earliest = releaseDay == 0 ? input.now
                     : (cal.date(byAdding: .day, value: releaseDay, to: cal.startOfDay(for: input.now)) ?? input.now)
+                // v1.7.4: each chunk aims for its share of the days left, so the work is spread evenly up to the
+                // buffer, not piled into the first free evenings.
+                let preferred = span >= 1 && chunks.count >= 2 ? min(span, (i * (span + 1)) / chunks.count) : nil
                 let title = item.title
                 return Demand(item: item, minutes: len, earliest: earliest, latest: target,
-                              preferredDay: nil, isReview: false, title: title, hint: hint)
+                              preferredDay: preferred, isReview: false, title: title, hint: hint)
             }
         }
 
@@ -579,6 +582,8 @@ public enum Planner {
 
             var best: (score: Double, day: Int, interval: Int, start: Date)?
             let len = Double(length) * 60
+            let mine = blocks.filter { $0.itemId == d.item.id }
+            let spaced: Bool = { if case .normal = mode { return true } else { return false } }()
             for di in earliestDay...lastDay {
                 let day = days[di]
                 let (cap, minFree): (Int, Int)
@@ -597,8 +602,14 @@ public enum Planner {
                     let hardEnd = min(iv.end, d.latest)
                     var tries = 0
                     while s.addingTimeInterval(len) <= hardEnd && tries < 24 {
+                        // v1.7.4: two sessions of one task less than an hour apart only when nothing else fits.
+                        if spaced, mine.contains(where: { $0.start < s.addingTimeInterval(len + 3600) && $0.end > s.addingTimeInterval(-3600) }) {
+                            s = s.addingTimeInterval(900)
+                            tries += 1
+                            continue
+                        }
                         let sc = score(start: s, length: length, day: day, demand: d, earliestDay: earliestDay,
-                                       atIntervalStart: s == iv.start, intervalEnd: iv.end)
+                                       atIntervalStart: s == iv.start, intervalEnd: iv.end, mine: mine)
                         if best == nil || sc > best!.score { best = (sc, di, ii, s) }
                         let t = s.timeIntervalSinceReferenceDate
                         s = Date(timeIntervalSinceReferenceDate: (floor(t / 900) + 1) * 900)
@@ -614,7 +625,7 @@ public enum Planner {
         }
 
         func score(start: Date, length: Int, day: Day, demand: Demand, earliestDay: Int,
-                   atIntervalStart: Bool, intervalEnd: Date) -> Double {
+                   atIntervalStart: Bool, intervalEnd: Date, mine: [PlannedBlock] = []) -> Double {
             let hour = cal.component(.hour, from: start.addingTimeInterval(Double(length) * 30))
             let alert = EnergyModel.alertness(hour: hour, chronotype: chronotype, learned: input.learned)
             let difficulty = Double(demand.item.difficulty) / 3.0
@@ -625,6 +636,9 @@ public enum Planner {
                 s -= Double(day.index - earliestDay) * 0.12
             }
             s -= Double(day.itemCounts[demand.item.id] ?? 0) * 1.2
+            // v1.7.4: a second session of the same task the same day needs at least an hour between them.
+            let end = start.addingTimeInterval(Double(length) * 60)
+            if mine.contains(where: { $0.start < end.addingTimeInterval(3600) && $0.end > start.addingTimeInterval(-3600) }) { s -= 0.8 }
             s -= Double(day.studyUsed) / Double(max(1, day.studyCap)) * 0.35
             if day.workEnd.timeIntervalSince(start.addingTimeInterval(Double(length) * 60)) < 45 * 60 { s -= 0.15 }
             if atIntervalStart { s += 0.05 }

@@ -22,7 +22,7 @@ public enum SetupProblems {
         public var location = "notDetermined"
         public var notificationsWanted = false
         public var notificationsDenied = false
-        /// When "Opened an App" last sent the word "App" (nil once fixed).
+        /// When the old "Opened an App" automation last ran without an app's name.
         public var appLiteralSeen: Date?
         public var healthWanted = false
         /// Health reads have worked but found nothing measured in the last 3 days.
@@ -52,8 +52,8 @@ public enum SetupProblems {
                                     message: "Session starts, bedtime and questions can't reach you.", fix: .settings, fixTitle: "Open Settings"))
         }
         if let seen = x.appLiteralSeen, x.now.timeIntervalSince(seen) < 2 * 86400 {
-            out.append(SetupProblem(id: "apps", title: "Screen Time Isn't Logging Apps",
-                                    message: "The “Opened an App” automation sends the word “App” instead of the app's name, so app time isn't logged.",
+            out.append(SetupProblem(id: "apps", title: "Screen Time Needs New Automations",
+                                    message: "The “Opened an App” automation can't tell apps apart. Delete it and add App Opened and App Closed for each kind of app.",
                                     fix: .shortcutsGuide, fixTitle: "Fix It"))
         }
         if x.healthWanted && x.healthEmpty {

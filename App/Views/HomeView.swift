@@ -36,6 +36,7 @@ struct TodayView: View {
                             if let r = model.running { RunningCard(entry: r, now: now) } else if let p = model.state.paused { PausedCard(paused: p, now: now) }
                             DumpBox()
                             AlertCard(now: now)
+                            PastDueCard(now: now)
                             ForEach(model.approvals.filter { $0.turnId == nil }) { a in Card { ApprovalRow(approval: a) } }
                             if let q = model.state.inference.pending.first { QuestionCard(question: q) }
                             if model.screenshotOffer != nil { ScreenshotOfferCard() }
@@ -57,7 +58,7 @@ struct TodayView: View {
             }
             .background(Theme.background)
             .refreshable {
-                await model.refresh(full: false, force: true)
+                await model.pullToRefresh()
                 now = Date()
                 Task { await model.refreshRemote() }
             }
@@ -132,9 +133,13 @@ struct RunningCard: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: 8) {
-                Text(timerInterval: entry.start...Date.distantFuture, countsDown: false)
-                    .font(.system(.title2, design: .rounded).monospacedDigit().weight(.semibold))
-                    .frame(maxWidth: 104, alignment: .leading)
+                Button { movingStart = true } label: {
+                    Text(timerInterval: entry.start...Date.distantFuture, countsDown: false)
+                        .font(.system(.title2, design: .rounded).monospacedDigit().weight(.semibold))
+                        .frame(maxWidth: 104, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Change when it started")
                 Spacer(minLength: 4)
                 if let t = entry.taskId, model.state.items.contains(where: { $0.id == t && $0.isOpen }) {
                     Menu {
@@ -570,6 +575,39 @@ struct AssumedCard: View {
                 }
             }
             .sheet(item: $editing) { EntrySheet(day: $0) }
+        }
+    }
+}
+
+/// v1.7.4: a task whose due time passed gets no more planned time, so it asks what happens to it.
+struct PastDueCard: View {
+    @Environment(AppModel.self) private var model
+    let now: Date
+
+    var body: some View {
+        let queue = model.state.items.filter { $0.isOpen && $0.parentId == nil && $0.due < now }.sorted { $0.due < $1.due }
+        if let t = queue.first {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeader("Past Due")
+                PeekStack(remaining: queue.count, next: queue.dropFirst().first?.title,
+                          onLeft: { model.clear(t.id, why: "past due") }, onRight: { model.moveToTomorrow(t.id) }) {
+                    HStack(alignment: .top) {
+                        IconTile(symbol: "exclamationmark.circle.fill", color: Theme.alert)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(t.title).font(.body).lineLimit(2)
+                            Text("Was due \(t.due.formatted(.dateTime.weekday(.abbreviated).hour().minute()))")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    HStack {
+                        Button("Tomorrow") { model.moveToTomorrow(t.id) }.buttonStyle(.borderedProminent)
+                        Button("Done") { model.complete(t.id) }.buttonStyle(.bordered)
+                        Button("Drop", role: .destructive) { model.clear(t.id, why: "past due") }.buttonStyle(.bordered)
+                    }
+                    .font(.subheadline)
+                    .id(t.id)
+                }
+            }
         }
     }
 }

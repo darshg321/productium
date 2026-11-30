@@ -1,5 +1,39 @@
 import Foundation
 
+/// v1.7.4: the kind of app an automation reports. Shortcut Input never passes the app's name, so screen time is
+/// counted per kind, from one "is opened" and one "is closed" automation for each.
+public enum AppKind: String, Codable, CaseIterable, Sendable {
+    case scrolling, messaging, video, games, other
+
+    public var title: String {
+        switch self {
+        case .scrolling: return "Scrolling"
+        case .messaging: return "Messaging"
+        case .video: return "Video"
+        case .games: return "Games"
+        case .other: return "Other Apps"
+        }
+    }
+
+    public var isScrolling: Bool { self == .scrolling || self == .video || self == .games }
+
+    public static func named(_ name: String) -> AppKind? { allCases.first { $0.title.plainKey == name.plainKey } }
+
+    /// Where its time goes: Scrolling, Scrolling › Video / Games (made when first needed), Messaging; Other Apps
+    /// only counts as screen time.
+    public func category(tree: inout CategoryTree) -> CategoryID? {
+        switch self {
+        case .scrolling: return CategoryTree.scrolling
+        case .messaging: return tree.node(CategoryTree.messaging) != nil ? CategoryTree.messaging : CategoryTree.free
+        case .video, .games:
+            guard tree.node(CategoryTree.scrolling) != nil else { return CategoryTree.scrolling }
+            if let n = tree.children(CategoryTree.scrolling).first(where: { $0.name.plainKey == title.plainKey }) { return n.id }
+            return tree.add(title, under: CategoryTree.scrolling)?.id ?? CategoryTree.scrolling
+        case .other: return nil
+        }
+    }
+}
+
 /// Which apps count as scrolling. The student's list decides, never the model's guess.
 public enum ScrollingApps {
     static let social = ["instagram", "tiktok", "snapchat", "facebook", "twitter", "reddit", "threads", "bereal", "pinterest",
@@ -13,6 +47,7 @@ public enum ScrollingApps {
         let n = name.lowercased()
         // The pause automation's default app name: it's only set up for apps you scroll on.
         if n == "scrolling app" { return true }
+        if let k = AppKind.named(name) { return k.isScrolling }
         if let c = category?.lowercased() {
             if ["social", "game", "entertainment", "video"].contains(where: c.contains) { return true }
             if ["productivity", "utilities", "education", "reference", "health"].contains(where: c.contains) { return false }
@@ -64,8 +99,12 @@ public enum AppKinds {
     /// `pausedApp`: the session came from the pause automation, which is only set up for apps you scroll on (its
     /// default name is "Scrolling app"); it's scrolling unless you've turned that app off.
     public static func category(for app: String, list: [String: Bool], rules: CategoryRules, tree: inout CategoryTree,
-                                pausedApp: Bool = false) -> CategoryID? {
+                                pausedApp: Bool = false, kind: AppKind? = nil) -> CategoryID? {
         if let r = rules.learned[CategoryRules.key(app)], r.byYou, tree.node(r.category) != nil { return r.category }
+        // v1.7.4: the automation said what kind it is. A named scrolling app still gets its own place under Scrolling.
+        if let kind, kind != .scrolling || AppKind.named(app) != nil || app.plainKey == ScrollingApps.unnamed.plainKey {
+            return kind.category(tree: &tree)
+        }
         let listed = list.first { $0.key.plainKey == app.plainKey }?.value
         if listed ?? (pausedApp || ScrollingApps.defaultIsScrolling(app)) {
             if let n = tree.children(CategoryTree.scrolling).first(where: { $0.name.plainKey == app.plainKey }) { return n.id }
