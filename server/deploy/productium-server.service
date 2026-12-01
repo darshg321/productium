@@ -1,5 +1,5 @@
 [Unit]
-Description=productium-server: leaderboard and backups for Productium (behind Caddy at productium.duckdns.org)
+Description=productium-server: leaderboard and backups for Productium (behind Caddy at productium.darsh.app)
 After=network-online.target
 Wants=network-online.target
 

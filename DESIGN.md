@@ -452,7 +452,7 @@ leave out).
 ## 9. AI routing, cost, server
 
 - Server: claude-server on the Raspberry Pi (separate, general-purpose repo `../claude-server`), reached through the
-  Productium server at `https://productium.duckdns.org` (§9a; `ClaudeClient.defaultURL`, `ProductiumServer`). It's the
+  Productium server at `https://productium.darsh.app` (§9a; `ClaudeClient.defaultURL`, `ProductiumServer`). It's the
   only address (v1.6.1): Settings → Claude and onboarding ask only for the API key. Anthropic-compatible `/v1/messages` with images, `output_config.effort`,
   `cache_control ttl 1h`, `/v1/subscription`, `/v1/usage` (with the key's token limits, shown in Settings → AI Usage).
   `ClaudeClient` (App) sends, retries once, logs every call (`AICall`) to `AICallLog` (kept in full).
@@ -479,7 +479,7 @@ leave out).
 
 ## 9a. The Productium server (v1.6.1, `server/`)
 
-One public address, `https://productium.duckdns.org`, on the Pi: the router forwards 443 to the Pi's 8920 (UPnP,
+One public address, `https://productium.darsh.app` (Porkbun CNAME to `productium.duckdns.org`, which old builds still use), on the Pi: the router forwards 443 to the Pi's 8920 (UPnP,
 `pi-web-upnp.timer`), DuckDNS keeps the name on the home IP (`duckdns-productium.timer`, token in
 `/etc/duckdns/productium.env`), and Caddy (`server/deploy/productium.caddy`, imported from `/etc/caddy/Caddyfile`)
 gets the certificate and routes:

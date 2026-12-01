@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs or updates productium-server on the Pi and the Caddy site for productium.duckdns.org.
+# Installs or updates productium-server on the Pi and the Caddy site for productium.darsh.app.
 # Run from a checkout of the repo: sudo server/deploy/install.sh   (pi-deploy runs it after each push to main)
 set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "run with sudo"; exit 1; }
