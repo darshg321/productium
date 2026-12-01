@@ -44,7 +44,7 @@ struct RecapView: View {
         let asked = r.days.reduce(0) { $0 + $1.score.askedMinutes }
         return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
             StatTile(title: "Tracked", symbol: "clock", color: .green, value: minutesLabel(r.trackedMinutes))
-            StatTile(title: "Work / planned", symbol: "book", color: .blue,
+            StatTile(title: "Work / target", symbol: "book", color: .blue,
                      value: minutesLabel(r.workMinutes) + " / " + minutesLabel(asked))
             StatTile(title: "Focused share", symbol: "scope", color: .teal,
                      value: r.focusShare.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "–")
@@ -56,14 +56,14 @@ struct RecapView: View {
     }
 
     private func work(_ r: WeekRecap) -> some View {
-        TitledCard("Work vs Planned", detail: "Minutes per day") {
+        TitledCard("Work vs Target", detail: "Minutes per day") {
             Chart(r.days) { day in
                 BarMark(x: .value("Day", weekday(day.id)), y: .value("Minutes", day.score.workMinutes))
                     .position(by: .value("Series", "Work")).foregroundStyle(by: .value("Series", "Work"))
                 BarMark(x: .value("Day", weekday(day.id)), y: .value("Minutes", day.score.askedMinutes))
-                    .position(by: .value("Series", "Planned")).foregroundStyle(by: .value("Series", "Planned"))
+                    .position(by: .value("Series", "Target")).foregroundStyle(by: .value("Series", "Target"))
             }
-            .chartForegroundStyleScale(["Work": Color.blue, "Planned": Color.gray.opacity(0.45)])
+            .chartForegroundStyleScale(["Work": Color.blue, "Target": Color.gray.opacity(0.45)])
             .frame(height: 150)
         }
     }

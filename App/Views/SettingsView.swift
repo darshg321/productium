@@ -322,7 +322,6 @@ struct UsageView: View {
                 NavigationLink {
                     AICallListView()
                 } label: {
-                    LabeledContent("All Requests", value: "\(model.callLog.calls.count)")
                 }
             } header: { Text("Recent Requests") } footer: {
                 Text("Tap one to see the exact prompt that was sent and the reply that came back, failed ones included.")
@@ -403,6 +402,10 @@ struct SleepSettings: View {
                 Stepper(value: $m.state.prefs.sleepNeedMinutes, in: 450...600, step: 15) {
                     LabeledContent("Sleep need", value: durationLabel(model.state.prefs.sleepNeedMinutes))
                 }
+                Toggle("Plan Sleep", isOn: Binding(
+                    get: { model.state.prefs.planSleep ?? (model.state.prefs.assumeRoutines != false) },
+                    set: { model.state.prefs.planSleep = $0 }
+                ))
                 Toggle("Assume Daily Routines", isOn: Binding(
                     get: { model.state.prefs.assumeRoutines != false },
                     set: { model.state.prefs.assumeRoutines = $0 }
@@ -465,6 +468,10 @@ struct StudySettings: View {
         @Bindable var m = model
         List {
             Section {
+                Stepper(value: Binding(get: { model.state.prefs.dailyWorkTarget ?? 60 },
+                                       set: { model.state.prefs.dailyWorkTarget = $0 }), in: 15...480, step: 15) {
+                    LabeledContent("Daily Work Target", value: durationLabel(model.state.prefs.dailyWorkTarget ?? 60))
+                }
                 Toggle("Small Sleep Trade-offs for Deadlines", isOn: $m.state.prefs.allowSleepTradeoffs)
             } footer: {
                 Text("Capped at 1 hour on rare nights, only for high-stakes writing or projects, and never before a test. Sleep is when studying gets stored.")

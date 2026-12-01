@@ -20,7 +20,13 @@ extension AppModel {
         x.notificationsWanted = state.integrations.notifications
         x.notificationsDenied = notificationsDenied
         x.appLiteralSeen = appLiteralSeen
+        x.oldAutomationSeen = LocalStore.defaults.object(forKey: "screenTime.oldAutomation") as? Date
+        x.categoryAutomationSeen = LocalStore.defaults.object(forKey: "screenTime.categoryAutomation") as? Date
         return SetupProblems.showing(SetupProblems.find(x), dismissed: state.dismissed, today: DayKeys.key(Date(), cal))
+    }
+
+    func noteScreenAutomation(category: Bool) {
+        LocalStore.defaults.set(Date(), forKey: category ? "screenTime.categoryAutomation" : "screenTime.oldAutomation")
     }
 
     func dismissSetup(_ p: SetupProblem) {
@@ -119,13 +125,12 @@ extension AppModel {
 
     func resendOutbox(_ id: UUID) {
         guard let item = state.outbox.items.first(where: { $0.id == id }) else { return }
-        state.outbox.sent(id)
-        Task { _ = await submit(item.text, source: item.source, context: item.context) }
+        Task { _ = await sendQueued(item) }
     }
 
     func discardOutbox(_ id: UUID) {
         state.outbox.sent(id)
-        log(.box, "outbox_discarded")
+        log(.box, "outbox_deleted")
         save()
     }
 }

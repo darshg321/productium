@@ -77,16 +77,47 @@ enum AboutMeStore {
 
 enum CallLogStore {
     static var url: URL { LocalStore.containerURL.appendingPathComponent("ai-calls.json") }
+    static var directory: URL { LocalStore.containerURL.appendingPathComponent("ai-calls", isDirectory: true) }
 
     static func load() -> AICallLog {
-        guard let data = try? Data(contentsOf: url) else { return AICallLog() }
-        return (try? ExportBundle.decoder().decode(AICallLog.self, from: data)) ?? AICallLog()
+        let decoder = ExportBundle.decoder()
+        let old = (try? Data(contentsOf: url, options: .mappedIfSafe)).flatMap { try? decoder.decode(AICallLog.self, from: $0) }
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        var calls = old?.calls ?? []
+        var seen = Set(calls.map(\.id))
+        for file in files where file.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: file), let call = try? decoder.decode(AICall.self, from: data),
+                  seen.insert(call.id).inserted else { continue }
+            calls.append(call)
+        }
+        return AICallLog(calls: calls.sorted { $0.at < $1.at })
     }
 
-    static func save(_ log: AICallLog) {
+    static func call(_ id: UUID) -> AICall? {
+        if let data = try? Data(contentsOf: file(id)), let call = try? ExportBundle.decoder().decode(AICall.self, from: data) {
+            return call
+        }
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        return (try? ExportBundle.decoder().decode(AICallLog.self, from: data))?.calls.last { $0.id == id }
+    }
+
+    static func append(_ call: AICall) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try encoder().encode(call).write(to: file(call.id), options: protection)
+    }
+
+    static func replace(_ log: AICallLog) throws {
+        try encoder().encode(log).write(to: url, options: protection)
+        if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
+    }
+
+    private static let protection: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+
+    private static func file(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString + ".json") }
+
+    private static func encoder() -> JSONEncoder {
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
-        guard let data = try? enc.encode(log) else { return }
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        return enc
     }
 }

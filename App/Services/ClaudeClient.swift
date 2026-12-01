@@ -25,7 +25,7 @@ enum Keychain {
 }
 
 enum AIError: LocalizedError {
-    case notConfigured, server(Int, String), unusable(String), overBudget
+    case notConfigured, server(Int, String), unusable(String), overBudget, subscriptionLimit(Date)
 
     var detail: String? {
         switch self {
@@ -48,6 +48,7 @@ enum AIError: LocalizedError {
             default: return "Server error \(code): \(msg)"
             }
         case .unusable: return "Claude's reply came back empty twice, so nothing was changed. Send it again."
+        case .subscriptionLimit(let reset): return "Claude is busy until \(reset.formatted(date: .omitted, time: .shortened))."
         case .overBudget: return "Today's \(dollarsLabel(HackClubAI.dailyDollars)) of Hack Club AI is spent, so this waits until tomorrow."
         }
     }
@@ -111,6 +112,15 @@ struct SubscriptionStatus: Codable, Equatable {
     var legacy: Bool? = nil
 
     var fetchedAt: Date? { fetched_at.map { Date(timeIntervalSince1970: $0) } }
+
+    func blockedUntil(now: Date) -> Date? {
+        var resets = limits.filter { $0.percent >= 100 }.compactMap(\.resetsAt)
+        if let event = last_event, let reset = event.resets_at,
+           ["rejected", "blocked"].contains(event.status?.lowercased() ?? "") {
+            resets.append(Date(timeIntervalSince1970: reset > 1_000_000_000_000 ? reset / 1000 : reset))
+        }
+        return resets.filter { $0 > now }.max()
+    }
 }
 
 /// Where Claude runs: the Productium server (claude-server) or Hack Club AI (v1.7.4).
@@ -200,7 +210,8 @@ final class ClaudeClient {
         do {
             var (d, resp) = try await session.data(for: r)
             code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if [502, 503, 504, 529].contains(code) {
+            if [502, 503, 504, 529].contains(code),
+               hackClub || SubscriptionReset.fromMessage(String(decoding: d, as: UTF8.self), now: Date(), timeZone: .current) == nil {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 (d, resp) = try await session.data(for: r)
                 code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -217,6 +228,15 @@ final class ClaudeClient {
             let msg = (try? JSONDecoder().decode(Err.self, from: data))?.error?.message
                 ?? (try? JSONDecoder().decode(Plain.self, from: data))?.error ?? body
             await log(status: code, body: body, error: "HTTP \(code): \(msg.prefix(300))")
+            if !hackClub {
+                let now = Date()
+                if let reset = SubscriptionReset.fromMessage(msg, now: now, timeZone: .current) {
+                    throw AIError.subscriptionLimit(reset)
+                }
+                if code == 429, let reset = await subscription()?.blockedUntil(now: now) {
+                    throw AIError.subscriptionLimit(reset)
+                }
+            }
             throw AIError.server(code, String(msg.prefix(200)))
         }
         let parsed: AIResponse? = hackClub ? HackClubAI.reply(data, requestedModel: req.model)

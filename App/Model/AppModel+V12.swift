@@ -172,8 +172,7 @@ extension AppModel {
     func trackedScore(_ day: Date) -> DayScore? { isTracked(day) ? dayScore(day) : nil }
 
     func dayScore(_ day: Date) -> DayScore {
-        DayScore.make(day, asked: Accountability.asked(on: day, state: state, calendar: cal), entries: state.entries, items: state.items,
-                      tree: state.categories, now: Date(), book: state.dayRules, calendar: cal)
+        DayScore.make(day, state: state, now: Date(), calendar: cal)
     }
 
     /// Today's score against the median of your similar days (the last 4 same weekdays): (score, usual, label, top differences).
@@ -400,7 +399,8 @@ extension AppModel {
         }
         let workouts = state.integrations.health ? inferenceWorkouts.values : []
         let steps = state.integrations.motion ? inferenceSteps.values : []
-        return Signals.make(visits: state.trace.visits.filter { ($0.departure ?? now) > since.addingTimeInterval(-12 * 86400) },
+        let visits = LocationTrace.bounded(state.trace.visits, points: state.trace.points, book: state.placeBook, now: now)
+        return Signals.make(visits: visits.filter { ($0.departure ?? now) > since.addingTimeInterval(-12 * 86400) },
                             book: state.placeBook, motion: state.motion.filter { $0.end > since }, steps: steps,
                             pickups: phoneUse.filter { $0 > since }, charger: plugs, alarms: state.inference.alarmStops,
                             workouts: workouts, nights: state.health.suffix(3))
@@ -476,7 +476,8 @@ extension AppModel {
         case "q.noSchool": reply = "No school today"
         case "q.skipped": reply = "Skipped"
         case "q.yes": reply = q.answers.first ?? "Yes"
-        default: reply = "Something else"
+        case "q.reply" where !text.isEmpty: reply = "Something else"
+        default: return
         }
         resolveQuestion(q, reply)
         if action == "q.reply" && !text.isEmpty {
@@ -485,6 +486,7 @@ extension AppModel {
     }
 
     func resolveQuestion(_ q: Inference, _ answer: String) {
+        if questionReplyID == q.id { questionReplyID = nil }
         state.inference.pending.removeAll { $0.id == q.id }
         let yes = q.answers.contains(answer) && answer != q.answers.last || answer == "Yes" || answer == "Start it"
         state.inference.learner.answered(q.kind, yes: q.kind == .contradiction ? true : yes)
@@ -654,7 +656,7 @@ extension AppModel {
     /// The last 7 days, for Review → Your Week.
     func weekRecap() async -> WeekRecap? {
         let snapshot = state, cal = cal, now = Date(), first = trackingStart
-        let key = MemoKey(state: snapshot, minute: Int(now.timeIntervalSince1970 / 60), extra: "")
+        let key = memoKey(snapshot, minute: Int(now.timeIntervalSince1970 / 60))
         if let cache = recapCache, cache.key == key, cache.moods == snapshot.moods, cache.first == first { return cache.value }
         let value = await Task.detached(priority: .userInitiated) {
             let today = cal.startOfDay(for: now)
@@ -662,8 +664,7 @@ extension AppModel {
                 offsets.compactMap { cal.date(byAdding: .day, value: -$0, to: today) }.filter { $0 >= first }
             }
             func score(_ day: Date) -> DayScore {
-                DayScore.make(day, asked: Accountability.asked(on: day, state: snapshot, calendar: cal), entries: snapshot.entries,
-                              items: snapshot.items, tree: snapshot.categories, now: now, book: snapshot.dayRules, calendar: cal)
+                DayScore.make(day, state: snapshot, now: now, calendar: cal)
             }
             let week = days(Array((0..<7).reversed()))
             return WeekRecap.make(days: week, scores: week.map(score), before: days(Array(7..<35)).map(score),
@@ -681,7 +682,8 @@ extension AppModel {
         // B2: scroll sessions, places on entries, nights; H1: tasks past due end as dropped.
         let scrolled = rebuildAppEntries(save: false)
         let placed = EntryBuilder.places(&state.entries, visits: state.trace.visits, book: state.placeBook,
-                                         since: now.addingTimeInterval(-3 * 86400), now: now)
+                                         since: now.addingTimeInterval(-3 * 86400), now: now, points: state.trace.points,
+                                         home: state.places.first { $0.id == "home" }, tree: state.categories, calendar: cal)
         Task { await fillAddresses() }
         let named = state.placeBook.nameFromEntries(state.entries, tree: state.categories)
         let expired = state.taskHistory.expire(state.items, entries: state.entries, now: now, calendar: cal)

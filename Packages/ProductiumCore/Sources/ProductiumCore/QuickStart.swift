@@ -260,7 +260,7 @@ public struct QuickStarts: Codable, Hashable, Sendable {
     /// and right after what just ended, halving every 3 weeks. Ties fall back to the template order.
     public func ranked(entries: [Entry], now: Date, place: UUID? = nil, covered: Set<String> = [], book: DayRuleBook = DayRuleBook(),
                        schoolDays: Set<Int> = [2, 3, 4, 5, 6], size: Int = QuickStarts.gridSize, calendar cal: Calendar) -> Ranked {
-        let live = buttons.filter { !$0.removed && $0.keys.isDisjoint(with: covered) }
+        let live = buttons.filter { !$0.removed && ($0.edited || $0.keys.isDisjoint(with: covered)) }
         guard !live.isEmpty else { return Ranked(row: [], more: []) }
         let from = cal.date(byAdding: .day, value: -84, to: cal.startOfDay(for: now)) ?? now
         let past = entries.filter { $0.repeats == nil && $0.source != .plan && $0.start >= from && $0.start < now }

@@ -30,9 +30,15 @@ public struct Approval: Codable, Hashable, Identifiable, Sendable {
 }
 
 public enum Approvals {
-    /// Held box ops become one approval each (each has its own reason).
     public static func from(_ held: [HeldOp], turnId: UUID?, at: Date) -> [Approval] {
-        held.map { Approval(ops: [$0.op], why: $0.why, source: .box, at: at, turnId: turnId) }
+        let routines = held.filter { BoxSideOps.routineSetting($0.op) }
+        var approvals = held.filter { !BoxSideOps.routineSetting($0.op) }
+            .map { Approval(ops: [$0.op], why: $0.why, source: .box, at: at, turnId: turnId) }
+        if !routines.isEmpty {
+            approvals.append(Approval(ops: routines.map(\.op), why: routines.map(\.why).joined(separator: "; "),
+                                      source: .box, at: at, turnId: turnId))
+        }
+        return approvals
     }
 
     public static func live(_ list: [Approval], now: Date) -> [Approval] { list.filter { $0.expires > now } }

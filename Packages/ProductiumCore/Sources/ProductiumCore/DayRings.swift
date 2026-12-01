@@ -6,7 +6,7 @@ import Foundation
 
 public struct DayRings: Codable, Hashable, Sendable {
     public var workMinutes: Int
-    /// What today's plan asked (`Accountability.asked`); 0 when nothing was asked.
+    /// What today's plan asked or the daily work target.
     public var workGoal: Int
     public var wakingMinutes: Int
     public var trackedMinutes: Int
@@ -59,12 +59,18 @@ public struct DayRings: Codable, Hashable, Sendable {
     }
 
     public static func make(_ day: Date, asked: [UUID: Int], entries: [Entry], items: [WorkItem], tree: CategoryTree, limit: Int,
-                            now: Date, book: DayRuleBook = DayRuleBook(), calendar cal: Calendar) -> DayRings {
+                            now: Date, book: DayRuleBook = DayRuleBook(), workTarget: Int = 60, calendar cal: Calendar) -> DayRings {
         let day = DayAccountFacts(day, asked: asked, entries: entries, items: items, tree: tree, now: now, book: book, calendar: cal)
-        let unproductive = day.slices.filter { $0.entry.map { tree.isUnder($0.category, CategoryTree.unproductive) } ?? false }.reduce(0) { $0 + $1.minutes }
-        return DayRings(workMinutes: day.account.did, workGoal: day.account.asked, wakingMinutes: day.wakingMinutes,
+        let asked = day.account.asked
+        return DayRings(workMinutes: day.workMinutes, workGoal: asked > 0 ? asked : max(1, workTarget), wakingMinutes: day.wakingMinutes,
                         trackedMinutes: max(0, day.wakingMinutes - day.untrackedMinutes), gaps: Goals.gaps(day.slices).count,
-                        limitMinutes: unproductive, limitGoal: limit)
+                        limitMinutes: day.limitMinutes, limitGoal: limit)
+    }
+
+    public static func make(_ day: Date, state: AppState, now: Date, calendar cal: Calendar) -> DayRings {
+        make(day, asked: Accountability.asked(on: day, state: state, calendar: cal), entries: state.entries,
+             items: state.items, tree: state.categories, limit: limit(goals: state.goals, taper: state.taper, tree: state.categories),
+             now: now, book: state.dayRules, workTarget: state.prefs.dailyWorkTarget ?? 60, calendar: cal)
     }
 
     /// Your usual day of this kind: the median of each ring over the last 4 days of the same kind (school / free).

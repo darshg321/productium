@@ -41,14 +41,14 @@ extension AppModel {
     }
 
     /// After every replan, intent and button press (each keeps it alive), and when the app goes to the background (B2).
-    func syncNowActivity(fromIntent: Bool = false) {
-        let foreground = UIApplication.shared.applicationState != .background
-        RunningActivity.sync(nowState(), rings: rings(Date()), busy: aiWorking, foreground: foreground, mayStart: foreground || fromIntent)
+    func syncNowActivity() {
+        let foreground = UIApplication.shared.applicationState == .active
+        RunningActivity.sync(nowState(), rings: rings(Date()), busy: aiWorking, foreground: foreground)
         checkRings()
     }
 
     /// A Now activity button (`NowActionIntent`), run in the app's process.
-    func nowAction(_ action: String, fromIntent: Bool = false) {
+    func nowAction(_ action: String) {
         log(.intent, "now_action", ["action": String(action.prefix(60))])
         let parts = action.split(separator: ":", maxSplits: 1).map(String.init)
         let arg = parts.count > 1 ? parts[1] : ""
@@ -64,7 +64,8 @@ extension AppModel {
         case "answer":
             let bits = arg.split(separator: ":", maxSplits: 1).map(String.init)
             if bits.count == 2, let q = state.inference.pending.first(where: { $0.id == bits[0] }) {
-                resolveQuestion(q, bits[1])
+                if String(bits[1]).plainKey == "somethingelse" { deepLink = "productium://question"; return }
+                resolveQuestion(q, String(bits[1]))
                 replan()
             }
         case "yes", "no":
@@ -84,7 +85,7 @@ extension AppModel {
         default:
             break
         }
-        syncNowActivity(fromIntent: fromIntent)
+        syncNowActivity()
     }
 
     // MARK: v1.5: how focused a session was
@@ -117,15 +118,13 @@ extension AppModel {
         let id = DayKeys.key(day, cal)
         let snapshot = state
         let minute = cal.isDate(day, inSameDayAs: now) ? Int(now.timeIntervalSince1970 / 60) : 0
-        let key = MemoKey(state: snapshot, minute: minute, extra: "")
+        let key = memoKey(snapshot, minute: minute)
         let cached = ringResults[id]
         if cached?.key != key, ringRequests[id] == nil {
             ringRequests[id] = key
             Task { [weak self] in
                 let value = await Task.detached(priority: .userInitiated) {
-                    let limit = DayRings.limit(goals: snapshot.goals, taper: snapshot.taper, tree: snapshot.categories)
-                    return DayRings.make(day, asked: Accountability.asked(on: day, state: snapshot, calendar: cal), entries: snapshot.entries, items: snapshot.items,
-                                         tree: snapshot.categories, limit: limit, now: now, book: snapshot.dayRules, calendar: cal)
+                    DayRings.make(day, state: snapshot, now: now, calendar: cal)
                 }.value
                 guard let self else { return }
                 self.ringRequests.removeValue(forKey: id)
@@ -158,7 +157,7 @@ extension AppModel {
     /// The Work ring closing gets the goal celebration (once a day; the Tracked ring has the tracked-day one at bedtime).
     func checkRings() {
         let now = Date()
-        let key = MemoKey(state: state, minute: Int(now.timeIntervalSince1970 / 60), extra: "")
+        let key = memoKey(state, minute: Int(now.timeIntervalSince1970 / 60))
         if let cached = ringResults[DayKeys.key(now, cal)], cached.key == key, cached.value.workClosed {
             celebrate(.goalClosed(title: "Work", weekly: false, daysThisMonth: nil))
         }
@@ -167,8 +166,12 @@ extension AppModel {
     // MARK: A: the activity grid
 
     /// Onboarding: the templates, minus the ones you unticked.
-    func seedGrid(skipping: Set<String>) {
+    func seedGrid(skipping: Set<String>, schoolDefaults: Bool = true) {
         state.quickStarts.seedTemplates(at: Date(), skip: skipping)
+        if !schoolDefaults,
+           let i = state.quickStarts.buttons.firstIndex(where: { $0.title == "Commute" && $0.origin == .template }) {
+            state.quickStarts.buttons[i].topics.removeAll { $0 == "To school" }
+        }
         save()
     }
 

@@ -109,6 +109,7 @@ public enum BoxSchema {
         "repeats": anyObject, "from": str, "until": str, "open": bool, "alert": str, "task": str,
         "due": str, "minutes": int, "kind": Schemas.strEnum(TaskKind.allCases.map(\.rawValue)), "difficulty": int,
         "importance": int, "maxMinutesPerDay": int, "sessionMinutes": int, "firstStep": str, "notBefore": str,
+        "subtasks": arr(Schemas.obj(["title": str, "minutes": int], required: ["title"])), "subtaskMinutes": int,
         "text": str, "said": str, "limits": anyObject, "mood": int, "energy": int, "target": int, "period": str, "atMost": bool, "colour": str,
         "screen": open([
             "minutes": int, "totalMinutes": int, "period": str, "dateLabelShown": str, "date": str, "partial": bool, "pickups": int,
@@ -153,6 +154,7 @@ public struct BoxContextInput: Sendable {
     public var planned: [Entry]
     public var aboutMe: String
     public var settings: String
+    public var trackingStreak: String = ""
     /// H2: how tasks of each kind usually end (`TaskHistory.summary`).
     public var trackRecord: [String] = []
 
@@ -183,6 +185,7 @@ public enum BoxContext {
         var l: [String] = []
         l.append("Now: \(f("EEE yyyy-MM-dd HH:mm").string(from: now)) (\(cal.timeZone.identifier), \(parity(now)))")
         if !c.settings.isEmpty { l.append("Settings: \(c.settings)") }
+        if !c.trackingStreak.isEmpty { l.append(c.trackingStreak) }
         l.append("About the student: \(c.aboutMe.isEmpty ? "nothing yet" : c.aboutMe)")
         if let r = TimeLog.running(s.entries) {
             l.append("Running now: \(EntryRef.entry(r.id)) \"\(r.title)\" since \(hm.string(from: r.start)) · \(path(r.category))\(task(r.taskId))")
@@ -239,6 +242,7 @@ public enum BoxContext {
             if let nb = t.notBefore { line += ", not before \(dt.string(from: nb))" }
             if let c = t.category { line += " · \(path(c))" }
             if let fs = t.firstStep { line += " · first step: \(fs)" }
+            if let parent = t.parentId { line += " · subtask of \(Ref.task(parent))" }
             if t.source == .calendar { line += " · from Calendar" }
             l.append(line)
         }
@@ -314,17 +318,18 @@ public enum BoxPrompt {
         didn't / won't happen; or fields category + day to skip everything in it that day). entry confirm (ref@date: \
         yes, it happened). entry start (title, category) / entry stop (end?).
         - task add: title, due, minutes, kind, difficulty 1-3, importance 1-5, category, maxMinutesPerDay, \
-        sessionMinutes, notBefore, firstStep, topics, note. task change (ref): any of those; text "reopen" undoes done. task start / done / drop / remove (ref).
+        sessionMinutes, notBefore, firstStep, topics, note, subtasks [{title,minutes?}]. task change (ref): same fields; subtaskMinutes sets each open subtask's time; text "reopen" undoes done. task start / done / drop / remove (ref).
         - rule add: text, said, from, until, repeats (which days), limits. rule change / remove (ref).
-        - quick_start add: title, optional category and topics. For a start button, never create a task.
+        - schedule tidy (day defaults to today): clear overlapping planned routines and sensor duplicates, never logged time.
+        - quick_start add: title or category, optional topics. For a start button, never create a task.
         - quick_start change/remove: ref = the existing button's title; change includes the new title.
-        - setting change: title = the setting (lasting wake "7:30"/"9:00 free days", sleep "9h", dinner "19:30", assumeRoutines "false" to stop assuming sleep, wind-down and getting ready, \
+        - setting change: title = the setting (lasting wake "7:30"/"9:00 free days", sleep "9h", dinner "19:30", assumeRoutines and planSleep "false" to stop assuming wind-down and sleep (approval), \
         nudgeLevel…), text = value. \
         mood add: mood 1-5, energy, note. screen_time add: screen off a screenshot \
         (Week view: period week, minutes = average, totalMinutes = Total; Most Used apps only).
         - goal add: category (or "tasks"), target (min or count), period day|week, atMost; change/remove. place add: title \
         (names where they are); change title / remove. category add (title, category=parent) / change (ref=id; title, \
-        category=parent, colour) / remove (ref; category=merge into).
+        category=parent, colour) / move (ref=category or activity name; category=destination, also files past logs) / remove (ref; category=merge into).
         Formats: start / end / due "HH:mm" with day "yyyy-MM-dd" (or "yyyy-MM-dd HH:mm", or "now"); dates \
         "yyyy-MM-dd". category: an id from the list, or a path "Work › Extracurricular › Volleyball" (missing levels \
         are created, at most 3 deep). repeats is a day rule: {"weekdays":[2,3,4,5,6]} (1=Sun..7=Sat), \
@@ -333,19 +338,12 @@ public enum BoxPrompt {
         alert: "notify", "notify:10" (minutes before), "alarm:30", "alarm@end", "none".
 
         How to say things:
-        - School happens on the school days in Settings: a timetable's day rule includes them ({"all": [{"weekdays": \
-        …}, …]}), even when the student only describes the rotation.
-        - A timetable is one repeating entry per period, category School › subject; keep the period number in the \
-        title ("P2 Spare"), and mark spares and lunch open. Number periods in the order the student lists them, \
-        counting spares and lunch, unless they number them differently. Different timetables on different days (odd / \
-        even dates, A / B days) are separate series with different rules. When periods swap, each period keeps its own \
-        length and the times shift (P1 8:26–9:38 and P2 9:38–10:58 swapped: P2 8:26–9:46, P1 9:46–10:58). A period keeps its number when it moves (on a swapped day the first \
-        period is still "P2 Spare"), and "period 2" means P2 itself, wherever it falls that day. Every school minute \
-        from the first bell to the last belongs to some period.
+        - Use the school weekdays in Settings when given; if none, don't assume weekdays for a timetable.
+        - A timetable is one repeating entry per period under School › subject. Keep period numbers in titles, even when periods swap. Mark spares and lunch open. A/B or odd/even days use separate series. Fill the whole school day, maintaining each period's length on swaps.
         - "X is due in class / at my data period": use the start of that day's occurrence from the context.
         - Pushing a task to another day: notBefore that day (it keeps its due date). If its due is before then, \
         change due instead. "Only N minutes a day" is maxMinutesPerDay on the one task; never split a task into copies.
-        - Time for a task ("2 hours total, tonight and tomorrow", "each session 1.5 h"): change the task (minutes, \
+        - "Each is 2 hours" after adding subtasks means subtaskMinutes:120 on the parent. Time for a task ("2 hours total, tonight and tomorrow", "each session 1.5 h"): change the task (minutes, \
         notBefore, due, sessionMinutes) and the planner places it. Add an entry with task only for a time they name.
         - A routine every day ("dinners at 7:30 now") is one setting change, never an entry change per day.
         - Start / stop: "starting X" for an open task is task start; otherwise entry start. "done X" for a task is task \
@@ -354,9 +352,10 @@ public enum BoxPrompt {
         ref@date. A calendar event is never edited in Calendar: skip it here, or change it (it becomes the student's own).
         - Logging the past: entry add with start and end, filed in the closest category. Use the context: "end of \
         school" is when today's last class ends; "my usual walk" is how long the last ones took.
+        - "From X to now/current" with a new activity starts it at X; leave it running (no end).
         - What happens on the side (music, babysitting) goes in note; one active entry at a time. \
         Scrolling is Unproductive › Scrolling whatever the app.
-        - A standing preference ("spares are for easy work") becomes fields (open time, task difficulty), not a rule.
+        - For "X should be under Y", use category move. A standing preference ("spares are for easy work") becomes fields (open time, task difficulty), not a rule.
         - A task like ones the track record says they drop: say so with its numbers; set a small firstStep.
 
         queries (optional), when asked about their time: {id "q1", range {last "28d" | preset "this week" | from, to}, \

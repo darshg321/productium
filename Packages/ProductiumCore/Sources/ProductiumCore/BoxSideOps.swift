@@ -35,6 +35,10 @@ public struct BoxScreen: Codable, Hashable, Sendable {
 public enum BoxSideOps {
     public static func isSide(_ op: BoxOp) -> Bool { op.noun == .setting || op.noun == .mood || op.noun == .screen_time || op.noun == .quick_start }
 
+    public static func routineSetting(_ op: BoxOp) -> Bool {
+        op.noun == .setting && op.verb == .change && ["assumeroutines", "plansleep"].contains(op.fields.title?.plainKey ?? "")
+    }
+
     public static func split(_ ops: [BoxOp]) -> (box: [BoxOp], side: [BoxOp]) {
         (ops.filter { !isSide($0) }, ops.filter(isSide))
     }
@@ -45,10 +49,22 @@ public enum BoxSideOps {
     }
 
     public static func apply(_ ops: [BoxOp], to s: inout AppState, aboutMe: inout AboutMe, now: Date,
-                             calendar cal: Calendar, writer: Writer = .box) -> Result {
+                             calendar cal: Calendar, writer: Writer = .box, approved: Bool = false) -> Result {
         var r = Result()
         for op in ops {
             switch op.noun {
+            case .setting where routineSetting(op):
+                guard approved || writer == .student else { r.problems.append("Changing routine settings needs approval"); continue }
+                let value = op.fields.text?.plainKey
+                guard value == "true" || value == "false" else { r.problems.append("Use true or false for routine settings"); continue }
+                let on = value == "true"
+                if op.fields.title?.plainKey == "plansleep" {
+                    s.prefs.planSleep = on
+                    r.lines.append(on ? "Plan sleep" : "Don't plan sleep")
+                } else {
+                    s.prefs.assumeRoutines = on
+                    r.lines.append(on ? "Assume daily routines" : "Don't assume daily routines")
+                }
             case .setting: setting(op.fields, &s, &aboutMe, writer, &r)
             case .mood: mood(op.fields, &s, now, &r)
             case .screen_time: screenTime(op.fields.screen, &s, now, cal, &r)
@@ -60,14 +76,16 @@ public enum BoxSideOps {
     }
 
     static func quickStart(_ op: BoxOp, _ s: inout AppState, _ now: Date, _ r: inout Result) {
-        let title = op.fields.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let node = op.fields.category.flatMap(s.categories.resolve)
+        let title = op.fields.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? (op.verb == .add ? node?.name : nil) ?? ""
         switch op.verb {
         case .add:
             guard !title.isEmpty, !QuickParse.endsInTimeWord(title) else { r.problems.append("A start button needs a name"); return }
             if let existing = s.quickStarts.button(for: title) {
                 s.quickStarts.unhide(existing.id)
+                if let node { s.quickStarts.recategorise(existing.id, to: node.id) }
             } else {
-                let category = op.fields.category.flatMap { s.categories.resolve($0)?.id }
+                let category = node?.id
                     ?? s.categoryRules.category(for: title, tree: s.categories, scrollingApps: s.scrollingApps)
                 s.quickStarts.buttons.append(QuickStart(title: title, category: category, topics: op.fields.topics ?? [],
                                                         createdAt: now, edited: true))

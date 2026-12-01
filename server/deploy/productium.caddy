@@ -1,7 +1,8 @@
-# productium.duckdns.org (router 443 -> Pi:8920 -> Caddy). Installed to /etc/caddy/productium.caddy by install.sh
+# productium.darsh.app (CNAME to the old productium.duckdns.org, still served). Router 443 -> Pi:8920 -> Caddy.
+# Installed to /etc/caddy/productium.caddy by install.sh
 # and imported from the Caddyfile. claude-server (127.0.0.1:8787) and productium-server (127.0.0.1:8790) stay on
 # localhost; this is their only public door. Everything else is the install page.
-productium.duckdns.org {
+productium.darsh.app, productium.duckdns.org {
 	tls {
 		issuer acme {
 			disable_http_challenge

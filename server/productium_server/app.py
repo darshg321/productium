@@ -1,4 +1,4 @@
-"""Productium server: the app's one address on the internet (https://productium.duckdns.org).
+"""Productium server: the app's one address on the internet (https://productium.darsh.app).
 
 Caddy on the Pi sends these paths here (127.0.0.1:8790) and every other /v1/* and /health to claude-server
 (127.0.0.1:8787), which stays bound to localhost:

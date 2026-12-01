@@ -85,6 +85,10 @@ struct RootView: View {
             model.answerOverrun(id, action: "pick")
         }
         else if link.hasPrefix("productium://gap") { tab = 0; showPause = true }
+        else if link.hasPrefix("productium://question") {
+            tab = 0
+            model.questionReplyID = model.state.inference.pending.first?.id
+        }
         else if link.hasPrefix("productium://join") {
             tab = 5
             model.pendingInvite = link

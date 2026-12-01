@@ -161,9 +161,10 @@ enum BackgroundRefresh {
         }
     }
 
-    static func schedule() {
+    static func schedule(outboxAt: Date? = nil) {
         let r = BGAppRefreshTaskRequest(identifier: id)
-        r.earliestBeginDate = Date().addingTimeInterval(45 * 60)
+        let next = Date().addingTimeInterval(45 * 60)
+        r.earliestBeginDate = outboxAt.map { min(next, $0) } ?? next
         try? BGTaskScheduler.shared.submit(r)
     }
 }

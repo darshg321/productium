@@ -24,6 +24,8 @@ public enum SetupProblems {
         public var notificationsDenied = false
         /// When the old "Opened an App" automation last ran without an app's name.
         public var appLiteralSeen: Date?
+        public var oldAutomationSeen: Date?
+        public var categoryAutomationSeen: Date?
         public var healthWanted = false
         /// Health reads have worked but found nothing measured in the last 3 days.
         public var healthEmpty = false
@@ -51,10 +53,12 @@ public enum SetupProblems {
             out.append(SetupProblem(id: "notifications", title: "Notifications Are Off",
                                     message: "Session starts, bedtime and questions can't reach you.", fix: .settings, fixTitle: "Open Settings"))
         }
-        if let seen = x.appLiteralSeen, x.now.timeIntervalSince(seen) < 2 * 86400 {
-            out.append(SetupProblem(id: "apps", title: "Screen Time Needs New Automations",
-                                    message: "The “Opened an App” automation can't tell apps apart. Delete it and add App Opened and App Closed for each kind of app.",
-                                    fix: .shortcutsGuide, fixTitle: "Fix It"))
+        if let seen = [x.oldAutomationSeen, x.appLiteralSeen].compactMap({ $0 }).max(),
+           x.now.timeIntervalSince(seen) < 2 * 86400,
+           x.now.timeIntervalSince(x.categoryAutomationSeen ?? .distantPast) >= 86400 {
+            out.append(SetupProblem(id: "apps", title: "Your Screen Time Automations Are the Old Kind",
+                                    message: "Replace the old open and close actions with the ones for each kind of app.",
+                                    fix: .shortcutsGuide, fixTitle: "Fix"))
         }
         if x.healthWanted && x.healthEmpty {
             out.append(SetupProblem(id: "health", title: "Productium Can't Read Health",

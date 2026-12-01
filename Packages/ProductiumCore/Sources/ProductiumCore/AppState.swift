@@ -72,7 +72,7 @@ public struct Feedback: Codable, Hashable, Identifiable, Sendable {
 
 public struct AppState: Codable, Sendable {
     /// 8 = v1.6, the first of the new line (`Migrations`); older stored data is refused with `BeforeBaseline`.
-    public static let schema = 9
+    public static let schema = 10
     public var schema = AppState.schema
     public var onboarded = false
     /// v1.2 Part 0: everything timed (classes, events, sessions, sleep, the log, the plan's blocks).
@@ -198,8 +198,9 @@ public struct AppState: Codable, Sendable {
     /// counts them.
     public var trackingSince: Date? {
         let told = entries.lazy.filter { $0.source == .you || $0.source == .plan }.map(\.createdAt).min()
-        let said = (archive.conversations.flatMap(\.turns) + conversation.turns).map(\.at).min()
-        return [told, said, appOpens.min(), items.map(\.createdAt).min()].compactMap { $0 }.min()
+        let archived = archive.conversations.lazy.flatMap(\.turns).map(\.at).min()
+        let said = conversation.turns.lazy.map(\.at).min()
+        return [told, archived, said, appOpens.min(), items.lazy.map(\.createdAt).min()].compactMap { $0 }.min()
     }
 
     // Lenient so a build that adds a field never wipes stored data.
@@ -280,7 +281,6 @@ public struct AppState: Codable, Sendable {
     public mutating func prune(now: Date) {
         snoozed = snoozed.filter { $0.value > now.addingTimeInterval(-3600) }
         telemetry.prune(now: now)
-        outbox.prune(now: now)
         prompts.prune(now: now)
         trace.prune(now: now)
         inference.prune(now: now)

@@ -17,15 +17,15 @@ struct DumpBox: View {
             CardHeader(title: "Inbox", symbol: "tray.and.arrow.down.fill", color: .blue,
                        detail: model.busy.contains("dump") ? "Reading…" : nil)
             // v1.6 G10: an old reply that never went out is yours to send or drop.
-            ForEach(model.state.outbox.stale(now: Date()), id: \.id) { item in
+            ForEach(model.state.outbox.pending(), id: \.id) { item in
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Not sent \(item.at.relativeDay) at \(item.at.hm): “\(item.text)”").font(.subheadline).lineLimit(3)
                     if let e = item.lastError { Text(e).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
                     HStack(spacing: 16) {
-                        Button("Send") { model.resendOutbox(item.id) }
-                        Button("Discard") { model.discardOutbox(item.id) }
+                        Button("Retry") { model.resendOutbox(item.id) }
+                        Button("Delete", role: .destructive) { model.discardOutbox(item.id) }
                     }
-                    .font(.subheadline).buttonStyle(.borderless)
+                    .font(.subheadline).buttonStyle(.borderless).disabled(model.busy.contains("dump"))
                 }
             }
             TextField("What's due, what happened, what changed?", text: $text, axis: .vertical)
@@ -107,7 +107,9 @@ struct DumpBox: View {
         storeDraft(t)
         focused = false
         Task {
-            if await model.submit(t, images: imgs, source: .app) {
+            let sent = await model.submit(t, images: imgs, source: .app)
+            let queued = imgs.isEmpty && model.state.outbox.items.contains { $0.text == t.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if (sent || queued) && text == t {
                 model.clearDraft()
                 text = ""
                 picks = []

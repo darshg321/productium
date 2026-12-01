@@ -55,6 +55,7 @@ final class LeaderboardTests: XCTestCase {
         let old = "productium://join?s=https://productium-leaderboard.darshg321.workers.dev&g=\(g.id)&n=Crew"
         XCTAssertEqual(Leaderboard.readInvite(old)?.server, ProductiumServer.url, "old Worker invites join on the Pi")
         XCTAssertEqual(ProductiumServer.current("https://productium-leaderboard.darshg321.workers.dev/"), ProductiumServer.url)
+        XCTAssertEqual(ProductiumServer.current("https://productium.duckdns.org"), ProductiumServer.url)
         XCTAssertEqual(ProductiumServer.current("https://other.example"), "https://other.example")
     }
 

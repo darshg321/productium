@@ -1,6 +1,6 @@
 # Builds Productium without a Mac.
 #  • core-tests: the planning engine, on Linux (every push)
-#  • ios-compile: compile-check the app for the simulator, unsigned (every push)
+#  • ios-compile: unsigned simulator check when a device build won't compile the same source
 #  • ios-free-ipa: on a push to main or dev that changes code (see `paths` below), builds the free-account .ipa.
 #      main only releases when App, Shared, Packages, Widgets or project.yml differ from the last v* tag.
 #      main: releases the next patch for the major.minor in project.yml and updates source.json.
@@ -19,6 +19,9 @@ on:
       - "Packages/**"
       - "Widgets/**"
       - "project.yml"
+      - ".github/workflows/ios.yml"
+      - "scripts/build_key.sh"
+      - "scripts/release_from_dev.sh"
   workflow_dispatch:
 
 env:
@@ -39,15 +42,14 @@ jobs:
         working-directory: Packages/ProductiumCore
 
   ios-compile:
-    # Skipped when main reuses the dev build: it already compiled.
     needs: code-changed
-    if: needs.code-changed.outputs.reuse != 'true'
+    if: needs.code-changed.outputs.reuse != 'true' && needs.code-changed.outputs.device != 'true'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
         with: { xcode-version: latest-stable }
-      - run: brew install xcodegen
+      - run: command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
       - run: xcodegen generate
       - name: Compile (simulator, unsigned)
         run: |
@@ -66,7 +68,7 @@ jobs:
     # changes them. Test-only changes never build.
     runs-on: ubuntu-latest
     outputs:
-      build: ${{ steps.diff.outputs.build }}
+      device: ${{ steps.diff.outputs.device }}
       reuse: ${{ steps.reuse.outputs.reuse }}
     steps:
       - uses: actions/checkout@v4
@@ -81,10 +83,12 @@ jobs:
           fi
           if [ -z "${last:-}" ] \
              || ! git diff --quiet "$last" HEAD -- App Shared Packages Widgets project.yml ':(exclude,glob)Packages/*/Tests/**'; then
-            echo "build=true" >> "$GITHUB_OUTPUT"
+            case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+              push:refs/heads/main|push:refs/heads/dev|workflow_dispatch:refs/heads/dev)
+                echo "device=true" >> "$GITHUB_OUTPUT" ;;
+            esac
           else
-            echo "No app code change since $last: no build."
-            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "No app code change since $last: no device build."
           fi
       - id: reuse
         # main: the dev build can be released as is when it was built from this exact app code.
@@ -105,9 +109,7 @@ jobs:
     # Releases only from a push to main with code changes; dev also rebuilds on demand (gh workflow run ios.yml --ref dev).
     if: >-
       always() && needs.core-tests.result == 'success' && needs.code-changed.result == 'success'
-      && (needs.ios-compile.result == 'success' || (needs.ios-compile.result == 'skipped' && needs.code-changed.outputs.reuse == 'true'))
-      && needs.code-changed.outputs.build == 'true'
-      && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'))
+      && needs.code-changed.outputs.device == 'true'
     needs: [core-tests, ios-compile, code-changed]
     runs-on: macos-26
     permissions:
@@ -154,7 +156,7 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         if: steps.reuse.outputs.done != 'true'
         with: { xcode-version: latest-stable }
-      - run: brew install xcodegen
+      - run: command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
         if: steps.reuse.outputs.done != 'true'
       - run: xcodegen generate
         if: steps.reuse.outputs.done != 'true'

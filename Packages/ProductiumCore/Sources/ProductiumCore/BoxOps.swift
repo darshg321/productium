@@ -11,6 +11,16 @@ import Foundation
 // is held, and shown to you as one Approve / Decline. Everything applied has a receipt line and Undo.
 // Calendar is never written: "change" on a calendar event = skip it there and make it your own entry.
 
+public struct BoxSubtask: Codable, Hashable, Sendable {
+    public var title: String
+    public var minutes: Int?
+
+    public init(title: String, minutes: Int? = nil) {
+        self.title = title
+        self.minutes = minutes
+    }
+}
+
 public struct BoxFields: Codable, Hashable, Sendable {
     // Time
     public var title: String?
@@ -42,6 +52,8 @@ public struct BoxFields: Codable, Hashable, Sendable {
     /// v1.6 B5: every session of the task is this long.
     public var sessionMinutes: Int?
     public var firstStep: String?
+    public var subtasks: [BoxSubtask]?
+    public var subtaskMinutes: Int?
     /// Not scheduled before this (`yyyy-MM-dd` or a time).
     public var notBefore: String?
     // Rules
@@ -65,7 +77,8 @@ public struct BoxFields: Codable, Hashable, Sendable {
                 minutes: Int? = nil, kind: String? = nil, difficulty: Int? = nil, importance: Int? = nil,
                 maxMinutesPerDay: Int? = nil, sessionMinutes: Int? = nil, firstStep: String? = nil, notBefore: String? = nil, text: String? = nil,
                 said: String? = nil, limits: PlannerLimits? = nil, mood: Int? = nil, energy: Int? = nil, screen: BoxScreen? = nil,
-                target: Int? = nil, period: String? = nil, atMost: Bool? = nil, colour: String? = nil) {
+                target: Int? = nil, period: String? = nil, atMost: Bool? = nil, colour: String? = nil,
+                subtasks: [BoxSubtask]? = nil, subtaskMinutes: Int? = nil) {
         self.colour = colour
         self.target = target
         self.period = period
@@ -94,6 +107,8 @@ public struct BoxFields: Codable, Hashable, Sendable {
         self.maxMinutesPerDay = maxMinutesPerDay
         self.sessionMinutes = sessionMinutes
         self.firstStep = firstStep
+        self.subtasks = subtasks
+        self.subtaskMinutes = subtaskMinutes
         self.notBefore = notBefore
         self.text = text
         self.said = said
@@ -102,9 +117,9 @@ public struct BoxFields: Codable, Hashable, Sendable {
 }
 
 public struct BoxOp: Codable, Hashable, Sendable {
-    public enum Noun: String, Codable, CaseIterable, Sendable { case entry, task, rule, setting, mood, screen_time, query, goal, place, category, quick_start }
+    public enum Noun: String, Codable, CaseIterable, Sendable { case entry, task, rule, setting, mood, screen_time, query, goal, place, category, quick_start, schedule }
     public enum Verb: String, Codable, CaseIterable, Sendable {
-        case add, change, remove, start, stop, skip, confirm, done, drop
+        case add, change, remove, start, stop, skip, confirm, done, drop, move, tidy
     }
 
     public var noun: Noun
@@ -125,6 +140,11 @@ public struct BoxOp: Codable, Hashable, Sendable {
 public struct HeldOp: Hashable, Sendable {
     public var op: BoxOp
     public var why: String
+
+    public init(op: BoxOp, why: String) {
+        self.op = op
+        self.why = why
+    }
 }
 
 /// What the box's turn did, line by line, plus what Undo needs.
@@ -138,6 +158,7 @@ public struct BoxReceipt: Hashable, Sendable {
     public var rulesBefore: [UUID: Rule?] = [:]
     public var tasksBefore: [UUID: WorkItem?] = [:]
     public var categoriesBefore: CategoryTree?
+    var quickStartsBefore: QuickStarts?
     public var dayRulesBefore: DayRuleBook?
     public var goalsBefore: [Goal]?
     public var placesBefore: PlaceBook?
@@ -260,6 +281,7 @@ public enum BoxApplier {
             if let old { s.items.append(old) }
         }
         if let t = r.categoriesBefore { s.categories = t }
+        if let q = r.quickStartsBefore { s.quickStarts = q }
         if let b = r.dayRulesBefore { s.dayRules = b }
         if let g = r.goalsBefore { s.goals = g }
         let plannedIds = Set(s.planned.map(\.id))
@@ -362,9 +384,42 @@ public enum BoxApplier {
             case (.rule, .change), (.rule, .remove): changeRule(op, &s)
             case (.goal, .add), (.goal, .change), (.goal, .remove): goal(op, &s)
             case (.place, .add), (.place, .change), (.place, .remove): place(op, &s)
-            case (.category, .add), (.category, .change), (.category, .remove): categoryOp(op, &s)
+            case (.category, .add), (.category, .change), (.category, .remove), (.category, .move): categoryOp(op, &s)
+            case (.schedule, .tidy): tidy(op.fields, &s)
             default: problem("\(op.noun.rawValue) \(op.verb.rawValue) isn't handled here")
             }
+        }
+
+        mutating func tidy(_ fields: BoxFields, _ s: inout BoxState) {
+            let day = dayDate(fields)
+            let range = Days.dayInterval(day, cal)
+            let old = s.entries
+            let all = old + s.planned.filter { p in !old.contains { $0.id == p.id } }
+            let visible = Days.expand(all, in: range, now: now, book: s.dayRules, calendar: cal, keepWorkedPlans: true)
+            let shown = Dictionary(grouping: visible, by: { $0.entry.id })
+            let routines = [CategoryTree.sleep, CategoryTree.windDown, CategoryTree.gettingReady]
+            func duplicate(_ e: Entry) -> Bool {
+                e.source == .plan && e.repeats == nil && routines.contains(e.category)
+                    && e.start < range.end && (e.end ?? e.start) > range.start && shown[e.id] == nil
+            }
+            r.plannedRemoved += s.planned.filter(duplicate)
+            s.planned.removeAll(where: duplicate)
+            s.entries = old.flatMap { e -> [Entry] in
+                if duplicate(e) { return [] }
+                guard e.repeats == nil, let end = e.end, e.start < range.end, end > range.start,
+                      e.source == .sensor, e.marks.isEmpty, !e.filedByYou,
+                      s.categories.isUnder(e.category, CategoryTree.scrolling) else { return [e] }
+                return (shown[e.id] ?? []).enumerated().map { i, part in
+                    var updated = e
+                    updated.start = part.start
+                    updated.end = part.end
+                    if i > 0 { updated.id = Entry.sensorId("trim|\(e.id)|\(part.start.timeIntervalSince1970)") }
+                    return updated
+                }
+            }
+            snapAll(old, s.entries)
+            if r.before.isEmpty && r.plannedRemoved.isEmpty { r.lines.append("No plan or sensor duplicates left on that day") }
+            else { r.lines.append("Tidied plan and sensor overlaps on \(DayKeys.key(day, cal))") }
         }
 
         // MARK: Entries
@@ -391,6 +446,7 @@ public enum BoxApplier {
             if let rep = f.repeats { e.repeats = Repeat(rep, from: dayOnly(f.from), until: dayOnly(f.until)) }
             if case .some(let a) = alert(f.alert) { e.alert = a }
             let old = s.entries
+            e = TimeLog.endingSleepBeforeNextLog(e, entries: old, now: now, calendar: cal)
             if running {
                 r.lines += TimeLog.start(e, at: start, now: now, entries: &s.entries, calendar: cal).lines
             } else {
@@ -473,6 +529,7 @@ public enum BoxApplier {
                 e.source = .you
                 e.createdAt = now
             }
+            e = TimeLog.endingSleepBeforeNextLog(e, entries: s.entries, now: now, calendar: cal)
             s.entries[i] = e
             if e.source == .you && e.repeats == nil {
                 s.entries.remove(at: i)
@@ -548,7 +605,8 @@ public enum BoxApplier {
             var ti = task(f.task, s)
             if let t = f.task, ti == nil { return problem("Couldn't find task \(t)") }
             // v1.6 A4: starting something named like an open task ("reading frankenstein") starts that task.
-            if ti == nil, let t = f.title, let hit = TaskMatch.task(for: t, in: s.items) {
+            if ti == nil, let t = f.title, TaskMatch.button(for: t, in: s.quickStarts.live)?.edited != true,
+               let hit = TaskMatch.task(for: t, in: s.items) {
                 ti = s.items.firstIndex { $0.id == hit.id }
                 f.title = hit.title
                 if hit.category != nil { f.category = nil }
@@ -567,10 +625,11 @@ public enum BoxApplier {
             snapAll(old, s.entries)
         }
 
-        mutating func stop(_ f: BoxFields, _ s: inout BoxState) {
+        mutating func stop(_ f: BoxFields, _ s: inout BoxState, minimumDuration: TimeInterval = TimeLog.mistapSeconds) {
             guard TimeLog.running(s.entries) != nil else { return problem("Nothing is running") }
             let old = s.entries
-            r.lines += TimeLog.stop(at: min(time(f.end, f) ?? now, now), entries: &s.entries, calendar: cal).lines
+            r.lines += TimeLog.stop(at: min(time(f.end, f) ?? now, now), entries: &s.entries,
+                                    calendar: cal, minimumDuration: minimumDuration).lines
             snapAll(old, s.entries)
         }
 
@@ -598,10 +657,12 @@ public enum BoxApplier {
                 t.firstStep = item.firstStep ?? t.firstStep
                 t.notBefore = item.notBefore ?? t.notBefore
                 s.items[j] = t
+                setSubtasks(f, parent: t, &s)
                 return r.lines.append("Added to \(t.title), \(minutesLabel(t.estimateMinutes))")
             }
             r.tasksBefore[item.id] = .some(nil)
             s.items.append(item)
+            setSubtasks(f, parent: item, &s)
             r.lines.append("Task: \(item.title), \(minutesLabel(item.estimateMinutes)), due \(DateFormatter.local("EEE d MMM H:mm", cal).string(from: due))")
         }
 
@@ -611,6 +672,12 @@ public enum BoxApplier {
             let f = op.fields
             switch op.verb {
             case .done, .drop:
+                if op.verb == .done, let running = TimeLog.running(s.entries), running.taskId == s.items[i].id,
+                   now.timeIntervalSince(running.start) < TimeLog.taskDoneSeconds {
+                    stop(BoxFields(), &s)
+                    r.lines.append("Stopped \(s.items[i].title); the task is still open")
+                    return
+                }
                 finishTask(i, done: op.verb == .done, why: f.note, &s)
                 return
             default: break
@@ -639,7 +706,44 @@ public enum BoxApplier {
             if let v = f.topics { t.topics = v }
             if let c = f.category { t.category = s.categories.studyNode(for: category(c, fallback: CategoryTree.studying, &s)) }
             s.items[i] = t
+            setSubtasks(f, parent: t, &s)
             r.lines.append("Changed task \(t.title)")
+        }
+
+        mutating func setSubtasks(_ fields: BoxFields, parent: WorkItem, _ s: inout BoxState) {
+            guard fields.subtasks != nil || fields.subtaskMinutes != nil else { return }
+            guard parent.parentId == nil, parent.isOpen else { return problem("Subtasks need an open parent task") }
+            let each = fields.subtaskMinutes.map { max(5, $0) }
+            if let each {
+                for i in s.items.indices where s.items[i].parentId == parent.id && s.items[i].isOpen {
+                    snapTask(s.items[i].id, s)
+                    s.items[i].estimateMinutes = each
+                }
+                if fields.subtasks == nil && !s.items.contains(where: { $0.parentId == parent.id && $0.isOpen }) {
+                    problem("No open subtasks on \(parent.title)")
+                }
+            }
+            let specs = (fields.subtasks ?? []).prefix(30)
+            let share = max(5, parent.estimateMinutes / max(1, specs.count))
+            for spec in specs {
+                let title = String(spec.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+                guard !title.plainKey.isEmpty else { continue }
+                if let i = s.items.firstIndex(where: { $0.parentId == parent.id && $0.title.plainKey == title.plainKey }) {
+                    guard s.items[i].isOpen, let minutes = spec.minutes else { continue }
+                    snapTask(s.items[i].id, s)
+                    s.items[i].estimateMinutes = max(5, minutes)
+                } else {
+                    var item = WorkItem(title: title, kind: parent.kind, subject: parent.subject, due: parent.due,
+                                        estimateMinutes: spec.minutes ?? each ?? share, importance: parent.importance,
+                                        difficulty: parent.difficulty, parentId: parent.id, topics: parent.topics,
+                                        source: .ai, createdAt: now, color: parent.color)
+                    item.category = parent.category
+                    item.notBefore = parent.notBefore
+                    snapTask(item.id, s)
+                    s.items.append(item)
+                    r.lines.append("Subtask: \(title), \(minutesLabel(item.estimateMinutes))")
+                }
+            }
         }
 
         mutating func finishTask(_ i: Int, done: Bool, why: String?, _ s: inout BoxState) {
@@ -647,7 +751,7 @@ public enum BoxApplier {
             guard s.items[i].state != target else { return }
             let id = s.items[i].id
             snapTask(id, s)
-            if TimeLog.running(s.entries)?.taskId == id { stop(BoxFields(), &s) }
+            if TimeLog.running(s.entries)?.taskId == id { stop(BoxFields(), &s, minimumDuration: done ? TimeLog.taskDoneSeconds : TimeLog.mistapSeconds) }
             let old = s.entries
             r.plannedRemoved += s.planned.filter { $0.taskId == id && Sessions.isUnworkedPlan($0) }
             Sessions.clearPlanned(of: id, in: &s.entries)
@@ -807,6 +911,45 @@ public enum BoxApplier {
                 let path = [f.category, f.title].compactMap { $0 }.joined(separator: " › ")
                 let id = category(path, fallback: CategoryTree.other, &s)
                 if let i = s.categories.nodes.firstIndex(where: { $0.id == id }) { s.categories.nodes[i].yours = true }
+            case .move:
+                guard let raw = op.ref ?? f.title, let destination = f.category.flatMap(s.categories.resolve) else {
+                    return problem("A category move needs a category or activity name and an existing destination")
+                }
+                let node = s.categories.resolve(raw)
+                var trial = s.categories
+                let title = node?.name ?? raw
+                let id: CategoryID
+                if let node, !TaxonomyPass.seedIds.contains(node.id) {
+                    let descendants = trial.nodes.filter { trial.isUnder($0.id, node.id) }
+                    let height = descendants.map { trial.depth($0.id) - trial.depth(node.id) }.max() ?? 0
+                    guard !trial.isUnder(destination.id, node.id), trial.depth(destination.id) + 1 + height <= CategoryTree.maxDepth,
+                          trial.find(node.name, under: destination.id).map({ $0.id == node.id }) != false,
+                          let i = trial.nodes.firstIndex(where: { $0.id == node.id }) else {
+                        return problem("Can't move \(node.name) there")
+                    }
+                    trial.nodes[i].parentId = destination.id
+                    let ids = Set(descendants.map(\.id))
+                    for j in trial.nodes.indices where ids.contains(trial.nodes[j].id) {
+                        trial.nodes[j].group = destination.group
+                    }
+                    trial.nodes[i].yours = true
+                    id = node.id
+                } else if let made = trial.add(title, under: destination.id, yours: true),
+                          node == nil {
+                    id = made.id
+                } else { return problem("Can't move \(title) there") }
+                s.categories = trial
+                let old = s.entries
+                for i in s.entries.indices where s.entries[i].source == .you && s.entries[i].title.plainKey == title.plainKey {
+                    s.entries[i].category = id
+                    s.entries[i].filedByYou = true
+                }
+                if let button = s.quickStarts.button(for: title) {
+                    if r.quickStartsBefore == nil { r.quickStartsBefore = s.quickStarts }
+                    s.quickStarts.recategorise(button.id, to: id)
+                }
+                snapAll(old, s.entries)
+                r.lines.append("Moved \(title) to \(s.categories.pathText(id))")
             case .change:
                 guard let id = op.ref.flatMap({ s.categories.resolve($0)?.id }),
                       let i = s.categories.nodes.firstIndex(where: { $0.id == id }) else { return problem("Couldn't find category \(op.ref ?? "?")") }

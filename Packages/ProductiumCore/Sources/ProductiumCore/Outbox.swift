@@ -16,6 +16,7 @@ public struct OutboxItem: Codable, Hashable, Identifiable, Sendable {
     public var attempts: Int
     public var lastError: String?
     public var lastTriedAt: Date?
+    public var retryAt: Date?
 
     public init(id: UUID = UUID(), text: String, at: Date, source: Source, context: String? = nil) {
         self.id = id
@@ -42,9 +43,6 @@ public struct Outbox: Codable, Hashable, Sendable {
     public var items: [OutboxItem] = []
     public init() {}
 
-    /// Keeps a week of unsent replies; older ones were surely dealt with some other way.
-    static let keepFor: TimeInterval = 7 * 86400
-
     @discardableResult
     public mutating func add(_ text: String, source: OutboxItem.Source, context: String? = nil, at: Date) -> UUID? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -52,8 +50,7 @@ public struct Outbox: Codable, Hashable, Sendable {
         // The same reply twice within a minute (a double tap) is one reply.
         if let dup = items.first(where: { $0.text == t && abs($0.at.timeIntervalSince(at)) < 60 }) { return dup.id }
         // Sending a failed reply again is that reply, not a second copy to be applied later.
-        if let i = items.firstIndex(where: { $0.text == t && $0.attempts > 0 && $0.context == context }) {
-            items[i].at = at
+        if let i = items.firstIndex(where: { $0.text == t && $0.lastError != nil && $0.context == context }) {
             return items[i].id
         }
         let item = OutboxItem(text: t, at: at, source: source, context: context)
@@ -63,11 +60,12 @@ public struct Outbox: Codable, Hashable, Sendable {
 
     public mutating func sent(_ id: UUID) { items.removeAll { $0.id == id } }
 
-    public mutating func failed(_ id: UUID, error: String, at: Date) {
+    public mutating func failed(_ id: UUID, error: String, at: Date, retryAt: Date? = nil) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         items[i].attempts += 1
         items[i].lastError = error
         items[i].lastTriedAt = at
+        items[i].retryAt = retryAt
     }
 
     /// v1.6 G10: older than this, a reply isn't sent by itself (it may be about a day that's gone): the box asks.
@@ -78,6 +76,7 @@ public struct Outbox: Codable, Hashable, Sendable {
     /// What to try now, oldest first: a back-off of 1, 2, 4 … minutes (at most an hour) after each failure.
     public func due(now: Date) -> [OutboxItem] {
         items.filter { i in
+            if let retry = i.retryAt { return now >= retry && now.timeIntervalSince(retry) <= Self.staleAfter }
             guard now.timeIntervalSince(i.at) <= Self.staleAfter else { return false }
             guard let last = i.lastTriedAt else { return true }
             let wait = min(3600, 60 * pow(2, Double(max(0, i.attempts - 1))))
@@ -85,5 +84,11 @@ public struct Outbox: Codable, Hashable, Sendable {
         }.sorted { $0.at < $1.at }
     }
 
-    public mutating func prune(now: Date) { items.removeAll { now.timeIntervalSince($0.at) > Self.keepFor } }
+    public func pending() -> [OutboxItem] { items.sorted { $0.at < $1.at } }
+
+    public mutating func deferUntil(_ reset: Date, error: String, for id: UUID) {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        items[i].retryAt = reset
+        items[i].lastError = error
+    }
 }

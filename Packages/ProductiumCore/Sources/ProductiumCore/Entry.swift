@@ -166,7 +166,11 @@ public struct DayEntry: Hashable, Identifiable, Sendable {
     public var mark: Mark?
 
     /// Stable across replans and launches: the entry id, plus `@day` for an occurrence of a repeating entry.
-    public var id: String { occurrence.map { "\(entry.id.uuidString)@\($0)" } ?? entry.id.uuidString }
+    var fragment: Date? = nil
+    public var id: String {
+        let base = occurrence.map { "\(entry.id.uuidString)@\($0)" } ?? entry.id.uuidString
+        return fragment.map { "\(base)#\($0.timeIntervalSince1970)" } ?? base
+    }
     public var ref: String { EntryRef.entry(entry.id, occurrence: occurrence) }
     public var title: String { entry.title }
     public var category: CategoryID { entry.category }

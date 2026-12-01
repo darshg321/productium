@@ -221,7 +221,7 @@ enum RunningActivity {
     }
 
     /// One activity for whatever's now: updated in place, started when there's none, ended when there's nothing to show.
-    static func sync(_ now: NowState?, rings: DayRings?, busy: String? = nil, foreground: Bool, mayStart: Bool) {
+    static func sync(_ now: NowState?, rings: DayRings?, busy: String? = nil, foreground: Bool) {
         var current = Activity<NowAttributes>.activities
         guard enabled, let now else {
             for a in current { Task { await a.end(nil, dismissalPolicy: .immediate) } }
@@ -239,7 +239,7 @@ enum RunningActivity {
             if a.content.state != state || a.content.staleDate != now.until { Task { await a.update(content) } }
             return
         }
-        guard mayStart else { return }
+        guard foreground else { return }
         do {
             _ = try Activity.request(attributes: NowAttributes(), content: content, pushType: nil)
             LocalStore.defaults.set(Date().timeIntervalSince1970, forKey: startedKey)

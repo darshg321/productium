@@ -80,7 +80,7 @@ final class MigrationTests: XCTestCase {
         state.taxonomy.runs = [TaxonomyRun(at: Fx.mon(14), lines: [], treeBefore: state.categories, remapped: [logged.id: original.id])]
         state.categories.nodes.removeAll { $0.id == original.id }
         let restored = try decoder().decode(AppState.self, from: encoder().encode(state))
-        XCTAssertEqual(restored.schema, 9)
+        XCTAssertEqual(restored.schema, AppState.schema)
         XCTAssertNil(restored.categories.node(duplicate.id))
         XCTAssertEqual(restored.categories.resolve("Free Time › Chatting")?.id, chatting.id)
         XCTAssertEqual(restored.entries.first?.category, chatting.id)

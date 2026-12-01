@@ -52,10 +52,7 @@ public struct GroupActivity: Codable, Hashable, Sendable {
         let current = TimeLog.running(state.entries).flatMap { e in
             e.start <= now ? block(e, start: max(day.start, e.start), end: nil) : nil
         }
-        let rings = DayRings.make(day.start, asked: Accountability.asked(on: day.start, state: state, calendar: cal),
-                                 entries: state.entries, items: state.items, tree: tree,
-                                 limit: DayRings.limit(goals: state.goals, taper: state.taper, tree: tree), now: now,
-                                 book: state.dayRules, calendar: cal)
+        let rings = DayRings.make(day.start, state: state, now: now, calendar: cal)
         let planned = Days.expand(state.entries, in: day, now: now, book: state.dayRules, calendar: cal, keepWorkedPlans: true)
             .filter(\.showsAsPlanned)
         return Self(dayStart: seconds(day.start), dayEnd: seconds(day.end), current: current, last: past.last,

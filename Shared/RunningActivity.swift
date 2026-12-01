@@ -60,7 +60,7 @@ struct NowActionIntent: LiveActivityIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         #if !WIDGET_EXTENSION
-        AppModel.shared.nowAction(action, fromIntent: true)
+        AppModel.shared.nowAction(action)
         #endif
         return .result()
     }

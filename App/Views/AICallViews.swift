@@ -103,9 +103,10 @@ struct AICallListView: View {
     @Environment(AppModel.self) private var model
     @State private var feature: AIFeature?
     @State private var confirmClear = false
+    @State private var callLog = AICallLog()
 
     var body: some View {
-        let calls = model.callLog.calls.reversed().filter { feature == nil || $0.feature == feature }
+        let calls = callLog.calls.reversed().filter { feature == nil || $0.feature == feature }
         List {
             Section {
                 Picker("Show", selection: $feature) {
@@ -127,9 +128,14 @@ struct AICallListView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Clear", role: .destructive) { confirmClear = true }.disabled(model.callLog.calls.isEmpty)
+                Button("Clear", role: .destructive) { confirmClear = true }.disabled(callLog.calls.isEmpty)
             }
         }
+        .task(id: model.callLogRevision) {
+            let loaded = await model.loadCallLog()
+            if !Task.isCancelled { callLog = loaded }
+        }
+        .onDisappear { callLog = AICallLog() }
         .confirmationDialog("Delete the saved prompts and replies?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Delete All", role: .destructive) { model.clearCallLog() }
         }

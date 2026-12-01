@@ -3,4 +3,4 @@
 # can be released from main without building again (.github/workflows/ios.yml).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-git rev-parse HEAD:App HEAD:Shared HEAD:Packages HEAD:Widgets HEAD:project.yml | shasum -a 256 | cut -c1-16
+git ls-tree -r HEAD -- App Shared Packages Widgets project.yml | awk '$4 !~ /^Packages\/[^\/]+\/Tests\//' | shasum -a 256 | cut -c1-16
