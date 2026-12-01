@@ -129,14 +129,16 @@ public enum NowActivity {
     /// How many starts fit in the second row.
     public static let startsShown = 4
 
-    /// Tiles to start from the card, other than what's running and what its own buttons already start.
+    /// Productive tiles to start from the card (v1.7.6: only productive things are suggested), other than what's running
+    /// and what its own buttons already start.
     static func starts(for card: NowCard, _ x: NowInput) -> [NowButton] {
         guard ![.question, .untracked].contains(card.kind) else { return [] }
         let running = TimeLog.running(x.entries).map { CategoryRules.key($0.title) }
         let shown = Set(card.buttons.map(\.action))
         var seen = Set<String>()
         return (x.startRow.isEmpty ? x.tiles : x.startRow)
-            .filter { $0.key != running && !shown.contains("start:\($0.title)") && seen.insert($0.key).inserted }
+            .filter { x.tree.group($0.category) == .productive && $0.key != running && !shown.contains("start:\($0.title)")
+                && seen.insert($0.key).inserted }
             .prefix(startsShown).map { NowButton("start:\($0.title)", $0.title, $0.symbol) }
     }
 

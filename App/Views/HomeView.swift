@@ -229,7 +229,7 @@ struct StartList: View {
     private func rows(_ all: [QuickStart]) -> [QuickStart] {
         let tree = model.state.categories
         switch filter {
-        case .suggested: return Array(all.prefix(4))
+        case .suggested: return Array(all.filter { tree.group($0.category) == .productive }.prefix(4))
         case .work: return Array(all.filter { tree.group($0.category) == .productive }.prefix(6))
         case .essentials: return Array(all.filter { tree.group($0.category) == .essential }.prefix(6))
         case .free: return Array(all.filter { [.rest, .unproductive].contains(tree.group($0.category)) }.prefix(6))

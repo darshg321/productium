@@ -68,7 +68,9 @@ final class TaxonomyTests: XCTestCase {
         }
         XCTAssertTrue(TaxonomyPass.due(tree: tree, entries: es, log: log, now: Fx.mon(20)))
         log.lastRun = Fx.mon(12)
-        XCTAssertFalse(TaxonomyPass.due(tree: tree, entries: es, log: log, now: Fx.mon(20)), "nothing new since the last run")
+        let before = es.filter { $0.createdAt <= Fx.mon(12) }
+        XCTAssertFalse(TaxonomyPass.due(tree: tree, entries: before, log: log, now: Fx.mon(20)), "nothing new since the last run")
+        XCTAssertTrue(TaxonomyPass.due(tree: tree, entries: es, log: log, now: Fx.mon(20)), "v1.7.6: one new title in a thin leaf")
         log.lastRun = Fx.mon(18)
         for i in 0..<3 {
             es.append(Entry(title: "Thing \(i)", start: Fx.mon(18, 30), end: Fx.mon(18, 40), category: CategoryTree.other,
@@ -76,6 +78,12 @@ final class TaxonomyTests: XCTestCase {
         }
         XCTAssertFalse(TaxonomyPass.due(tree: tree, entries: es, log: log, now: Fx.mon(20)), "at most every 4 hours")
         XCTAssertTrue(TaxonomyPass.due(tree: tree, entries: es, log: log, now: Fx.mon(22, 30)))
+        var daily = TaxonomyLog()
+        daily.lastRun = Fx.mon(8)
+        let filed = [Entry(title: "Essay", start: Fx.mon(9), end: Fx.mon(10), category: CategoryTree.studying, source: .you, createdAt: Fx.mon(10))]
+        XCTAssertFalse(TaxonomyPass.due(tree: tree, entries: filed, log: daily, now: Fx.mon(20)))
+        XCTAssertTrue(TaxonomyPass.due(tree: tree, entries: filed, log: daily, now: Fx.mon(8, plusDays: 1).addingTimeInterval(60)),
+                      "anything new: daily")
         let text = TaxonomyPass.request(tree: tree, entries: es, rules: CategoryRules(), now: Fx.mon(20), calendar: Fx.cal)
         XCTAssertTrue(text.contains("free.makingapp Making App [yours]"))
         XCTAssertTrue(text.contains("unproductive.scrolling Scrolling [fixed]"))

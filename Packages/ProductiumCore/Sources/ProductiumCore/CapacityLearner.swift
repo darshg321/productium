@@ -66,7 +66,7 @@ public enum CapacityLearner {
             set(&b, "study.focusMinutes", observed: med, n: blocks.count, bounds: 20...60,
                 evidence: "\(blocks.count) finished blocks lasted about \(Int(med)) min", now: now)
         }
-        // Meals you logged (anything under Meals: "Eating", "Lunch", "Dinner"), by when they started.
+        // Meals you logged (anything under Food: "Eating", "Lunch", "Dinner"), by when they started.
         let meals = tracked.filter { !$0.running && tree.isUnder($0.category, CategoryTree.meals) && $0.minutes >= 5 && $0.minutes <= 180 }
         for (meal, window, bounds) in [("lunch", 11 * 60...14 * 60 + 30, 11 * 60...14 * 60 + 30),
                                        ("dinner", 16 * 60...22 * 60 + 59, 16 * 60...22 * 60)] {

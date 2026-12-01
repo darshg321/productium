@@ -68,7 +68,7 @@ public struct CategoryTree: Codable, Hashable, Sendable {
         CategoryNode(id: extracurricular, name: "Extracurricular", parentId: work, symbol: "figure.run", colour: "purple", group: .productive),
         CategoryNode(id: essentials, name: "Essentials", symbol: "checklist", colour: "green", group: .essential),
         CategoryNode(id: "essentials.shower", name: "Shower", parentId: essentials, symbol: "shower", colour: "teal", group: .essential),
-        CategoryNode(id: meals, name: "Meals", parentId: essentials, symbol: "fork.knife", colour: "green", group: .essential),
+        CategoryNode(id: meals, name: "Food", parentId: essentials, symbol: "fork.knife", colour: "green", group: .essential),
         CategoryNode(id: gettingReady, name: "Getting Ready", parentId: essentials, symbol: "tshirt", colour: "mint", group: .essential),
         CategoryNode(id: windDown, name: "Wind Down", parentId: essentials, symbol: "moon.haze", colour: "indigo", group: .essential),
         CategoryNode(id: transition, name: "Transition", parentId: essentials, symbol: "arrow.left.arrow.right", colour: "mint", group: .essential),

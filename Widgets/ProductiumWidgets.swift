@@ -154,6 +154,51 @@ private struct StartRow: View {
     }
 }
 
+/// Claude is working in the background (sorting categories, the weekly note).
+private struct BusyLine: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "sparkles").font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+    }
+}
+
+private struct NowButtons: View {
+    let card: NowAttributes.Card
+
+    var body: some View {
+        if !card.buttons.isEmpty || card.other {
+            HStack(spacing: 6) {
+                ForEach(card.buttons, id: \.action) { b in
+                    if b.action.hasPrefix("overrun:"), b.action.hasSuffix(":pick"),
+                       let id = b.action.split(separator: ":").dropFirst().first, let url = AppInfo.url("overrun/\(id)") {
+                        Link(b.label, destination: url).buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.capsule).tint(.white.opacity(0.2))
+                    } else {
+                    Button(intent: NowActionIntent(action: b.action)) {
+                        if let s = b.symbol, card.buttons.count >= 4 { Image(systemName: s).accessibilityLabel(b.label) }
+                        else if let s = b.symbol { Label(b.label, systemImage: s).lineLimit(1) } else { Text(b.label).lineLimit(1) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(b.action == "stop" ? .red : Color.white.opacity(0.2))
+                    }
+                }
+                if card.other {
+                    Link(destination: AppInfo.url(card.kind == "question" ? "question" : "box")!) {
+                        Label("Other", systemImage: "text.bubble").lineLimit(1)
+                    }
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
+                        .tint(Color.white.opacity(0.2))
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+        }
+    }
+}
+
 /// v1.7.6: how are you feeling, in one tap (logged as 1, 3 or 5).
 private struct MoodButtons: View {
     var body: some View {

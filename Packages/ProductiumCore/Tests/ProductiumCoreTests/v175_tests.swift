@@ -43,7 +43,7 @@ final class V175Tests: XCTestCase {
             Entry(title: "Sleep", start: Fx.mon(1), end: Fx.mon(8), category: CategoryTree.sleep, placeId: mall.id, source: .health),
             Entry(title: "Work", start: Fx.mon(9), end: Fx.mon(10), category: CategoryTree.work, placeId: mall.id, source: .you),
         ]
-        XCTAssertEqual(Migrations.upgrade(&s, from: 9, now: now), [9])
+        XCTAssertEqual(Migrations.upgrade(&s, from: 9, now: now), [9, 10])
         XCTAssertEqual(s.entries[0].placeId, home.id)
         XCTAssertNil(s.entries[1].placeId)
 

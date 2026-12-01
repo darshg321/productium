@@ -98,11 +98,26 @@ final class MigrationTests: XCTestCase {
         XCTAssertTrue(s.onboarded)
         let new = try object(try encoder().encode(s))
         XCTAssertEqual(Set(new.keys), Set(old.keys).union(new.keys), "no stored field disappears")
-        for (k, v) in old where k != "schema" {
+        // v1.7.6 (schema 10 → 11) renames Meals to Food and the Eating button: checked in `testMealsBecomeFood`.
+        for (k, v) in old where !["schema", "categories", "quickStarts"].contains(k) {
             XCTAssertEqual(new[k] as? NSObject, v as? NSObject, "\(k) changed")
         }
+        XCTAssertEqual(s.categories.nodes.count, (old["categories"] as? [String: Any])?["nodes"].flatMap { $0 as? [Any] }?.count)
+        XCTAssertEqual(s.quickStarts.buttons.count, (old["quickStarts"] as? [String: Any])?["buttons"].flatMap { $0 as? [Any] }?.count)
         XCTAssertGreaterThan(s.entries.count, 100)
         XCTAssertFalse(s.items.isEmpty)
+    }
+
+    func testMealsBecomeFood() throws {
+        var s = try decoder().decode(AppState.self, from: try Self.fixture())
+        XCTAssertEqual(s.categories.node(CategoryTree.meals)?.name, "Food")
+        let food = try XCTUnwrap(s.quickStarts.button(for: "Food"))
+        XCTAssertEqual(food.category, CategoryTree.meals)
+        XCTAssertEqual(s.quickStarts.button(for: "Eating")?.id, food.id, "old Eating logs still start it")
+        XCTAssertEqual(s.quickStarts.button(for: "Cooking")?.id, food.id)
+        let count = s.quickStarts.buttons.count
+        s.quickStarts.seedTemplates(at: Date())
+        XCTAssertEqual(s.quickStarts.buttons.count, count, "no second Food button")
     }
 
     func testDecodedStateIsStable() throws {

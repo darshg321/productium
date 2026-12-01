@@ -51,6 +51,17 @@ public enum Migrations {
     }, Step(from: 9) { state, now in
         EntryBuilder.repairPlaces(&state.entries, trace: state.trace, book: state.placeBook,
                                   home: state.places.first { $0.id == "home" }, tree: state.categories, now: now)
+    }, Step(from: 10) { state, _ in
+        // v1.7.6: Meals is Food (making food counts too), and the Eating button is Food.
+        if let i = state.categories.nodes.firstIndex(where: { $0.id == CategoryTree.meals }), state.categories.nodes[i].name == "Meals" {
+            state.categories.nodes[i].name = "Food"
+        }
+        guard state.quickStarts.button(for: "Food") == nil,
+              let i = state.quickStarts.buttons.firstIndex(where: { $0.title == "Eating" && $0.category == CategoryTree.meals }) else { return }
+        state.quickStarts.buttons[i].title = "Food"
+        for alias in ["Eating", "Cooking", "Making food", "Preparing food"] where !state.quickStarts.buttons[i].aliases.contains(alias) {
+            state.quickStarts.buttons[i].aliases.append(alias)
+        }
     }]
 
     /// The schema stored data was written with (0: unreadable), read without decoding the rest.

@@ -79,7 +79,8 @@ public struct CategoryRules: Codable, Hashable, Sendable {
     static let fallbacks: [(words: [String], category: CategoryID)] = [
         (["sleep", "nap", "bed"], CategoryTree.sleep),
         (["shower", "bath"], "essentials.shower"),
-        (["dinner", "lunch", "breakfast", "eating", "eat", "snack", "meal"], CategoryTree.meals),
+        (["dinner", "lunch", "breakfast", "eating", "eat", "snack", "meal", "food", "cooking", "cook", "making food",
+          "preparing food", "baking"], CategoryTree.meals),
         (["getting ready", "get ready", "ready", "dressed", "brush teeth"], CategoryTree.gettingReady),
         (["wind down", "winding down"], CategoryTree.windDown),
         (["walk to school", "bus", "drive", "driving", "commute", "travel", "train", "biking", "bike home", "walk home"], CategoryTree.travel),

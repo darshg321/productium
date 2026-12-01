@@ -112,7 +112,7 @@ every exhaustive `switch` in `App/Views/Theme.swift` and core.
 
 ## 2. Data model (`AppState`, one Codable struct, persisted as `state.json` in Application Support)
 
-`AppState.schema = 10` (v1.7.5; 8 is the v1.6 baseline). `AppState.init(from:)` decodes leniently, then
+`AppState.schema = 11` (v1.7.6; 8 is the v1.6 baseline). `AppState.init(from:)` decodes leniently, then
 `Migrations.upgrade` runs one step per bump. State, restores and backups all go through it. Below 8 throws `BeforeBaseline`:
 a restore says "This backup is from before 1.6", and a 1.5 state.json is moved to `state-pre-1.6.json` at launch
 (onboarding says so). `MigrationTests` decode `Tests/…/Fixtures/state-1.6.json` (the `history` scenario; rewrite it
@@ -691,10 +691,14 @@ mood repair (Sirois & Pychyl 2013), so respond with easier entry, not pressure. 
   row); a running card has Pause and Stop. Untracked gaps of 15 min or less don't count against the Tracked ring,
   the score or the streak (`TimeLog.countsAsUntracked`). Work time has one rule (`TimeLog.isWork`) for the ring,
   score and `WorkDone`. Lunch and dinner are planned every day at learned times (`routines.lunchTime`, learned
-  from anything logged under Meals), unless a meal of yours is within 90 min. Old Screen Time automations that keep
+  from anything logged under Food), unless a meal of yours is within 90 min. Old Screen Time automations that keep
   running (≥5 a day) keep the setup card up, naming them. Backups encode off the main thread; `DateFormatter.local`
   is cached. Not done: one grid shared by Schedule and the Group tab, renaming the version-named files. Needs a CI
   compile and a device check: Lock Screen card height with the starts row, the day slide, Group past days.
+  Also: only productive things are suggested (Home's Suggested, the Live Activity's starts) or planned as habits
+  (`Habits.detect`); Meals is Food (schema 11 renames it and the Eating button, with Eating / Cooking / Preparing food
+  as aliases); the taxonomy pass runs once something new sits in Other, a broad node or a thin leaf, else daily, sees
+  every recent title with where it's filed, takes up to 12 ops and accepts names or paths for ids.
 
 - v1.7.4 (from the 1.7.3 feedback and telemetry in the `darsh` server backup): your corrected sleep wins (§3.3),
   pull-to-refresh waits only for the phone's own data (`pullToRefresh`: sensors, log, plan; the backup, outbox and

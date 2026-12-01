@@ -1,8 +1,8 @@
 import Foundation
 
 // v1.2 C5–C6: the background pass that keeps the category tree tidy. One Sonnet call, at most every 4 hours (v1.5), when
-// 3+ things you logged went into Other or new / thin leaves since the last run, or weekly. It merges, renames, moves and creates nodes, at
-// most 8 ops a run, and remaps entries so no time is lost. It never touches nodes you named (`yours`), entries you
+// something you logged went into Other, a broad node or a new / thin leaf since the last run, or daily (v1.7.6). It merges,
+// renames, moves, creates and files, at most 12 ops a run, and remaps entries so no time is lost. It never touches nodes you named (`yours`), entries you
 // filed, seed nodes code relies on, or anything a correction of yours points at. Every run can be reverted.
 
 public struct TaxonomyOp: Codable, Hashable, Sendable {
@@ -50,7 +50,7 @@ public struct TaxonomyLog: Codable, Hashable, Sendable {
 }
 
 public enum TaxonomyPass {
-    public static let maxOps = 8
+    public static let maxOps = 12
     static let seedIds = Set(CategoryTree.seedNodes.map(\.id))
 
     public static let minHours = 4.0
@@ -63,9 +63,26 @@ public enum TaxonomyPass {
         // New or thin as of the last run: what had under 3 entries before it.
         let counts = Dictionary(grouping: entries.filter { $0.source != .plan && $0.createdAt <= since }, by: \.category).mapValues(\.count)
         let thin = Set(tree.nodes.filter { !seedIds.contains($0.id) && (counts[$0.id] ?? 0) < 3 }.map(\.id))
-        let recent = entries.filter { $0.createdAt > since && $0.source == .you && (thin.contains($0.category) || $0.category == CategoryTree.other) }
-        if recent.count >= 3 { return true }
-        return log.lastRun.map { now.timeIntervalSince($0) > 7 * 86400 } ?? false
+        let recent = entries.filter { $0.createdAt > since && $0.source == .you && !$0.filedByYou
+            && (thin.contains($0.category) || broad.contains($0.category)) }
+        // v1.7.6: one new title in Other or a broad node is enough, and anything new at all once a day.
+        if !recent.isEmpty { return true }
+        let anyNew = entries.contains { $0.createdAt > since && $0.source == .you && $0.repeats == nil }
+        return log.lastRun.map { now.timeIntervalSince($0) > (anyNew ? 86400 : 7 * 86400) } ?? false
+    }
+
+    /// Nodes that say little on their own: time sitting directly in them is worth filing somewhere more exact.
+    static let broad: Set<CategoryID> = [CategoryTree.other, CategoryTree.work, CategoryTree.free, CategoryTree.essentials,
+                                         CategoryTree.unproductive]
+
+    /// The model sometimes answers with a name or a path ("Work › Studying") instead of an id.
+    static func resolve(_ ref: CategoryID?, in tree: CategoryTree) -> CategoryID? {
+        guard let ref else { return nil }
+        if tree.node(ref) != nil { return ref }
+        let key = ref.plainKey
+        if let n = tree.nodes.first(where: { tree.pathText($0.id).plainKey == key }) { return n.id }
+        let named = tree.nodes.filter { $0.name.plainKey == key }
+        return named.count == 1 ? named[0].id : nil
     }
 
     public static func system() -> String {
@@ -78,7 +95,9 @@ public enum TaxonomyPass {
         - rename {id, name}: a clearer name ("Vball" → "Volleyball").
         - move {id, under}: a leaf in the wrong branch (Gaming under Work → Free Time).
         - create {name, under}: a parent that groups 3+ existing leaves (then move them).
-        - file {name, into}: a title sitting in Other (or clearly misfiled) belongs in an existing node; its time moves.
+        - file {name, into}: a title sitting in Other, directly in a broad node (Work, Free Time, Essentials, \
+        Unproductive) when a more exact node fits, or clearly misfiled, belongs in an existing node; its time moves.
+        Go through the recent titles every run and file each one that isn't where it belongs.
         Each with a short reason. Never touch nodes marked [yours] or [fixed], and keep the student's corrections true: a \
         title they moved somewhere stays there. Prefer fewer, clearer leaves; don't invent detail.
         Split only where the student would compare: study time per subject (Studying › Math, › English) matters; ways \
@@ -123,6 +142,14 @@ public enum TaxonomyPass {
         let other = Dictionary(grouping: mine.filter { $0.category == CategoryTree.other }, by: \.title).mapValues(\.count)
             .sorted { $0.value > $1.value }.prefix(15).map { "\"\($0.key)\" ×\($0.value)" }
         if !other.isEmpty { l.append("In Other (file them if they fit somewhere): " + other.joined(separator: ", ")) }
+        // v1.7.6: every recent title and where it's filed, so misfiled ones get moved, not only what's in Other.
+        let corrected = Set(rules.learned.filter(\.value.byYou).keys)
+        var seenTitles = Set<String>()
+        let recent = mine.filter { $0.createdAt > now.addingTimeInterval(-7 * 86400) && !$0.filedByYou && $0.source == .you }
+            .sorted { $0.start > $1.start }
+            .filter { !corrected.contains(CategoryRules.key($0.title)) && seenTitles.insert(CategoryRules.key($0.title)).inserted }
+            .prefix(40).map { "\"\($0.title)\" → \(tree.pathText($0.category))" }
+        if !recent.isEmpty { l.append("Recent titles and where they're filed: " + recent.joined(separator: "; ")) }
         if !rules.corrections.isEmpty {
             l.append("The student's corrections (keep them true): " + rules.corrections.suffix(30).map {
                 "\"\($0.title)\" → \(tree.pathText($0.to))"
@@ -131,7 +158,7 @@ public enum TaxonomyPass {
         return l.joined(separator: "\n")
     }
 
-    /// Applies what passes the rules (≤8, nothing of yours, no seed node moved or merged away, no correction undone,
+    /// Applies what passes the rules (≤12, nothing of yours, no seed node moved or merged away, no correction undone,
     /// depth ≤3, no time lost). Returns the run (nil if nothing applied) and why the rest were refused.
     public static func apply(_ ops: [TaxonomyOp], tree: inout CategoryTree, entries: inout [Entry], rules: inout CategoryRules,
                              now: Date) -> (run: TaxonomyRun?, refused: [String]) {
@@ -146,7 +173,11 @@ public enum TaxonomyPass {
             if corrected.contains(id) { return "a correction of yours points at \(n.name)" }
             return nil
         }
-        for op in ops.prefix(maxOps) {
+        for raw in ops.prefix(maxOps) {
+            var op = raw
+            if !["create"].contains(op.op) { op.id = resolve(op.id, in: tree) ?? op.id }
+            op.into = resolve(op.into, in: tree) ?? op.into
+            op.under = resolve(op.under, in: tree) ?? op.under
             switch op.op {
             case "merge":
                 guard let from = op.id, let into = op.into, tree.node(into) != nil, from != into else { refused.append("merge: bad ids"); continue }

@@ -86,7 +86,8 @@ public struct QuickStartTemplate: Hashable, Sendable {
     /// v1.5: one button per distinction worth comparing. Ways of getting somewhere are all Commute; study splits by
     /// subject (`QuickStarts.seedSubjects`), with Studying for the rest.
     public static let all: [QuickStartTemplate] = [
-        .init("Eating", CategoryTree.meals, "fork.knife", topics: ["Breakfast", "Lunch", "Dinner", "Snack"]),
+        .init("Food", CategoryTree.meals, "fork.knife", topics: ["Breakfast", "Lunch", "Dinner", "Snack"],
+              aliases: ["Eating", "Cooking", "Making food", "Preparing food"]),
         .init("Commute", CategoryTree.travel, "figure.walk", topics: ["To school", "Home"],
               aliases: ["Walking", "Walk", "Transport", "Bus", "Driving", "Biking"]),
         .init("Getting ready", CategoryTree.gettingReady, "tshirt"),
@@ -364,7 +365,8 @@ public enum Habits {
     static let window = 7, needed = 4, spread = 45
 
     /// Activities on ≥4 of the last 7 days, starting within ±45 minutes of their median. Timetable, calendar, sleep,
-    /// school and tasks aren't habits (they're already planned); neither is anything you made a series for.
+    /// school and tasks aren't habits (they're already planned); neither is anything you made a series for. v1.7.6: only
+    /// productive time is planned this way (free time and scrolling never are).
     public static func detect(_ entries: [Entry], tree: CategoryTree, now: Date, calendar cal: Calendar) -> [Habit] {
         let today = cal.startOfDay(for: now)
         guard let from = cal.date(byAdding: .day, value: -window, to: today) else { return [] }
@@ -372,7 +374,7 @@ public enum Habits {
         let past = entries.filter {
             $0.repeats == nil && ($0.source == .you || $0.source == .sensor) && $0.taskId == nil && $0.start >= from && $0.start < today
                 && $0.end != nil && !tree.isUnder($0.category, CategoryTree.sleep) && !tree.isUnder($0.category, CategoryTree.school)
-                && !tree.isUnder($0.category, CategoryTree.unproductive)
+                && tree.group($0.category) == .productive
         }
         var out: [Habit] = []
         for (k, es) in Dictionary(grouping: past, by: { CategoryRules.key($0.title) }) where !own.contains(k) {

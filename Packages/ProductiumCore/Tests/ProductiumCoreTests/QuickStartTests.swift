@@ -75,13 +75,15 @@ final class QuickStartTests: XCTestCase {
 
     func testHabitsFromFourOfSevenDaysGetAPlannedSlot() {
         var log = Fx.timetable
-        for d in [-6, -5, -3, -2, -1] { log.append(told("Shower", "essentials.shower", day: d, 21, 20 + d * -2, minutes: 15)) }
+        for d in [-6, -5, -3, -2, -1] { log.append(told("Shower", CategoryTree.extracurricular, day: d, 21, 20 + d * -2, minutes: 15)) }
         log.append(told("Gaming", CategoryTree.free, day: -6, 16))
         log.append(told("Gaming", CategoryTree.free, day: -4, 20))
         log.append(told("Gaming", CategoryTree.free, day: -2, 12))
         log.append(told("Gaming", CategoryTree.free, day: -1, 17))
+        for d in [-6, -5, -3, -2, -1] { log.append(told("TikTok", CategoryTree.scrolling, day: d, 22, 0)) }
+        for d in [-6, -5, -3, -2, -1] { log.append(told("Hanging out", CategoryTree.free, day: d, 16, 0)) }
         let habits = Habits.detect(log, tree: CategoryTree(), now: Fx.mon(12), calendar: cal)
-        XCTAssertEqual(habits.map(\.title), ["Shower"], "gaming is too scattered")
+        XCTAssertEqual(habits.map(\.title), ["Shower"], "gaming is too scattered; v1.7.6: free time and scrolling aren't planned")
         XCTAssertEqual(habits[0].minutes, 15)
         XCTAssertEqual(habits[0].start.hour, 21)
         var input = Fx.input(now: Fx.mon(12), items: [], entries: Fx.timetable)
@@ -91,12 +93,12 @@ final class QuickStartTests: XCTestCase {
         XCTAssertNotNil(shower)
         let entries = PlanEntries.from(plan, items: [], now: Fx.mon(12), calendar: cal)
         let e = entries.first { $0.title == "Shower" }
-        XCTAssertEqual(e?.category, "essentials.shower")
+        XCTAssertEqual(e?.category, CategoryTree.extracurricular)
         XCTAssertEqual(e?.note, Habits.note)
         XCTAssertTrue(Days.expand([e!], in: Days.dayInterval(Fx.mon(12), cal), now: Fx.mon(23, 59), calendar: cal)[0].assumed,
                       "a planned routine counts unless you say no")
         // A series of your own isn't a habit to plan again.
-        let mine = Entry(title: "Shower", start: Fx.mon(21, 30), end: Fx.mon(21, 45), category: "essentials.shower",
+        let mine = Entry(title: "Shower", start: Fx.mon(21, 30), end: Fx.mon(21, 45), category: CategoryTree.extracurricular,
                          repeats: .weekly(Set(1...7)), source: .you)
         XCTAssertTrue(Habits.detect(log + [mine], tree: CategoryTree(), now: Fx.mon(12), calendar: cal).isEmpty)
     }
@@ -109,7 +111,7 @@ final class QuickStartTests: XCTestCase {
         XCTAssertEqual(q.buttons.count, QuickStartTemplate.all.count)
         let r = q.ranked(entries: [], now: Fx.mon(9), calendar: cal)
         XCTAssertEqual(r.row.count, QuickStarts.gridSize)
-        XCTAssertEqual(r.row.prefix(3).map(\.title), ["Eating", "Commute", "Getting ready"])
+        XCTAssertEqual(r.row.prefix(3).map(\.title), ["Food", "Commute", "Getting ready"])
         XCTAssertFalse((r.row + r.more).contains { $0.title == "Gaming" || $0.title == "Nap" }, "unticked in onboarding")
         q.seedTemplates(at: Fx.mon(9))
         XCTAssertEqual(q.buttons.count, QuickStartTemplate.all.count, "seeding twice adds nothing; hidden stay hidden")
@@ -186,23 +188,23 @@ final class QuickStartTests: XCTestCase {
         var ds = st.dumpState
         let problems = st.changes.apply(run, [
             draft(.add(title: "Bus home", category: CategoryTree.travel, symbol: "bus")),
-            draft(.merge(from: "Lunch", into: "Eating")),
+            draft(.merge(from: "Lunch", into: "Food")),
             draft(.rename(from: "Piano", to: "Practice")),
             draft(.hide(title: "Gaming")),
-            draft(.hide(title: "Eating")),
+            draft(.hide(title: "Food")),
             draft(.add(title: "Space", category: "nope", symbol: nil)),
         ], to: &ds, now: now)
         st.dumpState = ds
         XCTAssertEqual(problems.count, 3, problems.joined(separator: "; "))
         XCTAssertTrue(problems.contains { $0.contains("Piano is yours") })
-        XCTAssertTrue(problems.contains { $0.contains("Eating") }, "merged in this run, so the same target twice or used")
+        XCTAssertTrue(problems.contains { $0.contains("Food") }, "merged in this run, so the same target twice or used")
         XCTAssertEqual(st.quickStarts.button(for: "Bus home")?.origin, .ai)
-        XCTAssertEqual(st.quickStarts.button(for: "Lunch")?.title, "Eating", "Lunch starts Eating now")
+        XCTAssertEqual(st.quickStarts.button(for: "Lunch")?.title, "Food", "Lunch starts Food now")
         XCTAssertEqual(st.quickStarts.buttons.first { $0.title == "Lunch" }?.removed, true)
         XCTAssertEqual(st.quickStarts.button(for: "Gaming")?.removed, true)
         XCTAssertEqual(st.quickStarts.button(for: "Piano")?.title, "Piano")
         XCTAssertEqual(st.changes.history.filter { $0.change.isGrid }.count, 3)
-        XCTAssertTrue(st.changes.history.contains { $0.title == "Merged Lunch into Eating" })
+        XCTAssertTrue(st.changes.history.contains { $0.title == "Merged Lunch into Food" })
 
         // Undo the merge from Changes.
         let merge = st.changes.history.first { $0.title.hasPrefix("Merged") }!
@@ -210,7 +212,7 @@ final class QuickStartTests: XCTestCase {
         XCTAssertTrue(st.changes.revert(merge.id, in: &ds, now: now))
         st.dumpState = ds
         XCTAssertEqual(st.quickStarts.buttons.first { $0.title == "Lunch" }?.removed, false)
-        XCTAssertTrue(st.quickStarts.button(for: "Eating")!.aliases.isEmpty)
+        XCTAssertFalse(st.quickStarts.button(for: "Food")!.aliases.contains("Lunch"))
         // A tile used in the last 30 days can't be hidden; a grid of 40 gets no more.
         XCTAssertNotNil(GridTidy.refusal(.hide(title: "Bus home"), grid: st.quickStarts, lastUse: st.quickStarts.lastUse(st.entries),
                                          tree: st.categories, now: now))
