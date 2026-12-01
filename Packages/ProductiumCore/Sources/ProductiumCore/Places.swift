@@ -31,7 +31,7 @@ public enum PlaceTime {
     /// open counts up to `now`.
     public static func awayMinutes(visits: [PlaceVisit], home: SavedPlace?, now: Date, calendar cal: Calendar) -> [Date: Int] {
         var out: [Date: Double] = [:]
-        for v in visits {
+        for v in LocationTrace.bounded(visits, now: now) {
             if let h = home, distance(v.latitude, v.longitude, h.latitude, h.longitude) < max(100, h.radius) { continue }
             let end = min(v.departure ?? now, now)
             var day = cal.startOfDay(for: v.arrival)
@@ -76,6 +76,24 @@ public struct LocationTrace: Codable, Hashable, Sendable {
     public init() {}
 
     public static let keepDays = 180.0
+
+    public static func bounded(_ visits: [PlaceVisit], points: [TracePoint] = [], book: PlaceBook = PlaceBook(),
+                               now: Date) -> [PlaceVisit] {
+        let sorted = visits.sorted { $0.arrival < $1.arrival }
+        let fixes = points.filter { $0.accuracy >= 0 && $0.accuracy <= 200 }.sorted { $0.at < $1.at }
+        return sorted.enumerated().map { i, visit in
+            guard visit.departure == nil else { return visit }
+            var v = visit
+            let next = i + 1 < sorted.count ? sorted[i + 1].arrival : nil
+            let radius = book.place(for: v)?.radius ?? PlaceBook.clusterMeters
+            let outside = fixes.first { p in
+                p.at > v.arrival && p.at < min(next ?? now, now)
+                    && PlaceSuggester.meters(v.latitude, v.longitude, p.latitude, p.longitude) > radius + p.accuracy
+            }
+            v.departure = outside?.at ?? next
+            return v
+        }
+    }
 
     /// A visit arrives twice from iOS (arrival, then with its departure): the second replaces the first.
     public mutating func add(_ v: PlaceVisit) {
@@ -249,17 +267,37 @@ extension EntryBuilder {
     /// E3: each one-off entry gets the place of the visit that covers most of it (a running one: the open visit).
     /// Entries with a place already keep it. Returns how many were set.
     @discardableResult
-    public static func places(_ entries: inout [Entry], visits: [PlaceVisit], book: PlaceBook, since: Date, now: Date) -> Int {
+    public static func places(_ entries: inout [Entry], visits: [PlaceVisit], book: PlaceBook, since: Date, now: Date,
+                              points: [TracePoint] = [], home: SavedPlace? = nil, tree: CategoryTree = CategoryTree(),
+                              calendar cal: Calendar = .current) -> Int {
         var n = 0
-        let vs = visits.filter { ($0.departure ?? now) > since }
-        for i in entries.indices where entries[i].placeId == nil && entries[i].repeats == nil && entries[i].source != .plan
+        let vs = LocationTrace.bounded(visits, points: points, book: book, now: now).compactMap { v -> (PlaceVisit, Place)? in
+            guard (v.departure ?? now) > since, let p = book.place(for: v) else { return nil }
+            return (v, p)
+        }
+        let homePlace = home.flatMap { book.place(at: $0.latitude, $0.longitude) }
+            ?? book.places.first { $0.title.plainKey == "home" }
+        let homeFixes = homePlace.map { p in
+            points.filter { $0.accuracy >= 0 && $0.accuracy <= 200 &&
+                PlaceSuggester.meters(p.latitude, p.longitude, $0.latitude, $0.longitude) <= p.radius }.map(\.at)
+        } ?? []
+        for i in entries.indices where entries[i].repeats == nil && entries[i].source != .plan
             && (entries[i].end ?? now) > since {
             let s = entries[i].start, e = entries[i].end ?? now
             guard e > s else { continue }
             var best: (Place, TimeInterval)?
-            for v in vs {
+            let overnight = tree.isUnder(entries[i].category, CategoryTree.sleep)
+                || !cal.isDate(s, inSameDayAs: e)
+            if overnight, let homePlace,
+               homeFixes.contains(where: { s <= $0 && $0 < e })
+                    || vs.contains(where: { v, p in p.id == homePlace.id && v.arrival < e && (v.departure ?? now) > s }) {
+                if entries[i].placeId != homePlace.id { entries[i].placeId = homePlace.id; n += 1 }
+                continue
+            }
+            guard entries[i].placeId == nil else { continue }
+            for (v, p) in vs {
                 let o = min(e, v.departure ?? now).timeIntervalSince(max(s, v.arrival))
-                guard o > 0, let p = book.place(for: v) else { continue }
+                guard o > 0 else { continue }
                 if best == nil || o > best!.1 { best = (p, o) }
             }
             if let b = best, b.1 >= e.timeIntervalSince(s) * 0.5 {
@@ -268,6 +306,29 @@ extension EntryBuilder {
             }
         }
         return n
+    }
+
+    static func repairPlaces(_ entries: inout [Entry], trace: LocationTrace, book: PlaceBook, home: SavedPlace?,
+                             tree: CategoryTree, now: Date) {
+        let bounded = LocationTrace.bounded(trace.visits, points: trace.points, book: book, now: now)
+        let evidence = bounded.compactMap { v in book.place(for: v).map { (v, $0.id) } }
+        let stale = trace.visits.filter { $0.departure == nil }.compactMap { v -> (PlaceVisit, UUID)? in
+            guard let fixed = bounded.first(where: { $0.arrival == v.arrival }), (fixed.departure ?? now) < now,
+                  let p = book.place(for: v) else { return nil }
+            return (v, p.id)
+        }
+        for i in entries.indices {
+            let e = entries[i]
+            guard let id = e.placeId, let end = e.end, end > e.start,
+                  stale.contains(where: { $0.1 == id && $0.0.arrival < end }) else { continue }
+            let half = end.timeIntervalSince(e.start) / 2
+            guard !evidence.contains(where: { v, p in
+                p == id && min(end, v.departure ?? now).timeIntervalSince(max(e.start, v.arrival)) >= half
+            }) else { continue }
+            entries[i].placeId = nil
+        }
+        places(&entries, visits: trace.visits, book: book, since: .distantPast, now: now,
+               points: trace.points, home: home, tree: tree)
     }
 }
 
@@ -286,7 +347,7 @@ public struct WhereRow: Hashable, Identifiable, Sendable {
 public enum Where {
     public static func rows(visits: [PlaceVisit], book: PlaceBook, entries: [Entry], range: DateInterval, now: Date) -> [WhereRow] {
         var minutes: [UUID: Double] = [:]
-        for v in visits {
+        for v in LocationTrace.bounded(visits, book: book, now: now) {
             guard let p = book.place(for: v) else { continue }
             let s = max(v.arrival, range.start), e = min(v.departure ?? now, range.end, now)
             if e > s { minutes[p.id, default: 0] += e.timeIntervalSince(s) / 60 }

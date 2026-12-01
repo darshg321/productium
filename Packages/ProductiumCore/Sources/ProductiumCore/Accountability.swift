@@ -37,6 +37,8 @@ struct DayAccountFacts {
     let account: DayAccount
     let wakingMinutes: Int
     let untrackedMinutes: Int
+    let workMinutes: Int
+    let limitMinutes: Int
 
     init(_ day: Date, asked: [UUID: Int], entries: [Entry], items: [WorkItem], tree: CategoryTree,
          now: Date, book: DayRuleBook, calendar cal: Calendar) {
@@ -45,6 +47,18 @@ struct DayAccountFacts {
         account = Accountability.account(day, asked: asked, slices: slices, items: items, now: now, calendar: cal)
         wakingMinutes = slices.filter { $0.entry == nil || !tree.isUnder($0.category, CategoryTree.sleep) }.reduce(0) { $0 + $1.minutes }
         untrackedMinutes = slices.filter { $0.entry == nil }.reduce(0) { $0 + $1.minutes }
+        var work = 0.0, limited = 0
+        for slice in slices {
+            guard let entry = slice.entry else { continue }
+            if entry.taskId != nil || (tree.group(slice.category) == .productive && entry.source != .calendar && entry.source != .plan && !entry.assumed) {
+                work += Double(slice.minutes) * TimeLog.focusWeight(entry.entry.focus)
+            }
+            if tree.group(slice.category) == .unproductive || ["socialmedia", "scrolling"].contains(entry.title.plainKey) {
+                limited += slice.minutes
+            }
+        }
+        workMinutes = Int(work.rounded())
+        limitMinutes = limited
     }
 }
 
@@ -109,9 +123,9 @@ public enum Accountability {
 /// always clear what moved it; Review compares it with your usual (G.0a).
 ///
 /// - Tracked (30): waking minutes accounted for (assumed time counts; Untracked doesn't).
-/// - Work (40): task minutes done vs what the day asked for (any order). Nothing asked: full marks.
-/// - Deadlines (30): tasks due that day done by their due. None due: full marks.
-/// - Scrolling: minus 1 for every 6 minutes, at most minus 30.
+/// - Work (40): productive time vs the plan's ask or the daily target.
+/// - Deadlines (30): tasks due that day done by their due. None due: neutral.
+/// - Scrolling: reaches the maximum penalty at twice the Limit ring's target.
 /// - On plan (up to +5): the share of task work done inside that task's planned sessions (the score stays ≤ 100).
 public struct DayScore: Hashable, Sendable {
     public var wakingMinutes: Int
@@ -124,24 +138,37 @@ public struct DayScore: Hashable, Sendable {
     public var onPlanMinutes = 0
 
     public static let trackedPoints = 30.0, workPoints = 40.0, deadlinePoints = 30.0, onPlanPoints = 5.0
-    public static let scrollingMinutesPerPoint = 6.0, maxScrollingPenalty = 30.0
+    public static let maxScrollingPenalty = 30.0
+    public var limitGoal = DayRings.defaultLimit
+    var taskWorkMinutes: Int?
 
-    public var tracked: Double { Self.trackedPoints * (wakingMinutes == 0 ? 1 : Double(wakingMinutes - untrackedMinutes) / Double(wakingMinutes)) }
-    public var work: Double { Self.workPoints * (askedMinutes == 0 ? 1 : min(1, Double(workMinutes) / Double(askedMinutes))) }
-    public var deadlines: Double { Self.deadlinePoints * (deadlinesDue == 0 ? 1 : Double(deadlinesMet) / Double(deadlinesDue)) }
-    public var scrolling: Double { -min(Self.maxScrollingPenalty, Double(scrollingMinutes) / Self.scrollingMinutesPerPoint) }
-    public var onPlan: Double { workMinutes == 0 ? 0 : Self.onPlanPoints * min(1, Double(onPlanMinutes) / Double(workMinutes)) }
+    public var tracked: Double { Self.trackedPoints * (wakingMinutes == 0 ? 0 : Double(wakingMinutes - untrackedMinutes) / Double(wakingMinutes)) }
+    public var work: Double { Self.workPoints * min(1, Double(workMinutes) / Double(max(1, askedMinutes))) }
+    public var deadlines: Double { Self.deadlinePoints * (deadlinesDue == 0 ? 0.5 : Double(deadlinesMet) / Double(deadlinesDue)) }
+    public var scrolling: Double { -min(Self.maxScrollingPenalty, Self.maxScrollingPenalty * Double(scrollingMinutes) / (2 * Double(max(1, limitGoal)))) }
+    public var onPlan: Double {
+        let total = taskWorkMinutes ?? workMinutes
+        return total == 0 ? 0 : Self.onPlanPoints * min(1, Double(onPlanMinutes) / Double(total))
+    }
     public var score: Int { Int(max(0, min(100, tracked + work + deadlines + scrolling + onPlan)).rounded()) }
 
     public static func make(_ day: Date, asked: [UUID: Int], entries: [Entry], items: [WorkItem], tree: CategoryTree,
-                            now: Date, book: DayRuleBook = DayRuleBook(), calendar cal: Calendar) -> DayScore {
+                            now: Date, book: DayRuleBook = DayRuleBook(), workTarget: Int = 60,
+                            limit: Int = DayRings.defaultLimit, calendar cal: Calendar) -> DayScore {
         let day = DayAccountFacts(day, asked: asked, entries: entries, items: items, tree: tree, now: now, book: book, calendar: cal)
         let acct = day.account
-        let scrolling = day.slices.filter { $0.entry.map { tree.isUnder($0.category, CategoryTree.scrolling) } ?? false }.reduce(0) { $0 + $1.minutes }
-        return DayScore(wakingMinutes: day.wakingMinutes, untrackedMinutes: day.untrackedMinutes, workMinutes: acct.did,
-                        askedMinutes: acct.asked, deadlinesDue: acct.deadlinesMet.count + acct.deadlinesMissed.count,
-                        deadlinesMet: acct.deadlinesMet.count, scrollingMinutes: scrolling,
-                        onPlanMinutes: onPlan(day.slices, entries: entries))
+        return DayScore(wakingMinutes: day.wakingMinutes, untrackedMinutes: day.untrackedMinutes, workMinutes: day.workMinutes,
+                        askedMinutes: acct.asked > 0 ? acct.asked : max(1, workTarget),
+                        deadlinesDue: acct.deadlinesMet.count + acct.deadlinesMissed.count,
+                        deadlinesMet: acct.deadlinesMet.count, scrollingMinutes: day.limitMinutes,
+                        onPlanMinutes: onPlan(day.slices, entries: entries), limitGoal: limit, taskWorkMinutes: acct.did)
+    }
+
+    public static func make(_ day: Date, state: AppState, now: Date, calendar cal: Calendar) -> DayScore {
+        make(day, asked: Accountability.asked(on: day, state: state, calendar: cal), entries: state.entries,
+             items: state.items, tree: state.categories, now: now, book: state.dayRules,
+             workTarget: state.prefs.dailyWorkTarget ?? 60,
+             limit: DayRings.limit(goals: state.goals, taper: state.taper, tree: state.categories), calendar: cal)
     }
 
     /// Task minutes tracked inside a planned session of the same task (set ahead by the planner or by you).

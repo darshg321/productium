@@ -48,6 +48,9 @@ public enum Migrations {
                 state.taxonomy.runs[i].remapped[id] = CategoryTree.free
             }
         }
+    }, Step(from: 9) { state, now in
+        EntryBuilder.repairPlaces(&state.entries, trace: state.trace, book: state.placeBook,
+                                  home: state.places.first { $0.id == "home" }, tree: state.categories, now: now)
     }]
 
     /// The schema stored data was written with (0: unreadable), read without decoding the rest.

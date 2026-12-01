@@ -62,17 +62,19 @@ public enum TimeLog {
 
     /// Stopped this soon after starting, it was a mis-tap: the entry goes instead of leaving a 0-minute stretch.
     public static let mistapSeconds: TimeInterval = 3 * 60
+    static let taskDoneSeconds: TimeInterval = 60
 
     /// Ends the running entry at `at`. One that would end before it began, or under three minutes after, is removed.
     @discardableResult
-    public static func stop(at: Date, entries: inout [Entry], calendar cal: Calendar) -> LogReceipt {
+    public static func stop(at: Date, entries: inout [Entry], calendar cal: Calendar,
+                            minimumDuration: TimeInterval = mistapSeconds) -> LogReceipt {
         var r = LogReceipt()
         for i in entries.indices.reversed() where entries[i].isRunning {
             if at <= entries[i].start {
                 r.removed.append(entries[i])
                 r.lines.append("Removed \(entries[i].title) (it hadn't started yet)")
                 entries.remove(at: i)
-            } else if at.timeIntervalSince(entries[i].start) < mistapSeconds && entries[i].source == .you {
+            } else if at.timeIntervalSince(entries[i].start) < minimumDuration && entries[i].source == .you {
                 r.removed.append(entries[i])
                 r.lines.append("Cancelled \(entries[i].title)")
                 entries.remove(at: i)
@@ -88,7 +90,8 @@ public enum TimeLog {
     /// Adds an entry. One of yours trims the one-offs of yours it overlaps (newer wins); others are stored as
     /// they are. A running entry covers `start…now`: what overlaps that ends at its start, and nothing later is cut.
     @discardableResult
-    public static func insert(_ new: Entry, now: Date? = nil, entries: inout [Entry], calendar cal: Calendar) -> LogReceipt {
+    public static func insert(_ entry: Entry, now: Date? = nil, entries: inout [Entry], calendar cal: Calendar) -> LogReceipt {
+        let new = endingSleepBeforeNextLog(entry, entries: entries, now: now ?? Date(), calendar: cal)
         var r = LogReceipt()
         if new.source == .you && new.repeats == nil {
             let ns = new.start, ne = new.end ?? max(now ?? ns, ns.addingTimeInterval(1))
@@ -99,7 +102,14 @@ public enum TimeLog {
                 guard xs < ne && ns < xe else { out.append(x); continue }
                 var parts: [Entry] = []
                 if xs < ns { var a = x; a.end = ns; parts.append(a) }
-                if xe > ne && new.end != nil { var b = x; b.start = ne; if !parts.isEmpty { b.id = UUID() }; parts.append(b) }
+                let woke = x.category == CategoryTree.sleep && new.category != CategoryTree.sleep && xs < ns
+                    && xe <= (now ?? Date()) && isLogged(x, calendar: cal) && isLogged(new, calendar: cal)
+                if xe > ne && new.end != nil && !woke {
+                    var b = x
+                    b.start = ne
+                    if !parts.isEmpty { b.id = UUID() }
+                    parts.append(b)
+                }
                 parts.removeAll { ($0.end ?? .distantFuture).timeIntervalSince($0.start) < mistapSeconds }
                 if !parts.isEmpty && !parts.contains(where: { $0.id == x.id }) { parts[0].id = x.id }
                 if parts.isEmpty {
@@ -117,6 +127,25 @@ public enum TimeLog {
         entries.append(new)
         r.added.append(new.id)
         return r
+    }
+
+    static func endingSleepBeforeNextLog(_ entry: Entry, entries: [Entry], now: Date, calendar cal: Calendar) -> Entry {
+        guard entry.source == .you, entry.repeats == nil, entry.category == CategoryTree.sleep,
+              let end = entry.end, end <= now else { return entry }
+        let next = entries.filter {
+            $0.id != entry.id && $0.source == .you && $0.repeats == nil && $0.category != CategoryTree.sleep
+                && $0.start > entry.start && $0.start < end
+                && isLogged($0, calendar: cal)
+        }.map(\.start).min()
+        guard let next else { return entry }
+        var shortened = entry
+        shortened.end = next
+        return shortened
+    }
+
+    private static func isLogged(_ e: Entry, calendar cal: Calendar) -> Bool {
+        let mark = e.marks.isEmpty ? nil : e.marks[DayKeys.key(e.start, cal)]
+        return mark != .skipped && (mark == .confirmed || e.isRunning || e.createdAt >= e.start.addingTimeInterval(-60))
     }
 
     /// Splits a one-off entry in two at `at`. Returns the id of the second part.

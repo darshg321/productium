@@ -190,8 +190,7 @@ final class TimeLogTests: XCTestCase {
         XCTAssertEqual(s.workMinutes, 60)
         XCTAssertEqual(s.deadlinesMet, 1)
         XCTAssertEqual(s.scrollingMinutes, 60)
-        // 30 × 9/15 + 40 × 60/90 + 30 − 10 = 18 + 26.7 + 30 − 10
-        XCTAssertEqual(s.score, 65)
+        XCTAssertEqual(s.score, 60)
     }
 
     func testSwipeConfirmsAMorning() {

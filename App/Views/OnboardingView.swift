@@ -31,7 +31,8 @@ struct OnboardingView: View {
     }
 
     private var pages: [Page] {
-        updating ? [.welcome, .scrolling] : Page.allCases
+        if updating { return [.welcome, .scrolling] }
+        return Page.allCases.filter { $0 != .sleep || (studentType == "High school" && hasTimetable) }
     }
 
     var body: some View {
@@ -95,17 +96,11 @@ struct OnboardingView: View {
     }
 
     private func advance() {
-        if page == .week, !hasTimetable {
-            model.state.prefs.schoolDays = []
-            model.state.prefs.assumeRoutines = false
-            model.state.prefs.wakeAlarms = false
-            model.state.prefs.prompts[.wake] = .off
-        }
         if page == pages.last, updating {
             model.setScrollingApps(scrollApps)
             model.finishSetup()
         } else if page == pages.last {
-            model.seedGrid(skipping: unticked)
+            model.seedGrid(skipping: unticked, schoolDefaults: studentType == "High school" && hasTimetable)
             model.setScrollingApps(scrollApps)
             model.state.onboarded = true
             model.finishSetup()
@@ -234,8 +229,13 @@ struct OnboardingView: View {
                 ForEach(["High school", "University", "Other"], id: \.self) { Text($0) }
             }
             .pickerStyle(.segmented)
-            .onChange(of: studentType) { _, type in hasTimetable = type == "High school" }
+            .onChange(of: studentType) { _, type in
+                hasTimetable = type == "High school"
+                model.state.prefs.sleepNeedMinutes = type == "High school" ? 540 : 480
+                applySchoolDefaults()
+            }
             Toggle("I Have a Timetable", isOn: $hasTimetable)
+                .onChange(of: hasTimetable) { _, _ in applySchoolDefaults() }
             Text(hasTimetable
                  ? "Tell Productium your class times, or attach a screenshot of your timetable."
                  : "Without a timetable, Productium plans around what you log instead of assuming school hours.")
@@ -260,6 +260,15 @@ struct OnboardingView: View {
                 Text("Anything wrong? Just write the correction in the box.").font(.footnote).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func applySchoolDefaults() {
+        let highSchool = studentType == "High school" && hasTimetable
+        model.state.prefs.schoolDays = highSchool ? [2, 3, 4, 5, 6] : []
+        model.state.prefs.autoWake = highSchool
+        model.state.prefs.assumeRoutines = highSchool
+        model.state.prefs.wakeAlarms = highSchool
+        model.state.prefs.prompts[.wake] = highSchool ? PromptSettings()[.wake] : .off
     }
 
     private var sleep: some View {
@@ -337,7 +346,7 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 8) {
                 step(1, "Shortcuts → Automation → + → App.")
                 step(2, "Choose: tick your scrolling apps. Is Opened on, Is Closed off.")
-                step(3, "Run Immediately → Next → Create New Shortcut → Pause Before Scrolling. Done.")
+                step(3, "Run Immediately → Next → Create New Shortcut → Pause Before Scrolling → Kind: Scrolling. Done.")
                 step(4, "Make another with Is Closed on and App Closed (Kind: Scrolling).")
                 step(5, "Do the same for messaging apps with App Opened and App Closed (Kind: Messaging).")
             }

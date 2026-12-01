@@ -209,7 +209,7 @@ struct Recipe: Identifiable {
                     "Tap **Choose**, tick every app you lose time in (you can pick several), then tap **Done**.",
                     "Leave **Is Opened** ticked and untick **Is Closed**.",
                     runNow, blank,
-                    "Search for **Pause Before Scrolling** (under Productium) and tap it. Tap **Done**.",
+                    "Search for **Pause Before Scrolling** (under Productium), set **Kind: Scrolling**, then tap **Done**.",
                 ], note: "The action brings Productium forward only when a pause is due, and stays out of the way during the 10 minutes after “Go back anyway”. If iOS asks whether Productium may open, allow it once."),
                 Part(title: "iOS 17 and 18: three actions", steps: [
                     "Make the same automation as above, up to tapping **Create New Shortcut** (skip adding Pause Before Scrolling).",

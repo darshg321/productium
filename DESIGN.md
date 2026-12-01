@@ -112,8 +112,8 @@ every exhaustive `switch` in `App/Views/Theme.swift` and core.
 
 ## 2. Data model (`AppState`, one Codable struct, persisted as `state.json` in Application Support)
 
-`AppState.schema = 8` (v1.6, the baseline). `AppState.init(from:)` decodes leniently, then `Migrations.upgrade` runs
-one step per later bump (none yet; state.json, restores and backups all go through it). Below 8 throws `BeforeBaseline`:
+`AppState.schema = 10` (v1.7.5; 8 is the v1.6 baseline). `AppState.init(from:)` decodes leniently, then
+`Migrations.upgrade` runs one step per bump. State, restores and backups all go through it. Below 8 throws `BeforeBaseline`:
 a restore says "This backup is from before 1.6", and a 1.5 state.json is moved to `state-pre-1.6.json` at launch
 (onboarding says so). `MigrationTests` decode `Tests/…/Fixtures/state-1.6.json` (the `history` scenario; rewrite it
 with `WRITE_FIXTURE=<path> swift test --filter MigrationTests/testWriteFixture` only at a schema bump) and check every
@@ -147,8 +147,10 @@ field survives. Main parts:
   task). Days before it keep Health and Screen Time (sleep and screenshots compare fine) but have no log: day scores,
   usuals, the week chart, the recap, goals' days met, the leaderboard and Where Your Time Went skip them
   (`AppModel.isTracked`, `trackedScore`).
-- Outside state: `about-me.md`, `ai-calls.json`, `UserDefaults` (scroll log, `alarms.ledger`, charger times, the
-  Reminders list id, the last screenshot seen), `drafts/` images, Keychain (API key, never exported).
+- Outside state: `about-me.md`, `ai-calls.json` (older AI diagnostics) and `ai-calls/` (one file per new request).
+  Requests load only for the diagnostic UI or an export. Ring and Review memo keys keep revisions, not old copies of
+  the log; memory warnings release transient UI caches. Also outside state: `UserDefaults` (scroll log, alarms, etc.),
+  `drafts/` images and Keychain (API key, never exported).
 - Gone in v1.2 (do not reintroduce): commitments, one-offs, events, exceptions, situations, markers, outcomes, the
   focus session, gap notes and `GapLog`, stored routines (read from the log by `Routine.fromLog`), `AlarmRule`,
   flashcards, reads.
@@ -254,7 +256,7 @@ when you tracked the same thing yourself (same category, any Travel counts as th
 A stop under a minute after a start removes the entry ("Cancelled", a mis-tap). Work you finish (≥10 min, a task or
 under Work, that happened: not skipped or a session placed ahead) asks how focused you were (v1.6: Unfocused · Focused →
 `Entry.focus` 1–2, 0 = skipped; `TimeLog.unratedWork`, `focusMinutes`; Review → Focused Work). Unfocused minutes count
-half in the Work ring and `DayScore` (`TimeLog.focusWeight`, in `Accountability.account`); Tracked time is unchanged. v1.7.3: a day's earlier ask for a task
+half in the Work ring and `DayScore` (`TimeLog.focusWeight`); Tracked time is unchanged. v1.7.3: a day's earlier ask for a task
 is capped at the task's whole corrected estimate, so shortening a task lowers the Work ring's goal. Stopped from outside the app (Live Activity, a notification) it asks by
 notification instead (`FOCUS_RATING`, `askFocusIfAway`). `TimeLog.focusStats` (focused share by part of day, 14 days)
 feeds the insight pass ("Focus ratings") and How You Work.
@@ -270,10 +272,17 @@ calendar, the planned Sleep) as planned, the rest Untracked. `ForecastVerdict` n
 have a direction (productive and at-least goals up; unproductive, at-most goals and Untracked down; free time and
 essentials neither; Untracked never offsets a worse category). `DayScore` = tracked 30 + work 40 + deadlines 30 −
 scrolling + on plan (v1.7.3, up to 5: the share of task work done inside that task's planned sessions; capped at 100),
-always shown with its parts and your usual day.
+always shown with its parts and your usual day. If no deadline was due, its part contributes 15 points.
+The penalty grows with the same minutes and target as the Limit ring and caps at −30 at twice that target.
+Productive work includes category time without a task; the Work target is the plan's ask or Study Settings'
+daily target (60 min by default). Score, rings, Review and the leaderboard use the same resolved log.
+
+`Days.expand` hides planned Sleep replaced by a measured or confirmed night and assumed routines overlapping it.
+A confirmed night ends before the next activity logged, and a user log cuts overlapping sensor Scrolling, not
+the reverse. The Inbox can also apply `schedule.tidy` to remove duplicate plan blocks and trim sensor entries.
 
 v1.3 D: `DayRings` are three goals that close, drawn like Activity's rings (Work red, Tracked green, Limit cyan; thick,
-nearly touching, shaded arcs): Work (task minutes vs `Accountability.asked`), Tracked
+nearly touching, shaded arcs): Work (focus-weighted productive minutes vs the target), Tracked
 (share of waking time that's an entry; closes with ≤5 min missing) and Limit (unproductive minutes vs a daily at-most
 goal, else the taper's limit, else 60; good when not closed). Same numbers as `DayScore`. `DayRings.usual` is the
 median of the last 4 days of the same kind; `DayCompare` gives Review → Day's "Studying +40 min, Scrolling −25 min"
@@ -297,7 +306,8 @@ and the best / hardest hour.
   never asks "What are you doing?" in class. A kind shows only when its
   severity is Live Activity. The app mirrors it into `NowAttributes` (Shared) and the widget draws it; buttons are
   `NowActionIntent(action:)` run in the app (`AppModel.nowAction`). Synced after every replan and on going inactive;
-  renewed after 7 h in the foreground (iOS ends it at 8).
+  updated in the background only when an activity exists. Starts and renewals happen when active; a failed start
+  is retried when the scene next becomes active. iOS ends it at 8 h.
 - v1.6: Pause (`PausedSession`, `AppState.paused`: the entry ends at the pause; Resume starts it again with the time
   left; Stop clears it; nothing about it is sent while paused) on the running row, the Live Activity and the running /
   session-end notifications. The session card shows "45 of 80 min", Pause · +15 · Done · Stop (icons when 4). Up Next
@@ -339,13 +349,15 @@ on school mornings) + bedtime / leave / missed start; the reconciler diffs with 
   ("shower"), "today is a day 2"; titles never keep time words and no button is made from one; certain or pass, no
   network), then Sonnet inside a background task. C4: the reply follows the receipt (`BoxReceipt.honest`): when nothing
   asked for worked it says so, and failures are added to a partial success. A reply from a notification always gets a quiet receipt; unsent ones retry on launch and refresh. Sending a
-  failed reply's text again reuses its outbox item (v1.7.3), so it isn't applied twice.
+  failed reply's text again reuses its outbox item. Pending replies stay in the Inbox until applied or deleted.
+  A shared Claude subscription limit defers network sends until its reported reset; simple logs still run locally.
 - Sonnet: `BoxPrompt.system()` (fixed, < 6,900 characters, cached), `BoxContext.make` (Settings, About Me, the
   running entry, the series, yesterday … +7 days with refs and flags, open tasks, track record, goals, places, rules,
-  the category tree), forced tool `BoxSchema.result` (`ops`, `reply`, `gap`, `queries`, `facts`), lenient
+  the category tree and recent streak days with untracked minutes), forced tool `BoxSchema.result` (`ops`, `reply`, `gap`, `queries`, `facts`), lenient
   `BoxResult.read`. Later turns send a context delta (`ConversationPolicy`).
-- Ops: nouns entry, task, rule, setting, mood, screen_time, goal, place, category; verbs add, change, remove, start,
-  stop, skip, confirm, done, drop. Refs `e…`, `e…@day`, `t…`, `u…`, `g…`, `p…`, category ids. Editing a planned block
+- Ops include `quick_start.add`, `category.move` (also files same-title logs), `schedule.tidy`, and subtasks on
+  `task.add` / `task.change`. The box can change `assumeRoutines` or `planSleep` after approval. Cancelling a task
+  session in its first minute leaves the task open. Refs `e…`, `e…@day`, `t…`, `u…`, `g…`, `p…`, category ids. Editing a planned block
   makes it yours; one in the future is still a planned session (`DayEntry.isPlannedSession`) until it's tracked. v1.6:
   `entry.start` named like an open task starts the task (`TaskMatch`: stems, typos); `task.add` that repeats an open
   task due the same day is added to it (`TaskMatch.twin`, "Added to Data Test"; v1.7.3: not when under 2/3 of the words
@@ -395,7 +407,8 @@ on school mornings) + bedtime / leave / missed start; the reconciler diffs with 
   Games, Messaging, or no entry for Other Apps. Older sessions without a kind count as scrolling when they were
   (`countsAs`). Settings → Screen Time lists the automations and, per kind, when it last opened and closed
   (`lastHeard`). The old "Opened an App" still logs a typed name; a run without one is remembered (`appLiteralSeen`)
-  and the setup problem / Settings say to delete it. E3: OCR rows that are a stray time or symbol aren't apps
+  and Settings says to delete it. If legacy actions arrive without any category action in the last 24 h, Setup
+  Problems links to the new guide. A pause with no kind still records Scrolling. E3: OCR rows that are a stray time or symbol aren't apps
   (`ScreenOCR.isAppName`); a reading whose apps add up to over 24 h is refused. `EntryBuilder.apps` writes sessions as
   `sensor` entries (assumed until confirmed; anything told wins) on every open / close / stop intent and on
   foreground. `screenDays` gives each finished day its apps and kinds (a total once a non-scrolling kind is logged);
@@ -412,13 +425,15 @@ on school mornings) + bedtime / leave / missed start; the reconciler diffs with 
   `CLBackgroundActivitySession` while an entry runs, coarse points ≤1 per 5 min into `LocationTrace`, reverse geocoding
   to name new places (a landmark iOS knows there, else the street address; never the nearest business). `PlaceBook.cluster`
   (150 m, centre = mean of its visits); names: yours > what you logged there (≥3, ≥60%) > the address. Settings → Places
-  lists every place with where its name came from; tap to rename. `EntryBuilder.places` gives each one-off entry the place of the visit covering most of it.
+  lists every place with where its name came from; tap to rename. Open visits are bounded by the next arrival or
+  a reliable trace point outside their radius. `EntryBuilder.places` uses the most overlap, but Home evidence
+  wins for Sleep or overnight entries. The v1.7.5 migration repairs assignments based on stale open visits.
 - `Signals.make`: visits, motion spans, pedometer counts per walk, pickups, the charger, alarm stops (the alarm's Stop
   runs `AlarmStoppedIntent`), workouts, Health nights. `InferenceEngine.run`: plan vs reality ("You're at home, but
   school's on until 3. What happened?" Sick · No school today · Skipped), left early, missing the usual, walks
   (cadence → band), drives, wake (first of alarm stop, Health, first pickup, unplug, first movement), arrival (a place
   where one activity dominates), workouts. Bands: ≥0.8 logs itself as `sensor` time, ≥0.5 asks (one at a time,
-  contradictions first; a Home card and a notification with one-tap answers + text), else a hint.
+  contradictions first; a Home card and a notification with one-tap answers + one text reply), else a hint.
   `InferenceLearner`: 5 yeses move a kind up a band, 3 noes down. Answers go through the box's applier and the
   Weekly Note.
 
@@ -491,7 +506,8 @@ gets the certificate and routes:
   claude-server client can use the address. claude-server itself is general: it binds to localhost, is on the tailnet
   only (`tailscale serve`, Funnel off) and knows nothing about Productium. Keys still authenticate everything and their
   limits apply: requests per minute / day and tokens per day / 7 days (`keys add|set … --tokens N --tokens-week N`;
-  input incl. cache writes + output, cache reads free; 0 = none).
+  0 = none). `CLAUDE_SERVER_DEFAULT_TOKENS_5H` and per-key `--tokens-5h` add a rolling five-hour output-token cap.
+  It is a local proxy for subscription usage, not a reservation of Anthropic capacity.
 - anything else → the install page (`/var/www/productium`, re-signed by `/opt/productium-ota`).
 
 `server/deploy/install.sh` (root, idempotent) installs the code to `/opt/productium-server` with its own venv and the
@@ -501,9 +517,10 @@ the Caddy site in place, validates and reloads Caddy (keeping the old site if th
 
 ## 10. Build, CI, release, install
 
-- `core-tests` (Linux `swift:6.2-noble`, `swift test` in the package) and `ios-compile` (macOS, XcodeGen,
-  unsigned simulator build) run on every push/PR and on manual dispatch.
-- `ios-free-ipa` runs after both checks pass. On **main**, it releases only when `App/`, `Shared/`, `Packages/`,
+- `core-tests` runs on Linux. On a release or dev-build run its unsigned device build is the iOS compile check;
+  CI skips the redundant simulator compile. `ios-compile` still checks runs that aren't compiling or reusing an IPA.
+  The `ui-test` workflow builds while the simulator boots.
+- `ios-free-ipa` runs after core tests pass. The next `1.7` patch after `v1.7.4` is `v1.7.5`. On **main**, it releases only when `App/`, `Shared/`, `Packages/`,
   `Widgets/`, or `project.yml` differ from the last release tag. The quoted `settings.base.MARKETING_VERSION` in
   `project.yml` sets the major.minor (e.g. `"1.7"`). CI uses the highest patch tag in that series + 1, or starts
   at `.0` for a new series. Change that setting only to start a new major/minor series.
@@ -512,7 +529,8 @@ the Caddy site in place, validates and reloads Caddy (keeping the old site if th
   run number as `CURRENT_PROJECT_VERSION`;
   unsigned device build; the widget extension, then the app (with the HealthKit entitlement), ad-hoc signed.
   Every build carries both icons (`ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS`). The dev release also has
-  `build-key.txt` (`scripts/build_key.sh`: a hash of the App, Shared, Packages, Widgets and project.yml trees). On a
+  `build-key.txt` (`scripts/build_key.sh`: a hash of the App, Shared, Packages, Widgets and project.yml trees,
+  excluding package tests). On a
   push to main whose key matches it, `ios-compile` is skipped and `ios-free-ipa` downloads `Productium-dev.ipa` and
   makes it the release app (`scripts/release_from_dev.sh`: bundle ids, name, URL scheme, icon, version and build
   number in the Info.plists, ad-hoc signed again) instead of building; if that fails it builds from source.

@@ -9,6 +9,22 @@ public struct TrackingStreak: Hashable, Sendable {
     public private(set) var daysThisMonth = 0
     public private(set) var minutesTowardFreeze = 0
 
+    public struct Day: Hashable, Identifiable, Sendable {
+        public var id: DayKey
+        public var untracked: Int
+        public var qualifies: Bool
+        public var usedFreeze: Bool
+
+        public var status: String { qualifies ? "Counts" : usedFreeze ? "Freeze used" : "Doesn't count" }
+    }
+
+    public private(set) var recent: [Day] = []
+
+    public var boxSummary: String {
+        let days = recent.suffix(14).map { "\($0.id): \($0.untracked) min untracked (\($0.status.lowercased()))" }
+        return "Tracking streak: \(current) days, longest \(longest); days count at 80% of waking time tracked, not 15 untracked minutes. Recent days: " + days.joined(separator: "; ")
+    }
+
     public init() {}
 
     public mutating func record(waking: Int, tracked: Int, activeWork: Int, inCurrentMonth: Bool) {
@@ -31,6 +47,7 @@ public struct TrackingStreak: Hashable, Sendable {
         var day = cal.startOfDay(for: state.trackingSince ?? now)
         let monthStart = cal.dateInterval(of: .month, for: now)?.start ?? today
         let tree = state.categories
+        let recentStart = cal.date(byAdding: .day, value: -30, to: today) ?? today
         let series = state.entries.filter { $0.repeats != nil }
         let timeline = state.entries.filter { $0.repeats == nil && !$0.isRunning }.sorted { $0.start < $1.start }
         var index = 0
@@ -57,7 +74,13 @@ public struct TrackingStreak: Hashable, Sendable {
                     work += slice.minutes
                 }
             }
+            let previous = result.current
             result.record(waking: waking, tracked: tracked, activeWork: work, inCurrentMonth: day >= monthStart)
+            if day >= recentStart {
+                let qualifies = waking > 0 && tracked * 5 >= waking * 4
+                result.recent.append(Day(id: DayKeys.key(day, cal), untracked: waking - tracked,
+                                         qualifies: qualifies, usedFreeze: !qualifies && previous > 0 && result.current == previous))
+            }
             day = range.end
         }
         return result

@@ -29,8 +29,42 @@ public enum Days {
             e.category == CategoryTree.sleep && e.repeats == nil && e.start < range.end.addingTimeInterval(16 * 3600)
                 && (e.end ?? .distantPast) > range.start.addingTimeInterval(-16 * 3600)
         }
-        return superseding(out, sleep: nearbySleep, now: now, calendar: cal, keepWorkedPlans: keepWorkedPlans,
-                          replaceAssumedRoutines: replaceAssumedRoutines).sorted { ($0.start, $0.end, $0.id) < ($1.start, $1.end, $1.id) }
+        let shown = superseding(out, sleep: nearbySleep, now: now, calendar: cal, keepWorkedPlans: keepWorkedPlans,
+                                replaceAssumedRoutines: replaceAssumedRoutines)
+        return clean(shown, now: now).sorted { ($0.start, $0.end, $0.id) < ($1.start, $1.end, $1.id) }
+    }
+
+    static func clean(_ entries: [DayEntry], now: Date) -> [DayEntry] {
+        let logged = entries.filter { $0.source == .you && !$0.assumed && !$0.isPlannedSession && $0.mark != .skipped && $0.start <= now }
+            .sorted { $0.start < $1.start }
+        guard !logged.isEmpty else { return entries }
+        return entries.flatMap { entry -> [DayEntry] in
+            guard entry.mark != .skipped else { return [entry] }
+            if entry.category == CategoryTree.sleep && !entry.assumed && entry.end <= now,
+               let next = logged.first(where: { $0.start > entry.start && $0.start < entry.end && $0.category != CategoryTree.sleep }) {
+                var shortened = entry
+                shortened.end = next.start
+                return [shortened]
+            }
+            guard entry.source == .sensor, entry.category == CategoryTree.scrolling
+                    || entry.category.hasPrefix(CategoryTree.scrolling + ".") else { return [entry] }
+            var start = entry.start
+            var parts: [DayEntry] = []
+            func add(_ end: Date) {
+                guard end > start else { return }
+                var part = entry
+                part.start = start
+                part.end = end
+                if !parts.isEmpty { part.fragment = start }
+                parts.append(part)
+            }
+            for own in logged where own.end > start && own.start < entry.end {
+                add(own.start)
+                start = max(start, own.end)
+            }
+            add(entry.end)
+            return parts
+        }
     }
 
     /// How far apart a tracked trip or routine and the planned one can start and still be the same thing.
@@ -45,9 +79,11 @@ public enum Days {
                             replaceAssumedRoutines: Bool) -> [DayEntry] {
         let told = occ.filter { $0.source == .you && !$0.assumed && !$0.isPlannedSession && ($0.running || $0.end.timeIntervalSince($0.start) >= 180) }
         let measured = sleep.compactMap { e -> DateInterval? in
-            guard let end = e.end, end <= now, end.timeIntervalSince(e.start) >= 3 * 3600, e.title.plainKey != "nap",
+            guard let end = e.end, end <= now, end > e.start, e.title.plainKey != "nap",
+                  e.title.plainKey == "sleep" || end.timeIntervalSince(e.start) >= 3 * 3600,
                   e.marks[DayKeys.key(e.start, cal)] != .skipped else { return nil }
-            if e.source == .health || e.source == .sensor || (e.source == .you && e.createdAt >= e.start.addingTimeInterval(-60)) {
+            if e.source == .health || e.source == .sensor || (e.source == .you
+                && (e.createdAt >= e.start.addingTimeInterval(-60) || e.marks[DayKeys.key(e.start, cal)] == .confirmed)) {
                 return DateInterval(start: e.start, end: end)
             }
             return nil
@@ -66,9 +102,12 @@ public enum Days {
                 let len = a.end.timeIntervalSince(a.start)
                 return !told.contains { overlap($0, a) >= min(600, len / 2) }
             }
-            if a.source == .plan && a.category == CategoryTree.sleep { return !measuredOn(a.end) }
+            if a.source == .plan && a.category == CategoryTree.sleep {
+                return !measuredOn(a.end) && !measured.contains { $0.start < a.end && a.start < $0.end }
+            }
             if replaceAssumedRoutines, a.source == .plan {
-                if a.category == CategoryTree.gettingReady, measuredOn(a.start) { return false }
+                if [CategoryTree.gettingReady, CategoryTree.windDown].contains(a.category),
+                   measured.contains(where: { $0.start < a.end && a.start < $0.end }) { return false }
                 if a.category == CategoryTree.windDown, sleep.contains(where: { planned in
                     planned.source == .plan && abs(planned.start.timeIntervalSince(a.end)) <= 45 * 60
                         && (planned.end.map(measuredOn) ?? false)

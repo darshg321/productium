@@ -86,7 +86,7 @@ public struct CategoryRules: Codable, Hashable, Sendable {
         (["homework", "studying", "study", "revision", "review", "essay", "assignment", "reading", "practice test", "problem set"], CategoryTree.studying),
         (["practice", "training", "game", "club", "rehearsal", "lesson", "volleyball", "basketball", "soccer", "football",
           "swim", "swimming", "gym", "tennis", "track", "piano", "guitar", "band", "orchestra", "dance", "debate"], CategoryTree.extracurricular),
-        (["scrolling", "tiktok", "instagram", "youtube", "reels", "shorts", "twitter", "reddit", "snapchat", "x app"], CategoryTree.scrolling),
+        (["social media", "scrolling", "tiktok", "instagram", "youtube", "reels", "shorts", "twitter", "reddit", "snapchat", "x app"], CategoryTree.scrolling),
         (["gaming", "valorant", "minecraft", "fortnite", "roblox", "video games", "netflix", "tv", "movie", "friends", "hanging out",
           "chilling", "relaxing", "music"], CategoryTree.free),
     ]

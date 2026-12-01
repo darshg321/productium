@@ -244,15 +244,21 @@ struct TrackingStreakCard: View {
 
     var body: some View {
         Group {
-            if let streak, streak.longest > 0 {
+            if let streak, !streak.recent.isEmpty {
                 TitledCard("Tracking Streak", detail: "A day counts at 80% of waking time tracked") {
-                    if streak.current > 0 { LabeledNumber(label: "Current", value: "\(streak.current) days") }
+                    LabeledNumber(label: "Current", value: "\(streak.current) days")
                     LabeledNumber(label: "Longest", value: "\(streak.longest) days")
                     LabeledNumber(label: "This Month", value: "\(streak.daysThisMonth) days")
                     LabeledNumber(label: "Freezes", value: "\(streak.freezes) / \(TrackingStreak.maxFreezes)")
                     if streak.freezes < TrackingStreak.maxFreezes {
                         Text("\(minutesLabel(TrackingStreak.minutesPerFreeze - streak.minutesTowardFreeze)) of active work until the next freeze.")
                             .font(.caption).foregroundStyle(.secondary)
+                    }
+                    DisclosureGroup("Recent Days") {
+                        ForEach(streak.recent.reversed()) { day in
+                            LabeledContent(day.id, value: "\(day.untracked) min untracked · \(day.status)")
+                                .font(.caption)
+                        }
                     }
                 }
             }

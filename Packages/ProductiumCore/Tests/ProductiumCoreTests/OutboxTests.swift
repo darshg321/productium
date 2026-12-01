@@ -48,10 +48,16 @@ final class OutboxTests: XCTestCase {
                        "(Answering: What are you up to? (15:40)) (Written at Mon 15:40, sent now) gym")
     }
 
-    func testOldOnesArePruned() {
-        var box = Outbox()
-        box.add("x", source: .app, at: t0)
-        box.prune(now: t0.addingTimeInterval(8 * 86400))
-        XCTAssertTrue(box.items.isEmpty)
+    func testSubscriptionResetAndOldRepliesStayVisible() throws {
+        var state = AppState()
+        let id = try XCTUnwrap(state.outbox.add("x", source: .app, at: t0))
+        let reset = t0.addingTimeInterval(5 * 3600)
+        state.outbox.failed(id, error: "Busy", at: t0, retryAt: reset)
+        XCTAssertTrue(state.outbox.due(now: reset.addingTimeInterval(-1)).isEmpty)
+        XCTAssertEqual(state.outbox.due(now: reset).map(\.id), [id])
+        let later = t0.addingTimeInterval(8 * 86400)
+        state.prune(now: later)
+        XCTAssertTrue(state.outbox.due(now: later).isEmpty)
+        XCTAssertEqual(state.outbox.pending().map(\.id), [id])
     }
 }

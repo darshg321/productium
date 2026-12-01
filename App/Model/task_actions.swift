@@ -26,6 +26,10 @@ extension AppModel {
             if verb == .drop { stoppedTracking(previous) } else { askFocusIfAway() }
         }
         if verb == .done {
+            guard state.items.first(where: { $0.id == id })?.isDone == true else {
+                toast = receipt.lines.last
+                return
+            }
             let stepsLeft = item.parentId.map { p in state.items.filter { $0.parentId == p && $0.isOpen }.count } ?? 0
             let today = cal.startOfDay(for: Date())
             let daysEarly = max(0, cal.dateComponents([.day], from: today, to: cal.startOfDay(for: item.due)).day ?? 0)

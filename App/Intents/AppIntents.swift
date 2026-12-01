@@ -132,16 +132,17 @@ struct PauseBeforeScrollingIntent: AppIntent {
     static var title: LocalizedStringResource = "Pause Before Scrolling"
     static var description = IntentDescription("Opens a short pause in Productium, unless you chose to continue in the last few minutes. Use it in an “App is opened” automation with your scrolling apps ticked. It also starts counting their time. Returns whether it paused.")
     @Parameter(title: "App", default: "Scrolling app") var app: String
-    @Parameter(title: "Kind", default: .scrolling) var kind: AppKindEnum
+    @Parameter(title: "Kind") var kind: AppKindEnum?
 
     @available(iOS 26.0, *)
     static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
-        AppModel.shared.log(.intent, "PauseBeforeScrollingIntent")
+        AppModel.shared.log(.intent, "PauseBeforeScrollingIntent", ["kind": kind?.rawValue ?? ""])
+        AppModel.shared.noteScreenAutomation(category: kind != nil)
         defer { AppModel.shared.rebuildAppEntries() }
-        guard Friction.opened(app, kind: kind.kind) else { return .result(value: false) }
+        guard Friction.opened(app, kind: kind?.kind ?? .scrolling) else { return .result(value: false) }
         Friction.pausedAt = Date()
         if #available(iOS 26.0, *), systemContext.currentMode.canContinueInForeground {
             if (try? await continueInForeground(alwaysConfirm: false)) != nil {
@@ -159,7 +160,8 @@ struct ShouldPauseIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
         await AppModel.shared.log(.intent, "ShouldPauseIntent")
-        let pause = Friction.opened(app)
+        await AppModel.shared.noteScreenAutomation(category: false)
+        let pause = Friction.opened(app, kind: .scrolling)
         await AppModel.shared.rebuildAppEntries()
         return .result(value: pause)
     }
@@ -172,6 +174,7 @@ struct ClosedDistractingAppIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ReturnsValue<Int> {
         await AppModel.shared.log(.intent, "ClosedDistractingAppIntent")
+        await AppModel.shared.noteScreenAutomation(category: false)
         let minutes = Friction.closed(app)
         await AppModel.shared.rebuildAppEntries()
         return .result(value: minutes)
@@ -189,6 +192,7 @@ struct AppOpenedIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         AppModel.shared.log(.intent, "AppOpenedIntent", ["kind": kind.rawValue, "app": String((app ?? "").prefix(40))])
+        AppModel.shared.noteScreenAutomation(category: true)
         AppModel.shared.appOpened(kind.kind, app: app)
         return .result()
     }
@@ -203,6 +207,7 @@ struct AppClosedIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Int> {
         AppModel.shared.log(.intent, "AppClosedIntent", ["kind": kind.rawValue])
+        AppModel.shared.noteScreenAutomation(category: true)
         let minutes = Friction.closed(kind.kind, app: app)
         AppModel.shared.rebuildAppEntries()
         return .result(value: minutes)
@@ -219,6 +224,7 @@ struct OpenedAppIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         AppModel.shared.log(.intent, "OpenedAppIntent", ["app": String(app.prefix(40))])
+        AppModel.shared.noteScreenAutomation(category: false)
         AppModel.shared.appOpened(app)
         return .result()
     }

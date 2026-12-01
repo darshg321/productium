@@ -159,7 +159,9 @@ private struct NowButtons: View {
                     }
                 }
                 if card.other {
-                    Link(destination: AppInfo.url("box")!) { Label("Other", systemImage: "text.bubble").lineLimit(1) }
+                    Link(destination: AppInfo.url(card.kind == "question" ? "question" : "box")!) {
+                        Label("Other", systemImage: "text.bubble").lineLimit(1)
+                    }
                         .buttonStyle(.borderedProminent)
                         .buttonBorderShape(.capsule)
                         .tint(Color.white.opacity(0.2))

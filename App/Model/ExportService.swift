@@ -48,7 +48,6 @@ enum ExportService {
 
     static func make(_ model: AppModel) async -> ExportBundle {
         Persistence.save(model.state)
-        CallLogStore.save(model.callLog)
         let info = Bundle.main.infoDictionary
         let device = ExportBundle.Device(appVersion: info?["CFBundleShortVersionString"] as? String,
                                          appBuild: info?["CFBundleVersion"] as? String,
@@ -72,7 +71,7 @@ enum ExportService {
         // The alarms Productium has on the device (v1.1 C3), to compare with what the plan says should exist.
         if let al = JSONValue.encoding(await AlarmScheduler.shared.current()) { snapshots["alarms"] = al }
         return ExportBundle(exportedAt: Date(), device: device, state: model.state.forExport(now: Date()), aboutMe: model.aboutMe.markdown,
-                            callLog: model.callLog,
+                            callLog: await model.loadCallLog(),
                             sharedDefaults: [:],
                             appDefaults: PlistJSON.domain(UserDefaults.standard.persistentDomain(forName: appDomainName)),
                             files: files(), pendingNotifications: pending, deliveredNotifications: delivered,
@@ -90,7 +89,9 @@ enum ExportService {
                 let path = url.resolvingSymlinksInPath().path
                 guard path.hasPrefix(base) else { continue }
                 let rel = String(path.dropFirst(base.count))
-                if rel == "Library" || rel == BackupService.defaultFolderName { e.skipDescendants(); continue }
+                if rel == "Library" || rel == BackupService.defaultFolderName || (prefix == "container" && rel == "ai-calls") {
+                    e.skipDescendants(); continue
+                }
                 guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
                 let key = "\(prefix)/\(rel)"
                 guard !representedFiles.contains(key), ExportFiles.keep(key, backupsFolder: BackupService.defaultFolderName),
@@ -142,13 +143,13 @@ enum ExportService {
         }
         model.state.restore(full: b.state)
         model.aboutMe = AboutMe.parse(b.aboutMe)
-        model.callLog = b.callLog
-        CallLogStore.save(b.callLog)
+        model.replaceCallLog(b.callLog)
         // v1.0 exports kept friction counters etc. in an App Group suite; they now live in the standard defaults.
         for (k, v) in b.sharedDefaults { UserDefaults.standard.set(PlistJSON.value(v), forKey: k) }
         for (k, v) in b.appDefaults where RestoreDefaults.keep(k) { UserDefaults.standard.set(PlistJSON.value(v), forKey: k) }
         for (key, base64) in b.files {
-            guard let data = Data(base64Encoded: base64) else { continue }
+            guard !representedFiles.contains(key), !key.hasPrefix("container/ai-calls/"),
+                  let data = Data(base64Encoded: base64) else { continue }
             let parts = key.split(separator: "/", maxSplits: 1).map(String.init)
             // Exports before 1.4.2 could hold absolute paths and old backups (the /private/var mismatch).
             guard parts.count == 2, ExportFiles.keep(key, backupsFolder: BackupService.defaultFolderName) else { continue }

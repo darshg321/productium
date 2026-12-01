@@ -289,7 +289,8 @@ public enum Planner {
 
                 // D7: habits keep their usual slot when it's free (planned and assumed, like any routine).
                 for h in input.habits where !prefs.schoolDays.isEmpty
-                    && (prefs.assumeRoutines != false || ![CategoryTree.sleep, CategoryTree.windDown, CategoryTree.gettingReady].contains(h.category)) {
+                    && (prefs.assumeRoutines != false || ![CategoryTree.windDown, CategoryTree.gettingReady].contains(h.category))
+                    && ((prefs.planSleep ?? (prefs.assumeRoutines != false)) || h.category != CategoryTree.sleep) {
                     let s = at(day, h.start), e = s.addingTimeInterval(Double(h.minutes) * 60)
                     guard s >= wakeT, e <= bedtime, !busy.contains(where: { $0.start < e && s < $0.end }) else { continue }
                     busy.append(Interval(start: s, end: e))
@@ -755,7 +756,7 @@ public enum Planner {
                     all.append(PlannedBlock(id: stableId("w", "wind", day.start), kind: .windDown, start: windStart, end: sleepStart,
                                             title: "Wind down", hint: "Screens off, lights low. Phone stays out of the bedroom."))
                 }
-                if prefs.assumeRoutines != false {
+                if prefs.planSleep ?? (prefs.assumeRoutines != false) {
                     all.append(PlannedBlock(id: stableId("s", "sleep", day.start), kind: .sleep, start: sleepStart, end: day.nextWake,
                                             title: "Sleep", hint: "\(minutesLabel(Int(day.nextWake.timeIntervalSince(sleepStart) / 60))) of sleep"))
                 }
@@ -807,17 +808,19 @@ public enum Planner {
 
         /// After midnight, before today's wake: last night's wind-down and sleep (same ids as yesterday's plan).
         func lastNight() -> [PlannedBlock] {
-            guard prefs.assumeRoutines != false, let first = days.first, first.index == 0, input.now < first.wake,
+            guard let first = days.first, first.index == 0, input.now < first.wake,
                   let prev = cal.date(byAdding: .day, value: -1, to: first.start) else { return [] }
             let sleepStart = first.wake.addingTimeInterval(-Double(prefs.sleepNeedMinutes) * 60)
             let windStart = sleepStart.addingTimeInterval(-Double(limits(prev).windDownMinutes ?? prefs.windDownMinutes) * 60)
             var out: [PlannedBlock] = []
-            if sleepStart > windStart {
+            if prefs.assumeRoutines != false && sleepStart > windStart {
                 out.append(PlannedBlock(id: stableId("w", "wind", prev), kind: .windDown, start: windStart, end: sleepStart,
                                         title: "Wind down", hint: "Screens off, lights low. Phone stays out of the bedroom."))
             }
-            out.append(PlannedBlock(id: stableId("s", "sleep", prev), kind: .sleep, start: sleepStart, end: first.wake,
-                                    title: "Sleep", hint: "\(minutesLabel(prefs.sleepNeedMinutes)) of sleep"))
+            if prefs.planSleep ?? (prefs.assumeRoutines != false) {
+                out.append(PlannedBlock(id: stableId("s", "sleep", prev), kind: .sleep, start: sleepStart, end: first.wake,
+                                        title: "Sleep", hint: "\(minutesLabel(prefs.sleepNeedMinutes)) of sleep"))
+            }
             return out
         }
 

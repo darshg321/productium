@@ -13,12 +13,21 @@ struct ProductiumApp: App {
             RootView()
                 .environment(model)
                 .onOpenURL { model.deepLink = AppInfo.normalised($0) }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    model.releaseCaches()
+                }
+                .task(id: model.serverReset) {
+                    guard let reset = model.activeServerReset else { return }
+                    do { try await Task.sleep(for: .seconds(max(0, reset.timeIntervalSinceNow))) } catch { return }
+                    guard phase == .active else { return }
+                    await model.flushOutbox()
+                }
         }
         .onChange(of: phase) { _, p in
             if p == .active { model.foreground() }
             if p == .inactive { model.syncNowActivity() }
             if p == .background {
-                BackgroundRefresh.schedule()
+                BackgroundRefresh.schedule(outboxAt: model.activeServerReset)
                 Persistence.save(model.state)
                 LocalStore.defaults.set(false, forKey: LocalStore.Key.runActive)
             }

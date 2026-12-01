@@ -11,7 +11,7 @@ public struct BoardDay: Codable, Hashable, Sendable {
     public var score: Int
     /// Share of waking time tracked, 0–100.
     public var tracked: Int
-    /// Minutes worked on tasks.
+    /// Focus-weighted productive minutes.
     public var work: Int
     public var met: Int
     public var missed: Int

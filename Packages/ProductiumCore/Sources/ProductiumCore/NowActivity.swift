@@ -135,7 +135,7 @@ public enum NowActivity {
                                                                        NowButton("stop", "Stop", "stop.fill")]))
         }
         if on(.questions), let q = x.question, let text = q.question {
-            let buttons = q.answers.prefix(3).map { NowButton("answer:\(q.id):\($0)", $0) }
+            let buttons = q.answers.filter { $0.plainKey != "somethingelse" }.prefix(3).map { NowButton("answer:\(q.id):\($0)", $0) }
             return NowState(card: NowCard(kind: .question, title: text, subtitle: q.evidence.first, buttons: Array(buttons), other: true))
         }
         let urgent = nextTask(x, besides: upNext(x)?.itemId)

@@ -49,9 +49,7 @@ extension AppModel {
             let first = cal.startOfDay(for: snapshot.trackingSince ?? now)
             return Leaderboard.post(name: snapshot.leaderboard.displayName, today: now, calendar: cal) { day in
                 guard day >= first else { return nil }
-                return DayScore.make(day, asked: Accountability.asked(on: day, state: snapshot, calendar: cal),
-                                     entries: snapshot.entries, items: snapshot.items, tree: snapshot.categories,
-                                     now: now, book: snapshot.dayRules, calendar: cal)
+                return DayScore.make(day, state: snapshot, now: now, calendar: cal)
             }
         }.value
     }

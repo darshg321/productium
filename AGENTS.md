@@ -18,3 +18,27 @@ Only call visual inspection or tests when absolutely necessary.
 Refer to DESIGN.md for a guide on the codebase.
 
 Do not excessively build and push when not necessary to.
+
+## Getting a user's latest server backup (feedback + telemetry)
+
+Keys are in `~/.config/productium/keys.txt` (`<name> <cs_key>` per line, e.g. `darsh`, `fei`). Never print them.
+
+```bash
+mkdir -p /tmp/pbk && cd /tmp/pbk
+while read name key; do
+  mkdir -p $name
+  curl -sS -o $name/b.bin -H "x-api-key: $key" https://productium.darsh.app/v1/backup   # newest; /v1/backup/list lists all
+  python3 -I - "$name/b.bin" "$key" "$name/save.json" <<'PY'
+import sys, hashlib, zlib
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+src, key, out = sys.argv[1:]
+d = open(src, 'rb').read()[4:]  # strip "PBK1"
+k = hashlib.sha256(f"productium-backup:{key}".encode()).digest()
+open(out, 'wb').write(zlib.decompress(AESGCM(k).decrypt(d[:12], d[12:], None), -15))
+PY
+done < ~/.config/productium/keys.txt
+```
+
+`save.json` is the export (`App/Services/ServerBackup.swift`, DESIGN.md §8): `version`/`device.appVersion`,
+`diagnostics`, `permissions`, and `state` with `feedback` (`at`, `appVersion`, `text`) and `telemetry.events`
+(`at`, `area`, `name`, `level`, `detail`). Box messages are in `box.turn` events; `conversation.turns` is usually empty.

@@ -39,6 +39,7 @@ final class AppModel {
     var notificationsDenied = false
     /// v1.6 G10: why the last box message didn't go out (kept on its outbox item).
     var lastDumpError: String?
+    var serverReset: Date? = LocalStore.defaults.object(forKey: "box.serverReset") as? Date
     /// v1.6 G2: a backup is being written (Back Up Now waits), and the size of the last one.
     var backingUp = false
     var lastBackupBytes: Int?
@@ -66,16 +67,19 @@ final class AppModel {
         didSet { ClaudeClient.shared.provider = aiProvider }
     }
     var subscription: SubscriptionStatus?
-    var callLog: AICallLog
+    private(set) var callLogRevision = 0
+    @ObservationIgnored private var lastBoxCall: (id: UUID, at: Date, ok: Bool)?
     var aboutMe: AboutMe {
         didSet { AboutMeStore.save(aboutMe) }
     }
-    @ObservationIgnored private var callLogSave: Task<Void, Never>?
     var deepLink: String?
+    var questionReplyID: String?
     let cal = Calendar.current
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var lastRefresh: Date = .distantPast
     @ObservationIgnored private var refreshing: Task<Void, Never>?
+    @ObservationIgnored private var memoInputs: MemoInputs?
+    @ObservationIgnored private var memoRevision = 0
     @ObservationIgnored var memos: [String: (key: MemoKey, value: Any)] = [:]
     var ringResults: [DayKey: (key: MemoKey, value: DayRings)] = [:]
     @ObservationIgnored var ringRequests: [DayKey: MemoKey] = [:]
@@ -90,7 +94,6 @@ final class AppModel {
 
     init() {
         state = Persistence.load()
-        callLog = CallLogStore.load()
         aboutMe = AboutMeStore.load()
         if let e = Persistence.loadError {
             state.telemetry.record(.storage, "decode_failed", level: .error, ["error": e])
@@ -232,7 +235,12 @@ final class AppModel {
             deepLink = link
             LocalStore.defaults.removeObject(forKey: LocalStore.Key.pendingDeepLink)
         }
-        if Date().timeIntervalSince(lastRefresh) > 5 * 60 { Task { await refresh() } } else if refreshing == nil { replan() }
+        if Date().timeIntervalSince(lastRefresh) > 5 * 60 {
+            Task { await refresh() }
+        } else if refreshing == nil {
+            replan()
+            if !state.outbox.items.isEmpty { Task { await flushOutbox() } }
+        }
     }
 
     /// One refresh at a time, at most every 15 s (`force`: pull-to-refresh, the test runner): foregrounding, unlocking
@@ -403,6 +411,15 @@ final class AppModel {
         PlanHistory.recordBedtimes(plan: state.plan, into: &state.plannedBedtimes, now: now, calendar: cal)
         state.plan = Planner.merge(previous: state.plan, new: Planner.plan(input), now: now, calendar: cal)
         // O3: the plan's future blocks are `plan` entries; what each day asked for is kept at its first plan.
+        let assumeRoutines = state.prefs.assumeRoutines != false
+        let planSleep = state.prefs.planSleep ?? assumeRoutines
+        if !assumeRoutines || !planSleep {
+            state.entries.removeAll { e in
+                guard e.source == .plan, (e.end ?? now) > now else { return false }
+                if e.category == CategoryTree.sleep { return !planSleep }
+                return !assumeRoutines && [CategoryTree.windDown, CategoryTree.gettingReady].contains(e.category)
+            }
+        }
         PlanEntries.replace(in: &state.entries, with: PlanEntries.from(state.plan, items: state.items, now: now, calendar: cal), now: now)
         // N / B2: phone use during planned Sleep becomes sensor entries, and Sleep starts after the last pickup.
         let uses = Friction.log.sessions.compactMap { s in s.endedAt.map { EntryBuilder.PhoneUse(start: s.openedAt, end: $0) } }
@@ -426,13 +443,31 @@ final class AppModel {
 
     /// A Today computation, kept until the log (or the minute) changes. Array equality is O(1) when unchanged.
     func memo<T>(_ name: String, now: Date, extra: String = "", _ make: () -> T) -> T {
-        let key = MemoKey(state: state, minute: Int(now.timeIntervalSince1970 / 60), extra: extra)
+        let key = memoKey(state, minute: Int(now.timeIntervalSince1970 / 60), extra: extra)
         if let m = memos[name], m.key == key, let v = m.value as? T { return v }
         let started = SuspendingClock.now
         let v = make()
         notePerf(name, since: started)
         memos[name] = (key: key, value: v as Any)
         return v
+    }
+
+    func memoKey(_ state: AppState, minute: Int, extra: String = "") -> MemoKey {
+        let inputs = MemoInputs(state)
+        if memoInputs != inputs {
+            memoInputs = inputs
+            memoRevision &+= 1
+        }
+        return MemoKey(revision: memoRevision, minute: minute, extra: extra)
+    }
+
+    func releaseCaches() {
+        log(.lifecycle, "memory_warning")
+        memos.removeAll()
+        memoInputs = nil
+        ringResults.removeAll()
+        recapCache = nil
+        draftImageCache.removeAll()
     }
 
     func plannerInput(now: Date, locked: [PlannedBlock] = []) -> PlannerInput {
@@ -1157,22 +1192,32 @@ final class AppModel {
     }
 
     func logCall(_ call: AICall) {
-        callLog.append(call)
-        callLogSave?.cancel()
-        let snapshot = callLog
-        callLogSave = Task.detached(priority: .utility) {
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            if Task.isCancelled { return }
-            CallLogStore.save(snapshot)
+        if call.feature == .box { lastBoxCall = (call.id, call.at, call.ok) }
+        do {
+            try CallLogStore.append(call)
+            callLogRevision &+= 1
+        } catch {
+            log(.storage, "call_log_write_failed", level: .error, ["error": error.localizedDescription])
         }
     }
 
-    func clearCallLog() {
-        callLog = AICallLog()
-        CallLogStore.save(callLog)
+    func loadCallLog() async -> AICallLog {
+        await Task.detached(priority: .utility) { CallLogStore.load() }.value
     }
 
-    func call(_ id: UUID?) -> AICall? { id.flatMap { id in callLog.calls.last { $0.id == id } } }
+    func replaceCallLog(_ log: AICallLog) {
+        do {
+            try CallLogStore.replace(log)
+            lastBoxCall = nil
+            callLogRevision &+= 1
+        } catch {
+            self.log(.storage, "call_log_write_failed", level: .error, ["error": error.localizedDescription])
+        }
+    }
+
+    func clearCallLog() { replaceCallLog(AICallLog()) }
+
+    func call(_ id: UUID?) -> AICall? { id.flatMap(CallLogStore.call) }
 
     func refreshSubscription() async {
         guard ClaudeClient.shared.serverConfigured else { return }
@@ -1180,7 +1225,7 @@ final class AppModel {
     }
 
     func aiAllowed(_ feature: AIFeature) -> Bool {
-        guard ClaudeClient.shared.isConfigured else { return false }
+        guard ClaudeClient.shared.isConfigured, activeServerReset == nil else { return false }
         if paysInDollars { return dollarsToday < HackClubAI.dailyDollars }
         return state.usage.allows(feature, now: Date(), calendar: cal)
     }
@@ -1256,7 +1301,7 @@ final class AppModel {
         func hours(_ m: Int) -> String { m % 60 == 0 ? "\(m / 60)h" : String(format: "%.1fh", Double(m) / 60) }
         return "school days \(school), sleep need \(hours(p.sleepNeedMinutes)), sleep floor \(hours(p.sleepFloorMinutes)), "
             + "wake \(p.autoWake ? "worked back from the first class, else " : "")\(p.schoolDayWake.label) on school days, \(p.freeDayWake.label) on free days, "
-            + "assumeRoutines \(p.assumeRoutines != false), notifications \(p.nudges.level.rawValue), "
+            + "assumeRoutines \(p.assumeRoutines != false), planSleep \(p.planSleep != false), notifications \(p.nudges.level.rawValue), "
             + "start buttons: " + state.quickStarts.live.map(\.title).joined(separator: ", ")
     }
 
@@ -1288,6 +1333,7 @@ final class AppModel {
         state.rules = b.rules
         state.categories = b.categories
         state.dayRules = b.dayRules
+        if state.quickStarts != b.quickStarts { state.quickStarts = b.quickStarts }
     }
 
     func applyBoxOps(_ ops: [BoxOp], now: Date, approved: Bool = false) -> BoxReceipt {
@@ -1297,9 +1343,15 @@ final class AppModel {
         let runningBefore = TimeLog.running(entriesBefore)
         var receipt = BoxApplier.apply(box, to: &bs, now: now, calendar: cal, approved: approved)
         if !box.isEmpty { absorb(bs) }
-        if !side.isEmpty {
+        let held = approved ? [] : side.filter(BoxSideOps.routineSetting)
+        receipt.held += held.map { op in
+            let name = op.fields.title?.plainKey == "plansleep" ? "Plan sleep" : "Assume daily routines"
+            return HeldOp(op: op, why: "Set \(name) to \(op.fields.text ?? "")")
+        }
+        let ready = approved ? side : side.filter { !BoxSideOps.routineSetting($0) }
+        if !ready.isEmpty {
             var me = aboutMe
-            let result = BoxSideOps.apply(side, to: &state, aboutMe: &me, now: now, calendar: cal)
+            let result = BoxSideOps.apply(ready, to: &state, aboutMe: &me, now: now, calendar: cal, approved: approved)
             receipt.lines += result.lines
             receipt.problems += result.problems
             if me != aboutMe { aboutMe = me }
@@ -1319,15 +1371,20 @@ final class AppModel {
     }
 
     @discardableResult
-    func dump(_ raw: String, images: [AIImage] = []) async -> Bool {
+    func dump(_ raw: String, images: [AIImage] = [], outboxId: UUID? = nil) async -> Bool {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !images.isEmpty else { return false }
         busy.insert("dump")
         defer { busy.remove("dump") }
         let now = Date()
         let bs = boxState
-        let context = BoxContext.make(BoxContextInput(now: now, calendar: cal, state: bs, planned: bs.planned,
-                                                      aboutMe: aboutMe.markdown, settings: settingsLine))
+        var input = BoxContextInput(now: now, calendar: cal, state: bs, planned: bs.planned,
+                                    aboutMe: aboutMe.markdown, settings: settingsLine)
+        let snapshot = state, calendar = cal
+        input.trackingStreak = await Task.detached(priority: .utility) {
+            TrackingStreak.make(snapshot, now: now, calendar: calendar).boxSummary
+        }.value
+        let context = BoxContext.make(input)
         let route = AIFeature.box.route
         let (req, content) = BoxTurn.request(state.conversation, context: context, text: text, images: images,
                                              model: route.model, effort: route.effort)
@@ -1335,7 +1392,7 @@ final class AppModel {
             let tz = cal.timeZone
             let (result, res, tokens) = try await ClaudeClient.shared.send(req, feature: .box) { BoxResult.read($0, timeZone: tz) }
             let turnId = UUID()
-            let callId = callLog.calls.last { $0.feature == .box && $0.ok }?.id
+            let callId = lastBoxCall.flatMap { $0.ok ? $0.id : nil }
             clearUndo()
             let side = snapshotSide()
             let itemsBefore = state.items
@@ -1385,16 +1442,24 @@ final class AppModel {
                 undoSide = side
             }
             state.approvals += Approvals.from(receipt.held, turnId: turnId, at: now)
+            if let outboxId { state.outbox.sent(outboxId) }
             replan()
             for item in state.items where !beforeIds.contains(item.id) { followUp(new: item) }
             return true
         } catch {
             let ai = error as? AIError
+            if case .subscriptionLimit(let reset)? = ai {
+                serverReset = reset
+                LocalStore.defaults.set(reset, forKey: "box.serverReset")
+                BackgroundRefresh.schedule(outboxAt: reset)
+            }
             let msg = ai?.errorDescription ?? "Couldn't reach the Productium server. Check the internet connection, then send again."
-            state.conversation.add(ConversationTurn(at: now, text: text, images: images, userContent: content, reply: msg,
-                                                    callId: callLog.calls.last { $0.feature == .box }?.id, failed: true,
-                                                    detail: ai?.detail ?? (ai == nil ? error.localizedDescription : nil),
-                                                    context: context))
+            if outboxId == nil {
+                state.conversation.add(ConversationTurn(at: now, text: text, images: images, userContent: content, reply: msg,
+                                                        callId: lastBoxCall.flatMap { $0.at >= now ? $0.id : nil }, failed: true,
+                                                        detail: ai?.detail ?? (ai == nil ? error.localizedDescription : nil),
+                                                        context: context))
+            }
             log(.box, "failed", level: .error, ["message": text, "error": ai?.detail ?? error.localizedDescription])
             lastDumpError = ai?.errorDescription ?? error.localizedDescription
             save()
@@ -1426,22 +1491,31 @@ final class AppModel {
             if let e = Persistence.save(state) { log(.storage, "save_failed", level: .error, ["error": e]) }
         }
         if images.isEmpty, context == nil, let q = QuickParse.parse(text, quickContext) {
-            let receipt = applyQuick(q, text: text)
             if let id = outboxId { state.outbox.sent(id) }
+            let receipt = applyQuick(q, text: text)
             save()
             if source != .app {
                 NotificationService.receipt(receipt.honest(receipt.lines.last ?? "Done", asked: q.ops.count), body: nil)
             }
             return true
         }
+        if let reset = activeServerReset {
+            let message = AIError.subscriptionLimit(reset).localizedDescription
+            if let id = outboxId {
+                state.outbox.deferUntil(reset, error: message + " Your message is saved and will be sent then.", for: id)
+                save()
+            } else {
+                toast = message + " Your draft is saved."
+            }
+            if source != .app, outboxId != nil { NotificationService.receipt("Saved", body: message) }
+            return false
+        }
+        guard !busy.contains("dump") else { return false }
         let bg = UIApplication.shared.beginBackgroundTask(withName: "box") { }
         defer { UIApplication.shared.endBackgroundTask(bg) }
         let item = outboxId.flatMap { id in state.outbox.items.first { $0.id == id } }
-        let ok = await dump(item?.boxText(now: Date(), calendar: cal) ?? text, images: images)
-        if let id = outboxId {
-            if ok { state.outbox.sent(id) } else { state.outbox.failed(id, error: lastDumpError ?? "unreachable", at: Date()) }
-            save()
-        }
+        let ok = await dump(item?.boxText(now: Date(), calendar: cal) ?? text, images: images, outboxId: outboxId)
+        if !ok, let id = outboxId { failOutbox(id) }
         if source != .app {
             if ok {
                 let t = state.conversation.turns.last
@@ -1494,24 +1568,44 @@ final class AppModel {
         }
     }
 
+    var activeServerReset: Date? {
+        guard aiProvider == .server, let reset = serverReset, reset > Date() else { return nil }
+        return reset
+    }
+
+    private func failOutbox(_ id: UUID) {
+        let reset = activeServerReset
+        let error = (lastDumpError ?? "Couldn't reach Claude.") + (reset == nil ? "" : " Your message is saved and will be sent then.")
+        state.outbox.failed(id, error: error, at: Date(), retryAt: reset)
+        save()
+    }
+
+    func sendQueued(_ item: OutboxItem) async -> Bool {
+        guard !busy.contains("dump"), state.outbox.items.contains(where: { $0.id == item.id }) else { return false }
+        if let q = QuickParse.parse(item.text, quickContext), item.context == nil,
+           Date().timeIntervalSince(item.at) <= 10 * 60 {
+            state.outbox.sent(item.id)
+            applyQuick(q, text: item.text)
+            return true
+        }
+        if let reset = activeServerReset {
+            let message = AIError.subscriptionLimit(reset).localizedDescription + " Your message is saved and will be sent then."
+            state.outbox.deferUntil(reset, error: message, for: item.id)
+            save()
+            return false
+        }
+        if await dump(item.boxText(now: Date(), calendar: cal), outboxId: item.id) { return true }
+        failOutbox(item.id)
+        return false
+    }
+
     /// Replies saved while offline go out now (launch, foreground, background refresh).
     func flushOutbox() async {
         for item in state.outbox.due(now: Date()) {
             guard state.outbox.items.contains(where: { $0.id == item.id }) else { continue }
             log(.box, "outbox_retry", ["attempts": "\(item.attempts)", "age": "\(Int(Date().timeIntervalSince(item.at) / 60))m"])
-            if let q = QuickParse.parse(item.text, quickContext), item.context == nil {
-                applyQuick(q, text: item.text)
-                state.outbox.sent(item.id)
-                continue
-            }
-            if await dump(item.boxText(now: Date(), calendar: cal)) {
-                state.outbox.sent(item.id)
-            } else {
-                state.outbox.failed(item.id, error: lastDumpError ?? "unreachable", at: Date())
-                break
-            }
+            if !(await sendQueued(item)) { break }
         }
-        save()
     }
 
     /// The student has an alarm of their own: make sure iOS has been asked to allow alarms.
@@ -1704,6 +1798,12 @@ enum Signature {
 
 /// What Today's computations read; compared before reusing a memo.
 struct MemoKey: Equatable {
+    let revision: Int
+    let minute: Int
+    let extra: String
+}
+
+private struct MemoInputs: Equatable {
     let entries: [Entry]
     let items: [WorkItem]
     let categories: CategoryTree
@@ -1714,12 +1814,10 @@ struct MemoKey: Equatable {
     let goals: [Goal]
     let taper: ScreenTaper
     let prefs: Preferences
-    let minute: Int
-    let extra: String
 
-    init(state: AppState, minute: Int, extra: String) {
+    init(_ state: AppState) {
         entries = state.entries; items = state.items; categories = state.categories; dayRules = state.dayRules
         dayPlans = state.dayPlans; planHistory = state.planHistory; quickStarts = state.quickStarts; goals = state.goals; taper = state.taper
-        prefs = state.prefs; self.minute = minute; self.extra = extra
+        prefs = state.prefs
     }
 }
