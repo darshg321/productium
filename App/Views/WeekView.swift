@@ -6,6 +6,7 @@ struct ScheduleView: View {
     @Environment(AppModel.self) private var model
     @State private var day = Calendar.current.startOfDay(for: Date())
     @State private var weekStart = ScheduleView.week(of: Date())
+    @State private var forward = true
 
     static func week(of d: Date) -> Date {
         let cal = Calendar.current
@@ -15,27 +16,28 @@ struct ScheduleView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                WeekStrip(selected: $day, weekStart: $weekStart)
+                WeekStrip(selected: selected, weekStart: $weekStart)
                 Divider()
-                DayEntryList(day: day)
-                    .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { v in
-                        let w = v.translation.width
-                        guard abs(w) > 80, abs(w) > abs(v.translation.height) * 2 else { return }
-                        step(w < 0 ? 1 : -1)
-                    })
+                ZStack {
+                    DayEntryList(day: day)
+                        .id(day)
+                        .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading),
+                                                removal: .move(edge: forward ? .leading : .trailing)))
+                }
+                .clipped()
+                .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { v in
+                    let w = v.translation.width
+                    guard abs(w) > 80, abs(w) > abs(v.translation.height) * 2 else { return }
+                    step(w < 0 ? 1 : -1)
+                })
             }
             .background(Theme.background)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !Calendar.current.isDateInToday(day) {
+                if !Calendar.current.isDateInToday(day) || weekStart != ScheduleView.week(of: Date()) {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("Today") {
-                            withAnimation {
-                                day = Calendar.current.startOfDay(for: Date())
-                                weekStart = ScheduleView.week(of: day)
-                            }
-                        }
+                        Button("Today") { go(to: Date()) }
                     }
                 }
             }
@@ -43,13 +45,25 @@ struct ScheduleView: View {
         }
     }
 
+    private var selected: Binding<Date> { Binding(get: { day }, set: { go(to: $0) }) }
+
+    /// Slides the grid in from the side the new day is on. The direction is set a frame before the day changes so
+    /// the outgoing grid leaves the right way too.
+    private func go(to date: Date) {
+        let new = Calendar.current.startOfDay(for: date)
+        guard new != day || ScheduleView.week(of: new) != weekStart else { return }
+        forward = new > day
+        DispatchQueue.main.async {
+            withAnimation(.snappy) {
+                day = new
+                weekStart = ScheduleView.week(of: new)
+            }
+        }
+    }
+
     /// Swiping the day grid moves a day, and the week strip follows.
     private func step(_ days: Int) {
-        let cal = Calendar.current
-        withAnimation(.snappy) {
-            day = cal.date(byAdding: .day, value: days, to: day) ?? day
-            weekStart = ScheduleView.week(of: day)
-        }
+        go(to: Calendar.current.date(byAdding: .day, value: days, to: day) ?? day)
     }
 
     private var title: String {
@@ -68,14 +82,16 @@ struct WeekStrip: View {
     var body: some View {
         let cal = Calendar.current
         let days = (0..<7).compactMap { cal.date(byAdding: .day, value: $0, to: weekStart) }
+        let marks = model.memo("weekStrip-\(Int(weekStart.timeIntervalSince1970))", now: Date()) { days.map { (turn: rotation($0), due: hasDue($0)) } }
         HStack(spacing: 4) {
             Button { shift(-1) } label: { Image(systemName: "chevron.left") }
                 .accessibilityLabel("Previous week")
             ForEach(days, id: \.self) { d in
+                let i = days.firstIndex(of: d) ?? 0
                 let on = cal.isDate(d, inSameDayAs: selected)
                 let today = cal.isDateInToday(d)
-                let due = model.state.items.contains { $0.isOpen && $0.parentId == nil && cal.isDate($0.due, inSameDayAs: d) }
-                let turn = rotation(d)
+                let due = marks[safe: i]?.due ?? false
+                let turn = marks[safe: i]?.turn
                 Button { withAnimation(.snappy) { selected = d } } label: {
                     VStack(spacing: 4) {
                         Text(d.formatted(.dateTime.weekday(.narrow))).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
@@ -114,22 +130,52 @@ struct WeekStrip: View {
         return parts.joined(separator: ", ")
     }
 
+    private func hasDue(_ d: Date) -> Bool {
+        model.state.items.contains { $0.isOpen && $0.parentId == nil && Calendar.current.isDate($0.due, inSameDayAs: d) }
+    }
+
     /// G2: Day 1 / Day 2 of a rotating timetable.
     private func rotation(_ d: Date) -> Int? {
         Rotation.day(d, entries: model.state.entries, tree: model.state.categories, book: model.state.dayRules, calendar: .current)
     }
 
+    /// A week back or forward opens that week's first day.
     private func shift(_ weeks: Int) {
         let cal = Calendar.current
-        withAnimation {
+        withAnimation(.snappy) {
             weekStart = cal.date(byAdding: .weekOfYear, value: weeks, to: weekStart) ?? weekStart
-            selected = cal.date(byAdding: .weekOfYear, value: weeks, to: selected) ?? selected
+            selected = weekStart
         }
     }
 }
 
 
 // MARK: - Design S1: the day as Calendar draws it, blocks to scale on an hour grid
+
+/// One day of Schedule: the plan's rows (left) and what happened (right).
+struct ScheduleDayData {
+    let rows: [DayEntry]
+    let planned: [DayEntry]
+    let worked: Set<String>
+    let actual: [LogSlice]
+    let gaps: [LogSlice]
+
+    init(_ state: AppState, span: DateInterval, now: Date, calendar cal: Calendar) {
+        rows = Days.expand(state.entries, in: span, now: now, book: state.dayRules, calendar: cal, keepWorkedPlans: true)
+        let planned = rows.filter(\.showsAsPlanned)
+        let slices = TimeLog.past(state.entries, in: span, now: now, book: state.dayRules, calendar: cal)
+        var youByTask: [UUID: [LogSlice]] = [:]
+        for s in slices { if let t = s.entry?.taskId, s.entry?.source == .you { youByTask[t, default: []].append(s) } }
+        worked = Set(planned.filter { p in
+            guard let task = p.taskId else { return false }
+            return youByTask[task]?.contains { $0.start < p.end && $0.end > p.start } ?? false
+        }.map(\.id))
+        self.planned = planned
+        // v1.7.4: everything that happened is on the right, planned things that happened too.
+        actual = slices.filter { $0.entry != nil }
+        gaps = slices.filter { $0.entry == nil }
+    }
+}
 
 /// Past (solid tint), assumed (paler, until you say yes or no), running (live), planned (dashed outline), untracked
 /// stretches (dashed gray, tap to fill in) and a red now line. Tap a block for the entry sheet; long press for yes/no.
@@ -156,18 +202,11 @@ struct DayEntryList: View {
             let now = ctx.date
             let cal = Calendar.current
             let span = Days.dayInterval(day, cal)
-            let rows = Days.expand(model.state.entries, in: span, now: now, book: model.state.dayRules, calendar: cal,
-                                   keepWorkedPlans: true)
-            let planned = rows.filter(\.showsAsPlanned)
-            let slices = TimeLog.past(model.state.entries, in: span, now: now, book: model.state.dayRules, calendar: cal)
-            let worked = Set(planned.filter { p in
-                guard let task = p.taskId else { return false }
-                return slices.contains { $0.entry?.taskId == task && $0.entry?.source == .you
-                    && $0.start < p.end && $0.end > p.start }
-            }.map(\.id))
-            // v1.7.4: everything that happened is on the right, planned things that happened too.
-            let actual = slices.filter { $0.entry != nil }
-            let gaps = slices.filter { $0.entry == nil }
+            // v1.7.6: worked out once per minute and log change, not on every redraw (pinching redraws each frame).
+            let d = model.memo("scheduleDay-\(Int(span.start.timeIntervalSince1970))", now: now) {
+                ScheduleDayData(model.state, span: span, now: now, calendar: cal)
+            }
+            let rows = d.rows, planned = d.planned, worked = d.worked, actual = d.actual, gaps = d.gaps
             let due = model.state.items.filter { $0.isOpen && $0.parentId == nil && cal.isDate($0.due, inSameDayAs: day) }
             ScrollViewReader { proxy in
                 ScrollView {

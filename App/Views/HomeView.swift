@@ -456,6 +456,8 @@ struct QuestionCard: View {
                     TextField("What happened?", text: $other).textFieldStyle(.roundedBorder)
                     Button("Send") {
                         let t = other
+                        other = ""
+                        typing = false
                         model.resolveQuestion(question, "Something else")
                         Task { await model.submit(t, source: .app, context: question.question) }
                     }

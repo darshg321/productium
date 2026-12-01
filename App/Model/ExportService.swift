@@ -40,7 +40,8 @@ enum PlistJSON {
 
 @MainActor
 enum ExportService {
-    static let representedFiles: Set<String> = ["container/state.json", "container/ai-calls.json", "documents/about-me.md"]
+    static let representedFiles: Set<String> = ["container/state.json", "container/archive.json", "container/ai-calls.json",
+                                                 "documents/about-me.md"]
 
     static var documentsURL: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 

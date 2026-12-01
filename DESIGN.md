@@ -147,6 +147,8 @@ field survives. Main parts:
   task). Days before it keep Health and Screen Time (sleep and screenshots compare fine) but have no log: day scores,
   usuals, the week chart, the recap, goals' days met, the leaderboard and Where Your Time Went skip them
   (`AppModel.isTracked`, `trackedScore`).
+- v1.7.6: `archive.conversations` is saved to `archive.json` (only when it changes) and left out of `state.json`, so
+  the frequent saves stay small; `Persistence.load` puts it back (an older state.json with it inside still loads).
 - Outside state: `about-me.md`, `ai-calls.json` (older AI diagnostics) and `ai-calls/` (one file per new request).
   Requests load only for the diagnostic UI or an export. Ring and Review memo keys keep revisions, not old copies of
   the log; memory warnings release transient UI caches. Also outside state: `UserDefaults` (scroll log, alarms, etc.),
@@ -609,7 +611,9 @@ Tabs: Today · Schedule · Tasks · Review · Settings; token meter top right.
   notes or task metadata. This snapshot uses a separate, member-authenticated endpoint, expires at the member's
   local midnight, and is deleted on leave. Writes are rate-limited to one every 30 s per member. v1.7.3: it also
   carries the day's Planned column (`GroupActivity.planned`, `DayEntry.showsAsPlanned`), and a member's day is drawn
-  like Schedule (Planned | What happened, `GroupDayGrid`).
+  like Schedule (Planned | What happened, `GroupDayGrid`). v1.7.6: the server also keeps each member's last post of
+  each day for 14 days (`group_activity_days`; `GET …/activity?at=<epoch>` returns each member's day containing it),
+  and the Group tab swipes back through them.
 
 ## 11c. Dev builds and the test runner
 
@@ -677,7 +681,20 @@ mood repair (Sirois & Pychyl 2013), so respond with easier entry, not pressure. 
   timing earlier and added about 47 min of weeknight sleep, but it was a package with devices, so the nudge only
   suggests ten minutes outside on days with nothing fixed.
 
-## 13. Status and known loose ends (2026-11-30)
+## 13. Status and known loose ends (2026-12-01)
+
+- v1.7.6 (from the 1.7.4/1.7.5 notes in the `darsh` backup, `plan_v1.7.6.md`): the Inbox lists only failed, deferred
+  or stale messages as not sent (`Outbox.pending(now:)`), and a message sent while another was going out follows
+  it (`untried`). Schedule: week arrows open the week's first day, days slide in from the side they're on, the day's
+  rows and slices are memoised (`ScheduleDayData`). Live Activity: mood buttons in place of the rings when no mood
+  in 4 h (`NowCard.mood`, action `mood:N`), and a second row of starts (`NowCard.starts`, up to 4 from the start
+  row); a running card has Pause and Stop. Untracked gaps of 15 min or less don't count against the Tracked ring,
+  the score or the streak (`TimeLog.countsAsUntracked`). Work time has one rule (`TimeLog.isWork`) for the ring,
+  score and `WorkDone`. Lunch and dinner are planned every day at learned times (`routines.lunchTime`, learned
+  from anything logged under Meals), unless a meal of yours is within 90 min. Old Screen Time automations that keep
+  running (≥5 a day) keep the setup card up, naming them. Backups encode off the main thread; `DateFormatter.local`
+  is cached. Not done: one grid shared by Schedule and the Group tab, renaming the version-named files. Needs a CI
+  compile and a device check: Lock Screen card height with the starts row, the day slide, Group past days.
 
 - v1.7.4 (from the 1.7.3 feedback and telemetry in the `darsh` server backup): your corrected sleep wins (§3.3),
   pull-to-refresh waits only for the phone's own data (`pullToRefresh`: sensors, log, plan; the backup, outbox and

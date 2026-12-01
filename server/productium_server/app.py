@@ -110,7 +110,10 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         if board.owner(group, member) != digest:
             return json_response({"error": "not a member"}, 403)
         if request.method == "GET":
-            return json_response({"members": board.activity_members(group)})
+            at = request.query_params.get("at")
+            if at is not None and not (at.isdigit() and len(at) <= 11):
+                return json_response({"error": "bad at"}, 400)
+            return json_response({"members": board.activity_members(group, int(at) if at else None)})
         raw = bytearray()
         async for chunk in request.stream():
             if len(raw) + len(chunk) > Board.MAX_ACTIVITY_BODY:

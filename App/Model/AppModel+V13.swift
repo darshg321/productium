@@ -8,11 +8,14 @@ extension AppModel {
     // MARK: B: the Now activity
 
     func nowState(now: Date = Date()) -> NowState? {
-        NowActivity.make(NowInput(now: now, calendar: cal, entries: state.entries, plan: state.plan, items: state.items,
-                                  book: state.dayRules, tree: state.categories, question: state.inference.pending.first,
-                                  tiles: startButtons(now: now).top, prompts: state.prefs.prompts, goalLine: goalLine(for: running),
-                                  paused: state.paused, resumedEnds: resumedEnds, overrun: currentOverrun,
-                                  schoolDay: isSchoolDay(now)))
+        let buttons = startButtons(now: now)
+        var input = NowInput(now: now, calendar: cal, entries: state.entries, plan: state.plan, items: state.items,
+                             book: state.dayRules, tree: state.categories, question: state.inference.pending.first,
+                             tiles: buttons.top, prompts: state.prefs.prompts, goalLine: goalLine(for: running),
+                             paused: state.paused, resumedEnds: resumedEnds, overrun: currentOverrun,
+                             schoolDay: isSchoolDay(now), lastMood: state.moods.map(\.at).max())
+        input.startRow = buttons.row
+        return NowActivity.make(input)
     }
 
     var currentOverrun: EntryOverrun? {
@@ -55,6 +58,8 @@ extension AppModel {
         switch parts.first ?? "" {
         case "stop":
             stopRunning(source: "live activity")
+        case "mood":
+            if let m = Int(arg), (1...5).contains(m) { logMood(m, energy: nil, note: nil) }
         case "pause":
             pauseRunning(source: "live activity")
         case "resume":

@@ -273,18 +273,19 @@ public enum Planner {
                     busy.append(Interval(start: b.start, end: b.end))
                     fixed.append(b)
                 }
+                // v1.7.6: lunch and dinner every day at their learned times. A meal of yours near that time (logged,
+                // or a timetable lunch) is that meal: the learned one steps aside.
                 let beliefs = input.beliefs
-                let dinnerMinutes = beliefs.minutes("routines.dinnerMinutes")
-                // "Dinner 7:30" said as an entry is your dinner: the learned one steps aside.
-                let ownMeal = fixedEntries(on: day).contains { input.categories.isUnder($0.category, CategoryTree.meals) }
-                if dinnerMinutes > 0 && !ownMeal && !prefs.schoolDays.isEmpty {
-                    let dinner = TimeOfDay(minutes: beliefs.minutes("routines.dinnerTime"))
-                    let s = at(day, dinner), e = s.addingTimeInterval(Double(dinnerMinutes) * 60)
-                    if !busy.contains(where: { $0.start < e && s < $0.end }) {
-                        busy.append(Interval(start: s, end: e))
-                        fixed.append(PlannedBlock(id: stableId("m", "dinner", day), kind: .meal,
-                                                  start: s, end: e, title: "Dinner"))
-                    }
+                let meals = entries(on: day).filter { $0.source != .plan && input.categories.isUnder($0.category, CategoryTree.meals) }
+                    + openEntries(on: day).filter { $0.title.plainKey.contains("lunch") }
+                for (meal, title) in [("lunch", "Lunch"), ("dinner", "Dinner")] where prefs.assumeRoutines != false {
+                    let minutes = beliefs.minutes("routines.\(meal)Minutes")
+                    let s = at(day, TimeOfDay(minutes: beliefs.minutes("routines.\(meal)Time")))
+                    let e = s.addingTimeInterval(Double(minutes) * 60)
+                    guard minutes > 0, !meals.contains(where: { $0.start < e.addingTimeInterval(5400) && s.addingTimeInterval(-5400) < $0.end }),
+                          !busy.contains(where: { $0.start < e && s < $0.end }) else { continue }
+                    busy.append(Interval(start: s, end: e))
+                    fixed.append(PlannedBlock(id: stableId("m", meal, day), kind: .meal, start: s, end: e, title: title))
                 }
 
                 // D7: habits keep their usual slot when it's free (planned and assumed, like any routine).

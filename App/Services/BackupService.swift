@@ -100,20 +100,22 @@ extension AppModel {
         guard !backingUp, state.onboarded, force || BackupFiles.isDue(last: state.backup.lastWrite, now: Date()) else { return }
         backingUp = true
         defer { backingUp = false }
+        var data: Data?
         do {
-            let data = try await backupData()
-            let name = try BackupService.write(data, now: Date(), calendar: cal)
-            lastBackupBytes = data.count
+            let encoded = try await backupData()
+            data = encoded
+            let name = try BackupService.write(encoded, now: Date(), calendar: cal)
+            lastBackupBytes = encoded.count
             state.backup.lastWrite = Date()
             state.backup.lastFile = name
             state.backup.lastError = nil
-            log(.storage, "backup_written", ["file": name, "bytes": "\(data.count)"])
-            await uploadServerBackup(data)
+            log(.storage, "backup_written", ["file": name, "bytes": "\(encoded.count)"])
+            await uploadServerBackup(encoded)
         } catch {
             state.backup.lastError = error.localizedDescription
             state.backup.lastErrorAt = Date()
             log(.storage, "backup_failed", level: .error, ["error": "\(error)"])
-            if let data = try? await backupData() { await uploadServerBackup(data) }
+            if let d = data { await uploadServerBackup(d) } else if let d = try? await backupData() { await uploadServerBackup(d) }
         }
         save()
     }

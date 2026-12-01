@@ -38,6 +38,8 @@ struct NowLiveActivity: Widget {
                             if let since = card.ends ?? card.since {
                                 Text(since, style: .timer).monospacedDigit().font(.caption)
                                     .multilineTextAlignment(.trailing).frame(maxWidth: 80)
+                            } else if card.mood == true {
+                                MoodButtons()
                             } else if let r = context.state.rings {
                                 MiniRings(rings: r).frame(width: 28, height: 28)
                             }
@@ -45,6 +47,7 @@ struct NowLiveActivity: Widget {
                         if let d = card.detail { Text(d).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                         if let busy = context.state.busy { BusyLine(text: busy) }
                         NowButtons(card: card)
+                        StartRow(starts: card.starts ?? [])
                     }
                 }
             } compactLeading: {
@@ -94,81 +97,74 @@ private struct NowLockScreen: View {
     let rings: NowAttributes.Rings?
     let busy: String?
 
+    /// v1.7.6: title, subtitle and the timer share one row so a second row of starts fits in the 160 pt card.
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             if let busy { BusyLine(text: busy) }
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
                 Image(systemName: NowLook.symbol(card.kind))
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 30, height: 30)
                     .background(NowLook.tint(card.kind), in: Circle())
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(card.title).font(.headline).foregroundStyle(.white).lineLimit(2)
-                }
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    if let sub = card.subtitle { Text(sub).font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineLimit(1) }
-                    if let d = card.detail { Text(d).font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1) }
+                    if let sub = card.subtitle { Text(sub).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1) }
+                    if let d = card.detail { Text(d).font(.caption2).foregroundStyle(.white.opacity(0.6)).lineLimit(1) }
                 }
                 Spacer(minLength: 4)
                 if card.kind == "running", let since = card.ends ?? card.since {
-                    Text(since, style: .timer).monospacedDigit().font(.system(.title, design: .rounded).weight(.semibold))
+                    Text(since, style: .timer).monospacedDigit().font(.system(.title2, design: .rounded).weight(.semibold))
                         .foregroundStyle(NowLook.tint(card.kind))
-                        .multilineTextAlignment(.trailing).frame(maxWidth: 110)
+                        .multilineTextAlignment(.trailing).frame(maxWidth: 92)
+                } else if card.mood == true {
+                    MoodButtons()
                 } else if let rings {
-                    MiniRings(rings: rings).frame(width: 40, height: 40)
+                    MiniRings(rings: rings).frame(width: 36, height: 36)
                         .accessibilityLabel("Work \(rings.workLabel), tracked \(rings.trackedLabel), limit \(rings.limitLabel)")
                 }
             }
             NowButtons(card: card)
+            StartRow(starts: card.starts ?? [])
         }
     }
 }
 
-/// Claude is working in the background (sorting categories, the weekly note).
-private struct BusyLine: View {
-    let text: String
+/// v1.7.6: other things to start or switch to, one tap each.
+private struct StartRow: View {
+    let starts: [NowAttributes.Button]
 
     var body: some View {
-        Label(text, systemImage: "sparkles").font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+        if !starts.isEmpty {
+            HStack(spacing: 6) {
+                ForEach(starts, id: \.action) { b in
+                    Button(intent: NowActionIntent(action: b.action)) {
+                        if let s = b.symbol { Label(b.label, systemImage: s).lineLimit(1) } else { Text(b.label).lineLimit(1) }
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .tint(.white)
+                    .accessibilityLabel("Start \(b.label)")
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .minimumScaleFactor(0.8)
+        }
     }
 }
 
-private struct NowButtons: View {
-    let card: NowAttributes.Card
-
+/// v1.7.6: how are you feeling, in one tap (logged as 1, 3 or 5).
+private struct MoodButtons: View {
     var body: some View {
-        if !card.buttons.isEmpty || card.other {
-            HStack(spacing: 6) {
-                ForEach(card.buttons, id: \.action) { b in
-                    if b.action.hasPrefix("overrun:"), b.action.hasSuffix(":pick"),
-                       let id = b.action.split(separator: ":").dropFirst().first, let url = AppInfo.url("overrun/\(id)") {
-                        Link(b.label, destination: url).buttonStyle(.borderedProminent)
-                            .buttonBorderShape(.capsule).tint(.white.opacity(0.2))
-                    } else {
-                    Button(intent: NowActionIntent(action: b.action)) {
-                        if let s = b.symbol, card.buttons.count >= 4 { Image(systemName: s).accessibilityLabel(b.label) }
-                        else if let s = b.symbol { Label(b.label, systemImage: s).lineLimit(1) } else { Text(b.label).lineLimit(1) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
-                    .tint(b.action == "stop" ? .red : Color.white.opacity(0.2))
-                    }
-                }
-                if card.other {
-                    Link(destination: AppInfo.url(card.kind == "question" ? "question" : "box")!) {
-                        Label("Other", systemImage: "text.bubble").lineLimit(1)
-                    }
-                        .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.capsule)
-                        .tint(Color.white.opacity(0.2))
-                }
+        HStack(spacing: 4) {
+            ForEach([(1, "😔", "Rough"), (3, "😐", "Okay"), (5, "😊", "Good")], id: \.0) { m in
+                Button(intent: NowActionIntent(action: "mood:\(m.0)")) { Text(m.1).font(.title3) }
+                    .buttonStyle(.plain)
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.15), in: Circle())
+                    .accessibilityLabel("Mood: \(m.2)")
             }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
         }
     }
 }

@@ -36,6 +36,10 @@ public struct NowCard: Codable, Hashable, Sendable {
     public var ends: Date?
     /// v1.6 C2: a task's first step and due day ("First: outline · due Thu Nov 26").
     public var detail: String?
+    /// v1.7.6: mood buttons in place of the rings (no mood logged for a while).
+    public var mood = false
+    /// v1.7.6: a second row of things to start (switching from what's running, or starting during class).
+    public var starts: [NowButton] = []
 
     public init(kind: NowKind, title: String, subtitle: String? = nil, since: Date? = nil, buttons: [NowButton] = [], other: Bool = false,
                 ends: Date? = nil) {
@@ -67,6 +71,8 @@ public struct NowInput {
     public var question: Inference?
     /// The likeliest tiles now (A3), for "What are you doing?".
     public var tiles: [QuickStart]
+    /// The whole start row (pinned first), for the cards' second row of starts. Empty: `tiles`.
+    public var startRow: [QuickStart] = []
     public var prompts: PromptSettings
     public var goalLine: String?
     /// v1.6 C1: a paused session, and a resumed session's countdown end.
@@ -74,10 +80,14 @@ public struct NowInput {
     public var resumedEnds: Date?
     public var overrun: EntryOverrun?
     public var schoolDay: Bool
+    /// When a mood was last logged (nil: never).
+    public var lastMood: Date?
 
     public init(now: Date, calendar: Calendar, entries: [Entry], plan: Plan, items: [WorkItem], book: DayRuleBook = DayRuleBook(),
                 tree: CategoryTree, question: Inference? = nil, tiles: [QuickStart] = [], prompts: PromptSettings = PromptSettings(),
-                goalLine: String? = nil, paused: PausedSession? = nil, resumedEnds: Date? = nil, overrun: EntryOverrun? = nil, schoolDay: Bool = false) {
+                goalLine: String? = nil, paused: PausedSession? = nil, resumedEnds: Date? = nil, overrun: EntryOverrun? = nil, schoolDay: Bool = false,
+                lastMood: Date? = nil) {
+        self.lastMood = lastMood
         self.paused = paused
         self.overrun = overrun
         self.schoolDay = schoolDay
@@ -100,8 +110,37 @@ public enum NowActivity {
     /// The shortest untracked stretch worth asking about live.
     public static let untrackedAfter = 10
 
+    /// How long after a logged mood the card asks again.
+    public static let moodEvery: TimeInterval = 4 * 3600
+
     /// The state that wins now (nil: nothing to show, e.g. asleep with nothing planned).
     public static func make(_ x: NowInput) -> NowState? {
+        guard var state = card(x) else { return nil }
+        state.card.starts = starts(for: state.card, x)
+        if let then = state.then { state.then?.starts = starts(for: then, x) }
+        // v1.7.6: cards without a timer show mood buttons where the rings go when none was logged lately.
+        if !quiet(x.now, x), x.lastMood.map({ x.now.timeIntervalSince($0) >= moodEvery }) ?? true {
+            if ![.running, .question].contains(state.card.kind) { state.card.mood = true }
+            if let k = state.then?.kind, ![.running, .question].contains(k) { state.then?.mood = true }
+        }
+        return state
+    }
+
+    /// How many starts fit in the second row.
+    public static let startsShown = 4
+
+    /// Tiles to start from the card, other than what's running and what its own buttons already start.
+    static func starts(for card: NowCard, _ x: NowInput) -> [NowButton] {
+        guard ![.question, .untracked].contains(card.kind) else { return [] }
+        let running = TimeLog.running(x.entries).map { CategoryRules.key($0.title) }
+        let shown = Set(card.buttons.map(\.action))
+        var seen = Set<String>()
+        return (x.startRow.isEmpty ? x.tiles : x.startRow)
+            .filter { $0.key != running && !shown.contains("start:\($0.title)") && seen.insert($0.key).inserted }
+            .prefix(startsShown).map { NowButton("start:\($0.title)", $0.title, $0.symbol) }
+    }
+
+    static func card(_ x: NowInput) -> NowState? {
         let hm = DateFormatter.local("H:mm", x.calendar)
         let on = { (k: PromptKind) in x.prompts[k] == .liveActivity }
         if let r = TimeLog.running(x.entries) {
@@ -122,12 +161,9 @@ public enum NowActivity {
                 if let e = x.resumedEnds, e > x.now { s.card.ends = e }
                 return decorate(s)
             }
-            var buttons = [NowButton("stop", "Stop", "stop.fill")]
-            if let t = x.tiles.first(where: { $0.key != CategoryRules.key(r.title) }) {
-                buttons.append(NowButton("start:\(t.title)", t.title, t.symbol))
-            }
             return decorate(NowState(card: NowCard(kind: .running, title: r.title, subtitle: x.goalLine ?? x.tree.pathText(r.category),
-                                                   since: r.start, buttons: buttons, other: true)))
+                                                   since: r.start, buttons: [NowButton("pause", "Pause", "pause.fill"),
+                                                                             NowButton("stop", "Stop", "stop.fill")], other: true)))
         }
         if let p = x.paused {
             return NowState(card: NowCard(kind: .running, title: "Paused: \(p.title)", subtitle: "Paused at \(hm.string(from: p.pausedAt))",

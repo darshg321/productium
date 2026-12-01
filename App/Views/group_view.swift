@@ -8,6 +8,10 @@ struct GroupView: View {
     @State private var activityUnavailable = false
     @State private var adding = false
     @State private var confirmLeave = false
+    /// v1.7.6: the day shown (today, or one of the last two weeks), and which way the last change went.
+    @State private var day = Calendar.current.startOfDay(for: Date())
+    @State private var forward = true
+    static let daysBack = 13
 
     var body: some View {
         let groups = model.state.leaderboard.groups
@@ -17,19 +21,25 @@ struct GroupView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     if let g = group {
                         groupHeader(g, groups: groups)
-                        if let board, board.groupId == g.id {
-                            let members = board.value.members
-                            if members.isEmpty {
-                                Text("No members yet.").foregroundStyle(.secondary)
+                        dayBar
+                        VStack(alignment: .leading, spacing: 20) {
+                            if let board, board.groupId == g.id {
+                                let members = board.value.members
+                                if members.isEmpty {
+                                    Text("No members yet.").foregroundStyle(.secondary)
+                                }
+                                ForEach(members.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { member in
+                                    GroupMemberCard(member: member, isYou: member.id == g.memberId, live: isToday)
+                                }
+                            } else if activityUnavailable {
+                                Text("Group activity is unavailable. Pull to refresh or try again later.").foregroundStyle(.secondary)
+                            } else {
+                                ProgressView().frame(maxWidth: .infinity)
                             }
-                            ForEach(members.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { member in
-                                GroupMemberCard(member: member, isYou: member.id == g.memberId)
-                            }
-                        } else if activityUnavailable {
-                            Text("Live group activity is unavailable. Pull to refresh or try again later.").foregroundStyle(.secondary)
-                        } else {
-                            ProgressView().frame(maxWidth: .infinity)
                         }
+                        .id(day)
+                        .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading),
+                                                removal: .move(edge: forward ? .leading : .trailing)))
                         scores(g)
                     } else {
                         TitledCard("Groups") {
@@ -41,6 +51,12 @@ struct GroupView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 32)
             }
+            .clipped()
+            .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { v in
+                let w = v.translation.width
+                guard abs(w) > 80, abs(w) > abs(v.translation.height) * 2 else { return }
+                step(w < 0 ? 1 : -1)
+            })
             .background(Theme.background)
             .navigationTitle("Group")
             .refreshable {
@@ -49,12 +65,13 @@ struct GroupView: View {
                     await refresh(group)
                 }
             }
-            .task(id: group?.id) {
+            .task(id: "\(group?.id ?? "")|\(day.timeIntervalSince1970)") {
                 board = nil
                 activityUnavailable = false
                 guard let group else { return }
                 model.queueGroupActivity()
                 await model.refreshLeaderboards()
+                guard isToday else { await refresh(group); return }
                 while !Task.isCancelled {
                     await refresh(group)
                     try? await Task.sleep(for: .seconds(60))
@@ -69,8 +86,38 @@ struct GroupView: View {
         }
     }
 
+    private var isToday: Bool { Calendar.current.isDateInToday(day) }
+
+    /// Back two weeks, forward to today, a day at a time; the cards slide in from that side.
+    private var dayBar: some View {
+        let cal = Calendar.current
+        let oldest = cal.date(byAdding: .day, value: -Self.daysBack, to: cal.startOfDay(for: Date())) ?? day
+        return HStack {
+            Button { step(-1) } label: { Image(systemName: "chevron.left") }
+                .disabled(day <= oldest).accessibilityLabel("Previous day")
+            Spacer()
+            Text(cal.isDateInToday(day) ? "Today" : cal.isDateInYesterday(day) ? "Yesterday"
+                 : day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+                .font(.subheadline.weight(.semibold))
+            Spacer()
+            Button { step(1) } label: { Image(systemName: "chevron.right") }
+                .disabled(isToday).accessibilityLabel("Next day")
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func step(_ days: Int) {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        guard let new = cal.date(byAdding: .day, value: days, to: day), new <= today,
+              new >= cal.date(byAdding: .day, value: -Self.daysBack, to: today) ?? new else { return }
+        forward = days > 0
+        DispatchQueue.main.async { withAnimation(.snappy) { day = new } }
+    }
+
     private func refresh(_ group: BoardGroup) async {
-        let fetched = try? await LeaderboardClient.activity(group)
+        let noon = Calendar.current.date(byAdding: .hour, value: 12, to: day)
+        let fetched = try? await LeaderboardClient.activity(group, at: isToday ? nil : noon)
         guard !Task.isCancelled else { return }
         let groups = model.state.leaderboard.groups
         guard (groups.first { $0.id == groupId } ?? groups.first)?.id == group.id else { return }
@@ -130,32 +177,34 @@ struct GroupView: View {
 private struct GroupMemberCard: View {
     let member: GroupActivityBoard.Member
     let isYou: Bool
+    /// Today's live card; false for a past day (its last post, nothing running).
+    var live = true
 
     var body: some View {
         TitledCard(isYou ? "\(member.name) (you)" : member.name) {
-            if let activity = member.activity, time(activity.dayEnd) > Date() {
+            if let activity = member.activity, !live || time(activity.dayEnd) > Date() {
                 HStack(spacing: 16) {
                     ActivityRings(rings: activity.rings, lineWidth: 7).frame(width: 72, height: 72)
                     RingLegendRows(rings: activity.rings)
                     Spacer(minLength: 0)
                 }
-                if let current = activity.current {
+                if live, let current = activity.current {
                     activityRow(current, label: "Tracking", subtitle: "Since \(time(current.start).formatted(date: .omitted, time: .shortened))")
                 }
                 if let last = activity.last {
                     activityRow(last, label: "Last", subtitle: span(last))
                 }
-                if let updated = activity.updatedAt {
+                if live, let updated = activity.updatedAt {
                     Text("Updated \(time(updated).formatted(.relative(presentation: .named)))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if !activity.schedule.isEmpty || !(activity.planned ?? []).isEmpty {
-                    DisclosureGroup("Today’s Schedule") {
+                    DisclosureGroup(live ? "Today’s Schedule" : "Schedule") {
                         GroupDayGrid(activity: activity).padding(.top, 8)
                     }
                 }
             } else {
-                Text("No activity shared today yet.").foregroundStyle(.secondary)
+                Text(live ? "No activity shared today yet." : "Nothing shared that day.").foregroundStyle(.secondary)
             }
         }
     }

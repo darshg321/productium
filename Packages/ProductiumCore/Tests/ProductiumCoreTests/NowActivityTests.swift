@@ -30,7 +30,25 @@ final class NowActivityTests: XCTestCase {
         XCTAssertEqual(s.card.kind, .running)
         XCTAssertEqual(s.card.title, "Gaming")
         XCTAssertEqual(s.card.since, Fx.mon(16))
-        XCTAssertEqual(s.card.buttons.first?.action, "stop")
+        XCTAssertEqual(s.card.buttons.map(\.action), ["pause", "stop"])
+        XCTAssertFalse(s.card.starts.isEmpty, "v1.7.6: other things to switch to")
+        XCTAssertFalse(s.card.starts.contains { $0.label == "Gaming" })
+        XCTAssertLessThanOrEqual(s.card.starts.count, NowActivity.startsShown)
+    }
+
+    func testStartsUseTheWholeRowWithoutRepeats() {
+        let es = Fx.timetable + [told("Gaming", Fx.mon(16), nil)]
+        var x = input(Fx.mon(16, 30), entries: es)
+        var q = QuickStarts()
+        q.seedTemplates(at: Fx.mon(0, plusDays: -3))
+        x.startRow = q.ranked(entries: es, now: Fx.mon(16, 30), calendar: cal).row
+        let starts = NowActivity.make(x)!.card.starts
+        XCTAssertEqual(starts.count, NowActivity.startsShown)
+        XCTAssertEqual(Set(starts.map(\.action)).count, starts.count)
+        XCTAssertTrue(starts.allSatisfy { $0.action.hasPrefix("start:") })
+        let untracked = Fx.timetable + [told("Bus home", Fx.mon(15, plusDays: 1), Fx.mon(15, 30, plusDays: 1), CategoryTree.travel)]
+        XCTAssertTrue(NowActivity.make(input(Fx.mon(16, 10, plusDays: 1), entries: untracked))!.card.starts.isEmpty,
+                      "the untracked card's buttons are already starts")
     }
 
     func testAQuestionBeatsUntracked() {
@@ -89,5 +107,18 @@ final class NowActivityTests: XCTestCase {
 
     func testQuietAtNight() {
         XCTAssertNil(NowActivity.make(input(Fx.mon(23, 30), entries: Fx.timetable)))
+    }
+
+    func testMoodButtonsWhenNoneLoggedLately() {
+        let es = Fx.timetable + [told("Bus home", Fx.mon(15, plusDays: 1), Fx.mon(15, 30, plusDays: 1), CategoryTree.travel)]
+        let now = Fx.mon(16, 10, plusDays: 1)
+        var x = input(now, entries: es)
+        XCTAssertEqual(NowActivity.make(x)?.card.mood, true)
+        x.lastMood = now.addingTimeInterval(-3600)
+        XCTAssertEqual(NowActivity.make(x)?.card.mood, false, "logged an hour ago")
+        x.lastMood = now.addingTimeInterval(-NowActivity.moodEvery)
+        XCTAssertEqual(NowActivity.make(x)?.card.mood, true)
+        let running = input(Fx.mon(16, 30), entries: Fx.timetable + [told("Gaming", Fx.mon(16), nil)])
+        XCTAssertEqual(NowActivity.make(running)?.card.mood, false, "a running card keeps its timer")
     }
 }

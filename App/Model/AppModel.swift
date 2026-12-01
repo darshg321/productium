@@ -1516,6 +1516,7 @@ final class AppModel {
         let item = outboxId.flatMap { id in state.outbox.items.first { $0.id == id } }
         let ok = await dump(item?.boxText(now: Date(), calendar: cal) ?? text, images: images, outboxId: outboxId)
         if !ok, let id = outboxId { failOutbox(id) }
+        if ok, !state.outbox.untried(now: Date()).isEmpty { Task { await flushOutbox() } }
         if source != .app {
             if ok {
                 let t = state.conversation.turns.last
@@ -1740,8 +1741,10 @@ final class AppModel {
         }
     }
 
+    /// The bundle is gathered here; the ~10 MB encode runs off the main thread so the app doesn't stall.
     func backupData() async throws -> Data {
-        try ExportBundle.encoder().encode(await ExportService.make(self))
+        let bundle = await ExportService.make(self)
+        return try await Task.detached(priority: .utility) { try ExportBundle.encoder().encode(bundle) }.value
     }
 
     var backupFilename: String {

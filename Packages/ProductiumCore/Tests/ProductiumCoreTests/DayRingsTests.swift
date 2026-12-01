@@ -82,4 +82,33 @@ final class DayRingsTests: XCTestCase {
         XCTAssertNotNil(hours.best)
         XCTAssertEqual(hours.worst, 20, "the evening scrolling")
     }
+
+    func testShortGapsDontCountAsUntracked() {
+        let day = Fx.mon(0, plusDays: 1)
+        let at = { (h: Int, m: Int) in Fx.mon(h, m, plusDays: 1) }
+        func told(_ t: String, _ s: Date, _ e: Date, _ c: CategoryID) -> Entry {
+            Entry(title: t, start: s, end: e, category: c, source: .you, createdAt: e)
+        }
+        let entries = [
+            told("Sleep", Fx.mon(23, plusDays: 0), at(7, 0), CategoryTree.sleep),
+            told("Scrolling", at(7, 0), at(8, 0), CategoryTree.scrolling),
+            told("Work", at(8, 10), at(9, 0), CategoryTree.work),
+            told("Free", at(9, 20), at(10, 0), CategoryTree.free),
+        ]
+        let r = DayRings.make(day, asked: [:], entries: entries, items: [], tree: CategoryTree(), limit: 60, now: at(10, 0), calendar: cal)
+        XCTAssertEqual(r.wakingMinutes - r.trackedMinutes, 20, "the 10 min gap after scrolling is free, the 20 min one counts")
+    }
+
+    func testTheWorkRingAndWorkDoneAgree() {
+        let day = Fx.mon(0, plusDays: 1)
+        let at = { (h: Int, m: Int) in Fx.mon(h, m, plusDays: 1) }
+        let entries = Fx.timetable + [
+            Entry(title: "Film reel", start: at(16, 0), end: at(17, 30), category: CategoryTree.work, source: .you, createdAt: at(17, 30)),
+            Entry(title: "Scrolling", start: at(17, 30), end: at(18, 0), category: CategoryTree.scrolling, source: .you, createdAt: at(18, 0)),
+        ]
+        let r = DayRings.make(day, asked: [:], entries: entries, items: [], tree: CategoryTree(), limit: 60, now: at(20, 0), calendar: cal)
+        let done = WorkDone.minutes(on: day, entries: entries, tree: CategoryTree(), now: at(20, 0), progress: [], calendar: cal)
+        XCTAssertEqual(r.workMinutes, 90, "work with no task counts; class doesn't")
+        XCTAssertEqual(done, r.workMinutes)
+    }
 }

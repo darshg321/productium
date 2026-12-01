@@ -96,6 +96,44 @@ def test_group_activity_is_members_only_and_expires(client, monkeypatch):
     assert all(row["activity"] is None for row in client.get(live, headers=auth).json()["members"])
 
 
+def test_group_activity_keeps_past_days(client, monkeypatch):
+    from productium_server import board
+
+    member = f"/v1/g/{G}/m/{M}"
+    live = member + "/activity"
+    auth = {"Authorization": f"Bearer {K}"}
+    assert client.put(member, json=POST, headers=auth).status_code == 200
+    now = int(time.time())
+    rings = {"workMinutes": 2, "workGoal": 60, "wakingMinutes": 4, "trackedMinutes": 3, "gaps": 0,
+             "limitMinutes": 0, "limitGoal": 30}
+
+    def day(start: int, title: str) -> dict:
+        block = {"title": title, "category": "Work", "start": start + 60, "end": start + 120}
+        return {"dayStart": start, "dayEnd": start + 86400, "schedule": [block], "last": block,
+                "current": {"title": "Drawing", "category": "Work", "start": start + 130}, "rings": rings}
+
+    yesterday = now - 86400 - 300
+    from productium_server import app as server_app
+    monkeypatch.setattr(board, "time", SimpleNamespace(time=lambda: yesterday + 200))
+    monkeypatch.setattr(server_app.time, "time", lambda: yesterday + 200)
+    assert client.put(live, json=day(yesterday, "Monday work"), headers=auth).status_code == 200
+    monkeypatch.undo()
+    monkeypatch.setattr(board, "time", SimpleNamespace(time=lambda: now))
+    assert client.put(live, json=day(now - 300, "Tuesday work"), headers=auth).status_code == 200
+
+    def at(t: int) -> dict | None:
+        rows = client.get(f"{live}?at={t}", headers=auth).json()["members"]
+        return next(row["activity"] for row in rows if row["id"] == M)
+
+    assert at(yesterday + 1000)["last"]["title"] == "Monday work"
+    assert at(yesterday + 1000)["current"] is None, "a finished day has nothing running"
+    assert at(now)["last"]["title"] == "Tuesday work"
+    assert at(yesterday - 86400) is None
+    assert client.get(f"{live}?at=soon", headers=auth).status_code == 400
+    monkeypatch.setattr(board, "time", SimpleNamespace(time=lambda: yesterday + 86400 * (board.Board.HISTORY_DAYS + 1) + 10))
+    assert at(yesterday + 1000) is None, "kept two weeks"
+
+
 def test_group_full(client):
     from productium_server.board import Board
     Board.MAX_MEMBERS, old = 1, Board.MAX_MEMBERS

@@ -124,6 +124,8 @@ public struct Beliefs: Codable, Hashable, Sendable {
         Belief(group: "study", key: "freeDayFreeTime", label: "Free time you keep on a free day", value: 180, unit: "min"),
         Belief(group: "study", key: "focusMinutes", label: "Focus length", value: 40, unit: "min", bindsTo: "planner.maxBlockMinutes"),
         Belief(group: "study", key: "breakMinutes", label: "Break length", value: 10, unit: "min"),
+        Belief(group: "routines", key: "lunchTime", label: "Lunch", value: 12 * 60, unit: "time"),
+        Belief(group: "routines", key: "lunchMinutes", label: "Lunch length", value: 30, unit: "min"),
         Belief(group: "routines", key: "dinnerTime", label: "Dinner", value: 18 * 60 + 30, unit: "time"),
         Belief(group: "routines", key: "dinnerMinutes", label: "Dinner length", value: 30, unit: "min"),
         Belief(group: "sleep", key: "chronotype", label: "Chronotype (hours later than average)", value: Chronotype.late.shiftHours, unit: "h"),

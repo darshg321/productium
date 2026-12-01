@@ -140,7 +140,7 @@ struct PauseBeforeScrollingIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
         AppModel.shared.log(.intent, "PauseBeforeScrollingIntent", ["kind": kind?.rawValue ?? ""])
-        AppModel.shared.noteScreenAutomation(category: kind != nil)
+        AppModel.shared.noteScreenAutomation(old: kind == nil ? "Pause Before Scrolling (no kind)" : nil)
         defer { AppModel.shared.rebuildAppEntries() }
         guard Friction.opened(app, kind: kind?.kind ?? .scrolling) else { return .result(value: false) }
         Friction.pausedAt = Date()
@@ -160,7 +160,7 @@ struct ShouldPauseIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
         await AppModel.shared.log(.intent, "ShouldPauseIntent")
-        await AppModel.shared.noteScreenAutomation(category: false)
+        await AppModel.shared.noteScreenAutomation(old: "Should I Pause?")
         let pause = Friction.opened(app, kind: .scrolling)
         await AppModel.shared.rebuildAppEntries()
         return .result(value: pause)
@@ -169,12 +169,14 @@ struct ShouldPauseIntent: AppIntent {
 
 struct ClosedDistractingAppIntent: AppIntent {
     static var title: LocalizedStringResource = "Closed a Distracting App"
+    /// Older: kept running for automations made with it, hidden from the action list (App Closed / App Opened replace it).
+    static var isDiscoverable = false
     static var description = IntentDescription("Use it in an “App is closed” automation with the same apps as the pause, and in an “App is opened” automation for the other apps you use (Messages, Safari, Camera…): opening any other app ends the session. Productium counts the minutes and stops the check-ins.")
     @Parameter(title: "App (leave empty for “any”)") var app: String?
 
     func perform() async throws -> some IntentResult & ReturnsValue<Int> {
         await AppModel.shared.log(.intent, "ClosedDistractingAppIntent")
-        await AppModel.shared.noteScreenAutomation(category: false)
+        await AppModel.shared.noteScreenAutomation(old: "Closed a Distracting App")
         let minutes = Friction.closed(app)
         await AppModel.shared.rebuildAppEntries()
         return .result(value: minutes)
@@ -192,7 +194,7 @@ struct AppOpenedIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         AppModel.shared.log(.intent, "AppOpenedIntent", ["kind": kind.rawValue, "app": String((app ?? "").prefix(40))])
-        AppModel.shared.noteScreenAutomation(category: true)
+        AppModel.shared.noteScreenAutomation(old: nil)
         AppModel.shared.appOpened(kind.kind, app: app)
         return .result()
     }
@@ -207,7 +209,7 @@ struct AppClosedIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Int> {
         AppModel.shared.log(.intent, "AppClosedIntent", ["kind": kind.rawValue])
-        AppModel.shared.noteScreenAutomation(category: true)
+        AppModel.shared.noteScreenAutomation(old: nil)
         let minutes = Friction.closed(kind.kind, app: app)
         AppModel.shared.rebuildAppEntries()
         return .result(value: minutes)
@@ -218,13 +220,15 @@ struct AppClosedIntent: AppIntent {
 /// that typed a real one; v1.7.4's App Opened replaces it.
 struct OpenedAppIntent: AppIntent {
     static var title: LocalizedStringResource = "Opened an App"
+    /// Older: kept running for automations made with it, hidden from the action list (App Closed / App Opened replace it).
+    static var isDiscoverable = false
     static var description = IntentDescription("Older: use App Opened instead. Logs the app named in App (Shortcut Input doesn't work).")
     @Parameter(title: "App") var app: String
 
     @MainActor
     func perform() async throws -> some IntentResult {
         AppModel.shared.log(.intent, "OpenedAppIntent", ["app": String(app.prefix(40))])
-        AppModel.shared.noteScreenAutomation(category: false)
+        AppModel.shared.noteScreenAutomation(old: "Opened an App")
         AppModel.shared.appOpened(app)
         return .result()
     }

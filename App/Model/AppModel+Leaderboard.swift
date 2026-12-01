@@ -6,8 +6,9 @@ import ProductiumCore
 enum LeaderboardClient {
     enum Failure: Error { case status(Int), url }
 
-    private static func request(_ g: BoardGroup, member: Bool, activity: Bool = false, method: String, body: Data? = nil) async throws -> Data {
-        let path = "/v1/g/\(g.id)" + (member ? "/m/\(g.memberId)" : "") + (activity ? "/activity" : "")
+    private static func request(_ g: BoardGroup, member: Bool, activity: Bool = false, method: String, body: Data? = nil,
+                                query: String = "") async throws -> Data {
+        let path = "/v1/g/\(g.id)" + (member ? "/m/\(g.memberId)" : "") + (activity ? "/activity" : "") + query
         guard let url = URL(string: ProductiumServer.current(g.server) + path) else { throw Failure.url }
         var r = URLRequest(url: url, timeoutInterval: 15)
         r.httpMethod = method
@@ -27,9 +28,12 @@ enum LeaderboardClient {
         _ = try await request(g, member: true, method: "PUT", body: try JSONEncoder().encode(p))
     }
 
-    static func activity(_ g: BoardGroup) async throws -> GroupActivityBoard {
+    /// The group's live day, or with `at` each member's day that contains that moment (the server keeps two weeks).
+    static func activity(_ g: BoardGroup, at: Date? = nil) async throws -> GroupActivityBoard {
         guard ProductiumServer.current(g.server) == ProductiumServer.url else { throw Failure.url }
-        return try JSONDecoder().decode(GroupActivityBoard.self, from: try await request(g, member: true, activity: true, method: "GET"))
+        let query = at.map { "?at=\(Int($0.timeIntervalSince1970))" } ?? ""
+        return try JSONDecoder().decode(GroupActivityBoard.self,
+                                        from: try await request(g, member: true, activity: true, method: "GET", query: query))
     }
 
     static func postActivity(_ post: GroupActivity, to g: BoardGroup) async throws {

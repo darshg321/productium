@@ -63,6 +63,34 @@ final class LearningTests: XCTestCase {
                        "your 7:30 dinner is the dinner; no second one at 6:30")
     }
 
+    func testLunchIsPlannedEveryDayUnlessYoursIsThere() {
+        let meals = { (plan: Plan, d: Int) in
+            plan.blocks.filter { $0.kind == .meal && self.cal.isDate($0.start, inSameDayAs: Fx.mon(12, plusDays: d)) }.map(\.title)
+        }
+        let plan = Planner.plan(Fx.input(now: Fx.mon(5), items: [], entries: Fx.timetable))
+        XCTAssertEqual(meals(plan, 5), ["Lunch", "Dinner"], "a free Saturday has both")
+        XCTAssertEqual(meals(plan, 0), ["Dinner"], "class at noon: no second lunch on top of school")
+        let lunch = Entry(title: "Eating", start: Fx.mon(12, 40, plusDays: 5), end: Fx.mon(13, 5, plusDays: 5), category: CategoryTree.meals,
+                          source: .you)
+        let own = Planner.plan(Fx.input(now: Fx.mon(5), items: [], entries: Fx.timetable + [lunch]))
+        XCTAssertEqual(meals(own, 5), ["Dinner"], "the lunch you put in is the lunch")
+        var prefs = Preferences()
+        prefs.assumeRoutines = false
+        XCTAssertTrue(meals(Planner.plan(Fx.input(now: Fx.mon(5), items: [], entries: Fx.timetable, prefs: prefs)), 5).isEmpty)
+    }
+
+    func testLunchTimeIsLearnedFromMealsYouLog() {
+        let now = Fx.mon(20)
+        let eating = (1...6).map { i in
+            Entry(title: "Eating", start: Fx.mon(12, 30, plusDays: -i), end: Fx.mon(12, 50, plusDays: -i), category: CategoryTree.meals,
+                  source: .you, createdAt: Fx.mon(12, 50, plusDays: -i))
+        }
+        let b = CapacityLearner.learn(Beliefs(), days: [], entries: eating, tree: CategoryTree(), now: now, calendar: cal)
+        XCTAssertGreaterThan(b.minutes("routines.lunchTime"), 12 * 60, "moves from the 12:00 prior toward 12:30")
+        XCTAssertLessThan(b.minutes("routines.lunchMinutes"), 30, "toward 20 min")
+        XCTAssertEqual(b.minutes("routines.dinnerTime"), 18 * 60 + 30, "lunch isn't dinner")
+    }
+
     func testTimelineInfersRoutinesWithoutCheckins() {
         var routines = Routine.defaults
         routines[1].samples = [25, 25, 25]

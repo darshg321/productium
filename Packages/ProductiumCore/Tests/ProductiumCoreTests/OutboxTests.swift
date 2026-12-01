@@ -58,6 +58,21 @@ final class OutboxTests: XCTestCase {
         let later = t0.addingTimeInterval(8 * 86400)
         state.prune(now: later)
         XCTAssertTrue(state.outbox.due(now: later).isEmpty)
-        XCTAssertEqual(state.outbox.pending().map(\.id), [id])
+        XCTAssertEqual(state.outbox.pending(now: later).map(\.id), [id])
+    }
+
+    func testAMessageBeingSentIsNotShownAsNotSent() throws {
+        var box = Outbox()
+        let id = try XCTUnwrap(box.add("bio quiz friday", source: .app, at: t0))
+        XCTAssertTrue(box.pending(now: t0.addingTimeInterval(5)).isEmpty)
+        XCTAssertEqual(box.untried(now: t0.addingTimeInterval(5)).map(\.id), [id])
+        XCTAssertEqual(box.pending(now: t0.addingTimeInterval(Outbox.staleAfter + 60)).map(\.id), [id], "stale")
+        box.failed(id, error: "Offline", at: t0)
+        XCTAssertEqual(box.pending(now: t0.addingTimeInterval(5)).map(\.id), [id])
+        XCTAssertTrue(box.untried(now: t0.addingTimeInterval(120)).isEmpty)
+        var deferred = Outbox()
+        let d = try XCTUnwrap(deferred.add("x", source: .app, at: t0))
+        deferred.deferUntil(t0.addingTimeInterval(3600), error: "Busy", for: d)
+        XCTAssertEqual(deferred.pending(now: t0).map(\.id), [d])
     }
 }

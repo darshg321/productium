@@ -200,6 +200,11 @@ public enum TimeLog {
     /// untracked stretch over 15 minutes).
     public static let transitionMinutes = TrackPrompts.goalMinutes
 
+    /// v1.7.6: an untracked gap this short doesn't count against the Tracked ring, the score or the streak.
+    public static func countsAsUntracked(_ s: LogSlice) -> Bool {
+        s.entry == nil && s.end.timeIntervalSince(s.start) > Double(transitionMinutes) * 60
+    }
+
     /// Roots whose time is productive or essential (School, Work, Essentials, Travel, Sleep).
     static let movingRoots = Set(CategoryTree.seedNodes.filter { $0.parentId == nil && ($0.group == .productive || $0.group == .essential) }.map(\.id))
 
@@ -244,6 +249,15 @@ public enum TimeLog {
 
     /// v1.6 D2: unfocused work counts half in the Work ring and the score; Tracked time stays as it was.
     public static func focusWeight(_ focus: Int?) -> Double { focus == 1 ? 0.5 : 1 }
+
+    /// v1.7.6: the one rule for work time (rings, score, Review, learning): time on a task, or productive time you
+    /// did yourself. Classes, calendar events, the plan and assumed time aren't work.
+    public static func isWork(_ s: LogSlice, tree: CategoryTree) -> Bool {
+        guard let e = s.entry, !s.assumed else { return false }
+        if e.taskId != nil { return true }
+        return tree.group(s.category) == .productive && !tree.isUnder(s.category, CategoryTree.school)
+            && e.source != .calendar && e.source != .plan
+    }
 
     /// v1.5: the last stretch of work you finished (≥10 min, in the last 3 hours) that has no focus rating yet.
     /// v1.6 D3: only time that happened: not skipped, not a session placed ahead that nobody tracked.

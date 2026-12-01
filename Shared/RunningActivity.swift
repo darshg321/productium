@@ -7,7 +7,7 @@ import AppIntents
 struct NowAttributes: ActivityAttributes {
     struct Button: Codable, Hashable {
         /// Run by `NowActionIntent` in the app: stop, start:<title>, answer:<id>:<answer>, yes:<ref>, no:<ref>, task:<id>,
-        /// done:<task id>, extend:<task id>:<minutes>.
+        /// done:<task id>, extend:<task id>:<minutes>, mood:<1–5>.
         var action: String
         var label: String
         var symbol: String?
@@ -25,6 +25,10 @@ struct NowAttributes: ActivityAttributes {
         var ends: Date?
         /// v1.6 C2: a task's first step and due day, under the subtitle.
         var detail: String?
+        /// v1.7.6: mood buttons where the rings go (optional so older activities still decode).
+        var mood: Bool?
+        /// v1.7.6: a second row of things to start.
+        var starts: [Button]?
     }
 
     /// D2: today's three rings, small, in the expanded view.

@@ -10,6 +10,11 @@ struct RestorePreview: Identifiable {
 
 enum Persistence {
     static var url: URL { LocalStore.containerURL.appendingPathComponent("state.json") }
+    /// v1.7.6: archived conversations (most of the state's size) live in their own file, written only when they change,
+    /// so the frequent saves of state.json stay small.
+    static var archiveURL: URL { LocalStore.containerURL.appendingPathComponent("archive.json") }
+    nonisolated(unsafe) private static var savedArchive: ConversationArchive?
+    private static let lock = NSLock()
 
     /// Set when the stored state couldn't be read; `AppModel` writes it to the telemetry on launch (T2).
     nonisolated(unsafe) static var loadError: String?
@@ -37,7 +42,13 @@ enum Persistence {
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
         do {
-            return try dec.decode(AppState.self, from: data)
+            var s = try dec.decode(AppState.self, from: data)
+            // A state.json from before the split still holds the archive; once split, the file is the archive.
+            if let a = try? Data(contentsOf: archiveURL), let archive = try? dec.decode(ConversationArchive.self, from: a) {
+                s.archive = archive
+                savedArchive = archive
+            }
+            return s
         } catch {
             loadError = "\(error) (\(data.count) bytes)"
             return AppState()
@@ -47,11 +58,19 @@ enum Persistence {
     /// Returns the error text when the state couldn't be encoded or written, so callers can record it (T2).
     @discardableResult
     static func save(_ s: AppState) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
+        let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
         do {
-            let data = try enc.encode(s)
-            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            if s.archive != savedArchive {
+                try enc.encode(s.archive).write(to: archiveURL, options: options)
+                savedArchive = s.archive
+            }
+            var main = s
+            main.archive = ConversationArchive()
+            try enc.encode(main).write(to: url, options: options)
             return nil
         } catch {
             return "\(error)"

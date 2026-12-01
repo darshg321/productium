@@ -229,7 +229,12 @@ enum RunningActivity {
         }
         let state = NowAttributes.ContentState(card: card(now.card), then: now.then.map(card), rings: rings.map(mirror), busy: busy)
         let content = ActivityContent(state: state, staleDate: now.until)
-        let started = LocalStore.defaults.double(forKey: startedKey)
+        var started = LocalStore.defaults.double(forKey: startedKey)
+        // An activity from before this was saved (a restore, an older build) counts from now, not from 1970.
+        if started == 0, !current.isEmpty {
+            started = Date().timeIntervalSince1970
+            LocalStore.defaults.set(started, forKey: startedKey)
+        }
         if foreground, !current.isEmpty, Date().timeIntervalSince1970 - started > renewAfter {
             for a in current { Task { await a.end(nil, dismissalPolicy: .immediate) } }
             current = []
@@ -252,7 +257,8 @@ enum RunningActivity {
     static func card(_ c: NowCard) -> NowAttributes.Card {
         NowAttributes.Card(kind: c.kind.rawValue, title: c.title, subtitle: c.subtitle, since: c.since,
                            buttons: c.buttons.map { NowAttributes.Button(action: $0.action, label: $0.label, symbol: $0.symbol) },
-                           other: c.other, ends: c.ends, detail: c.detail)
+                           other: c.other, ends: c.ends, detail: c.detail, mood: c.mood ? true : nil,
+                           starts: c.starts.isEmpty ? nil : c.starts.map { NowAttributes.Button(action: $0.action, label: $0.label, symbol: $0.symbol) })
     }
 
     static func mirror(_ r: DayRings) -> NowAttributes.Rings {

@@ -97,6 +97,7 @@ def clean_activity(p, now: float) -> dict | None:
 class Board:
     MAX_DAYS, MAX_MEMBERS, MAX_BODY, TTL = 8, 50, 4096, 60 * 86400
     MAX_SLICES, MAX_ACTIVITY_BODY, ACTIVITY_INTERVAL = 120, 160 * 1024, 30
+    HISTORY_DAYS = 14
 
     def __init__(self, path: Path):
         self._lock = threading.Lock()
@@ -108,12 +109,17 @@ class Board:
         self._db.execute("""CREATE TABLE IF NOT EXISTS group_activity (
             grp TEXT NOT NULL, member TEXT NOT NULL, row TEXT NOT NULL, updated REAL NOT NULL,
             expires REAL NOT NULL, PRIMARY KEY (grp, member))""")
+        # Each member's last post of each day, kept HISTORY_DAYS so the group can swipe back through past days.
+        self._db.execute("""CREATE TABLE IF NOT EXISTS group_activity_days (
+            grp TEXT NOT NULL, member TEXT NOT NULL, day_start INTEGER NOT NULL, day_end INTEGER NOT NULL,
+            row TEXT NOT NULL, updated REAL NOT NULL, expires REAL NOT NULL, PRIMARY KEY (grp, member, day_start))""")
         self._db.commit()
 
     def _prune(self) -> None:
         now = time.time()
         self._db.execute("DELETE FROM members WHERE expires < ?", (now,))
         self._db.execute("DELETE FROM group_activity WHERE expires <= ?", (now,))
+        self._db.execute("DELETE FROM group_activity_days WHERE expires <= ?", (now,))
 
     def members(self, group: str) -> list[dict]:
         with self._lock, self._db:
@@ -140,19 +146,25 @@ class Board:
                              (group, member, key_hash, json.dumps(row), time.time() + self.TTL))
             self._db.commit()
 
-    def activity_members(self, group: str) -> list[dict]:
+    def activity_members(self, group: str, at: int | None = None) -> list[dict]:
+        """Each member's live day, or with `at` (epoch seconds) the day of theirs that contains it."""
         with self._lock, self._db:
             self._prune()
-            rows = self._db.execute("""SELECT m.member, m.row, a.row, a.updated FROM members m
-                LEFT JOIN group_activity a ON a.grp=m.grp AND a.member=m.member WHERE m.grp=?
-                ORDER BY m.member LIMIT ?""", (group, self.MAX_MEMBERS)).fetchall()
+            if at is None:
+                rows = self._db.execute("""SELECT m.member, m.row, a.row, a.updated FROM members m
+                    LEFT JOIN group_activity a ON a.grp=m.grp AND a.member=m.member WHERE m.grp=?
+                    ORDER BY m.member LIMIT ?""", (group, self.MAX_MEMBERS)).fetchall()
+            else:
+                rows = self._db.execute("""SELECT m.member, m.row, a.row, a.updated FROM members m
+                    LEFT JOIN group_activity_days a ON a.grp=m.grp AND a.member=m.member AND a.day_start <= ? AND ? < a.day_end
+                    WHERE m.grp=? ORDER BY m.member LIMIT ?""", (at, at, group, self.MAX_MEMBERS)).fetchall()
         now = time.time()
         out = []
         for member, public, private, updated in rows:
             live = json.loads(private) if private else None
             if live:
                 live["updatedAt"] = int(updated)
-                if now - updated > 2 * 3600:
+                if now - updated > 2 * 3600 or live["dayEnd"] <= now:
                     live["current"] = None
             out.append({"id": member, "name": json.loads(public)["name"], "activity": live})
         return out
@@ -167,12 +179,19 @@ class Board:
             recent = self._db.execute("SELECT updated FROM group_activity WHERE grp=? AND member=?", (group, member)).fetchone()
             if recent and now - recent[0] < self.ACTIVITY_INTERVAL:
                 return 429
+            row = json.dumps(post, ensure_ascii=False)
             self._db.execute("INSERT OR REPLACE INTO group_activity VALUES (?,?,?,?,?)",
-                             (group, member, json.dumps(post, ensure_ascii=False), now, post["dayEnd"]))
+                             (group, member, row, now, post["dayEnd"]))
+            self._db.execute("DELETE FROM group_activity_days WHERE grp=? AND member=? AND day_start < ? AND ? < day_end",
+                             (group, member, post["dayEnd"], post["dayStart"]))
+            self._db.execute("INSERT INTO group_activity_days VALUES (?,?,?,?,?,?,?)",
+                             (group, member, post["dayStart"], post["dayEnd"], row, now,
+                              post["dayEnd"] + self.HISTORY_DAYS * 86400))
         return 200
 
     def delete(self, group: str, member: str) -> None:
         with self._lock:
             self._db.execute("DELETE FROM members WHERE grp=? AND member=?", (group, member))
             self._db.execute("DELETE FROM group_activity WHERE grp=? AND member=?", (group, member))
+            self._db.execute("DELETE FROM group_activity_days WHERE grp=? AND member=?", (group, member))
             self._db.commit()

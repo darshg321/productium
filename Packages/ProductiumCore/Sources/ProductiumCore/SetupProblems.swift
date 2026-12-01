@@ -26,12 +26,18 @@ public enum SetupProblems {
         public var appLiteralSeen: Date?
         public var oldAutomationSeen: Date?
         public var categoryAutomationSeen: Date?
+        /// v1.7.6: how often old automations ran in the last 24 h, and which ones.
+        public var oldAutomationRuns = 0
+        public var oldAutomationNames: [String] = []
         public var healthWanted = false
         /// Health reads have worked but found nothing measured in the last 3 days.
         public var healthEmpty = false
         public var now: Date
         public init(now: Date) { self.now = now }
     }
+
+    /// Old automation runs in a day that mean some weren't replaced.
+    public static let oldRunsToFlag = 5
 
     public static func find(_ x: Input) -> [SetupProblem] {
         var out: [SetupProblem] = []
@@ -53,11 +59,13 @@ public enum SetupProblems {
             out.append(SetupProblem(id: "notifications", title: "Notifications Are Off",
                                     message: "Session starts, bedtime and questions can't reach you.", fix: .settings, fixTitle: "Open Settings"))
         }
+        // v1.7.6: half moved over still counts: old automations that keep running are shown even when new ones run too.
         if let seen = [x.oldAutomationSeen, x.appLiteralSeen].compactMap({ $0 }).max(),
            x.now.timeIntervalSince(seen) < 2 * 86400,
-           x.now.timeIntervalSince(x.categoryAutomationSeen ?? .distantPast) >= 86400 {
+           x.now.timeIntervalSince(x.categoryAutomationSeen ?? .distantPast) >= 86400 || x.oldAutomationRuns >= oldRunsToFlag {
+            let names = x.oldAutomationNames.isEmpty ? "" : " Still running: " + x.oldAutomationNames.sorted().joined(separator: ", ") + "."
             out.append(SetupProblem(id: "apps", title: "Your Screen Time Automations Are the Old Kind",
-                                    message: "Replace the old open and close actions with the ones for each kind of app.",
+                                    message: "Replace the old open and close actions with the ones for each kind of app." + names,
                                     fix: .shortcutsGuide, fixTitle: "Fix"))
         }
         if x.healthWanted && x.healthEmpty {

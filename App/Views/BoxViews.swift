@@ -17,7 +17,7 @@ struct DumpBox: View {
             CardHeader(title: "Inbox", symbol: "tray.and.arrow.down.fill", color: .blue,
                        detail: model.busy.contains("dump") ? "Reading…" : nil)
             // v1.6 G10: an old reply that never went out is yours to send or drop.
-            ForEach(model.state.outbox.pending(), id: \.id) { item in
+            ForEach(model.state.outbox.pending(now: Date()), id: \.id) { item in
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Not sent \(item.at.relativeDay) at \(item.at.hm): “\(item.text)”").font(.subheadline).lineLimit(3)
                     if let e = item.lastError { Text(e).font(.caption).foregroundStyle(.secondary).lineLimit(2) }

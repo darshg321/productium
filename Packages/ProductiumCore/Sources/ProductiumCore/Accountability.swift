@@ -46,11 +46,11 @@ struct DayAccountFacts {
         self.slices = slices
         account = Accountability.account(day, asked: asked, slices: slices, items: items, now: now, calendar: cal)
         wakingMinutes = slices.filter { $0.entry == nil || !tree.isUnder($0.category, CategoryTree.sleep) }.reduce(0) { $0 + $1.minutes }
-        untrackedMinutes = slices.filter { $0.entry == nil }.reduce(0) { $0 + $1.minutes }
+        untrackedMinutes = slices.filter(TimeLog.countsAsUntracked).reduce(0) { $0 + $1.minutes }
         var work = 0.0, limited = 0
         for slice in slices {
             guard let entry = slice.entry else { continue }
-            if entry.taskId != nil || (tree.group(slice.category) == .productive && entry.source != .calendar && entry.source != .plan && !entry.assumed) {
+            if TimeLog.isWork(slice, tree: tree) {
                 work += Double(slice.minutes) * TimeLog.focusWeight(entry.entry.focus)
             }
             if tree.group(slice.category) == .unproductive || ["socialmedia", "scrolling"].contains(entry.title.plainKey) {

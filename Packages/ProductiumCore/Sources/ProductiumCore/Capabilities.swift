@@ -128,6 +128,7 @@ public enum Registry {
         KnobSpec("study.freeDayFreeTime", .learned, "minutes", range: 0...600),
         KnobSpec("study.focusMinutes", .learned, "minutes", range: 15...90),
         KnobSpec("study.breakMinutes", .learned, "minutes", range: 0...30),
+        KnobSpec("routines.lunchTime", .learned, "HH:mm"), KnobSpec("routines.lunchMinutes", .learned, "minutes, 0 = none", range: 0...120),
         KnobSpec("routines.dinnerTime", .learned, "HH:mm"), KnobSpec("routines.dinnerMinutes", .learned, "minutes, 0 = none", range: 0...120),
         KnobSpec("sleep.chronotype", .learned, "early|intermediate|late"),
         KnobSpec("planner.capacityMultiplier", .behaviour, "0.6-1.3", range: 0.6...1.3, maxStep: 0.1,
@@ -243,6 +244,8 @@ public enum Knobs {
         switch rawKey.lowercased().filter(\.isLetter) {
         case "dinner", "dinnertime": return set("routines.dinnerTime", value, by: writer, in: &s)
         case "dinnerminutes", "dinnerlength": return set("routines.dinnerMinutes", value, by: writer, in: &s)
+        case "lunch", "lunchtime": return set("routines.lunchTime", value, by: writer, in: &s)
+        case "lunchminutes", "lunchlength": return set("routines.lunchMinutes", value, by: writer, in: &s)
         default: break
         }
         guard let spec = Registry.knob(rawKey) else { return .refused("There's no setting called “\(rawKey)”") }
@@ -262,7 +265,7 @@ public enum Knobs {
         if spec.key.contains("."), s.beliefs[spec.key] != nil {
             let t = value.trimmingCharacters(in: .whitespaces).lowercased()
             var v: Double?
-            if spec.key == "routines.dinnerTime" { v = ClockText.timeOfDay(t).map { Double($0.minutesFromMidnight) } }
+            if ["routines.dinnerTime", "routines.lunchTime"].contains(spec.key) { v = ClockText.timeOfDay(t).map { Double($0.minutesFromMidnight) } }
             else if spec.key == "sleep.chronotype" { v = Chronotype(rawValue: t)?.shiftHours }
             else if let n = Double(t.prefix { $0.isNumber || $0 == "." }) {
                 v = t.contains("h") && !t.contains("min") && n <= 12 ? n * 60 : n

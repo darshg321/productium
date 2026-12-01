@@ -22,7 +22,7 @@ public struct TrackingStreak: Hashable, Sendable {
 
     public var boxSummary: String {
         let days = recent.suffix(14).map { "\($0.id): \($0.untracked) min untracked (\($0.status.lowercased()))" }
-        return "Tracking streak: \(current) days, longest \(longest); days count at 80% of waking time tracked, not 15 untracked minutes. Recent days: " + days.joined(separator: "; ")
+        return "Tracking streak: \(current) days, longest \(longest); days count at 80% of waking time tracked, untracked gaps of \(TimeLog.transitionMinutes) min or less don't count. Recent days: " + days.joined(separator: "; ")
     }
 
     public init() {}
@@ -66,8 +66,8 @@ public struct TrackingStreak: Hashable, Sendable {
             var waking = 0, tracked = 0, work = 0
             for slice in slices where !tree.isUnder(slice.category, CategoryTree.sleep) {
                 waking += slice.minutes
+                if !TimeLog.countsAsUntracked(slice) { tracked += slice.minutes }
                 guard let entry = slice.entry else { continue }
-                tracked += slice.minutes
                 if !entry.assumed && !TimeLog.isFixed(entry, tree: tree) && !tree.isUnder(entry.category, CategoryTree.school)
                     && (entry.source == .you || entry.mark == .confirmed)
                     && (entry.taskId != nil || tree.isUnder(entry.category, CategoryTree.work)) {

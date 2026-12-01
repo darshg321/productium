@@ -22,11 +22,24 @@ extension AppModel {
         x.appLiteralSeen = appLiteralSeen
         x.oldAutomationSeen = LocalStore.defaults.object(forKey: "screenTime.oldAutomation") as? Date
         x.categoryAutomationSeen = LocalStore.defaults.object(forKey: "screenTime.categoryAutomation") as? Date
+        let dayAgo = Date().addingTimeInterval(-86400).timeIntervalSince1970
+        x.oldAutomationRuns = (LocalStore.defaults.array(forKey: "screenTime.oldRuns") as? [Double] ?? []).filter { $0 > dayAgo }.count
+        x.oldAutomationNames = (LocalStore.defaults.dictionary(forKey: "screenTime.oldNames") as? [String: Double] ?? [:])
+            .filter { $0.value > dayAgo }.map(\.key)
         return SetupProblems.showing(SetupProblems.find(x), dismissed: state.dismissed, today: DayKeys.key(Date(), cal))
     }
 
-    func noteScreenAutomation(category: Bool) {
-        LocalStore.defaults.set(Date(), forKey: category ? "screenTime.categoryAutomation" : "screenTime.oldAutomation")
+    /// `old`: the name of the old action that ran (nil for the per-kind ones).
+    func noteScreenAutomation(old: String?) {
+        let d = LocalStore.defaults
+        d.set(Date(), forKey: old == nil ? "screenTime.categoryAutomation" : "screenTime.oldAutomation")
+        guard let old else { return }
+        let now = Date().timeIntervalSince1970
+        let runs = (d.array(forKey: "screenTime.oldRuns") as? [Double] ?? []).filter { $0 > now - 86400 }.suffix(200)
+        d.set(Array(runs) + [now], forKey: "screenTime.oldRuns")
+        var names = d.dictionary(forKey: "screenTime.oldNames") as? [String: Double] ?? [:]
+        names[old] = now
+        d.set(names, forKey: "screenTime.oldNames")
     }
 
     func dismissSetup(_ p: SetupProblem) {

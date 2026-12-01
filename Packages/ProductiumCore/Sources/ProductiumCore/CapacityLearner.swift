@@ -66,20 +66,20 @@ public enum CapacityLearner {
             set(&b, "study.focusMinutes", observed: med, n: blocks.count, bounds: 20...60,
                 evidence: "\(blocks.count) finished blocks lasted about \(Int(med)) min", now: now)
         }
-        let meals = CheckIns.derive(entries, tree: tree, in: DateInterval(start: since, end: max(since, now)), now: now, book: book, calendar: cal)
-            .filter { ["dinner", "meal"].contains($0.activity) }
-        let starts = meals.filter { $0.phase == .start && (16...22).contains(cal.component(.hour, from: $0.at)) }
-        if !starts.isEmpty {
-            let mins = starts.map { Double(cal.component(.hour, from: $0.at) * 60 + cal.component(.minute, from: $0.at)) }
-            let med = percentile(mins, 0.5)
-            set(&b, "routines.dinnerTime", observed: med, n: starts.count, bounds: 16 * 60...22 * 60,
-                evidence: "Dinner started around \(TimeOfDay(minutes: Int(med)).label) on \(starts.count) days", now: now)
-            let lengths = starts.compactMap { s in meals.first { $0.phase == .end && $0.at > s.at && $0.at < s.at.addingTimeInterval(3 * 3600) }
-                .map { $0.at.timeIntervalSince(s.at) / 60 } }
-            if !lengths.isEmpty {
-                set(&b, "routines.dinnerMinutes", observed: percentile(lengths, 0.5), n: lengths.count, bounds: 10...120,
-                    evidence: "Dinner took about \(Int(percentile(lengths, 0.5))) min", now: now)
-            }
+        // Meals you logged (anything under Meals: "Eating", "Lunch", "Dinner"), by when they started.
+        let meals = tracked.filter { !$0.running && tree.isUnder($0.category, CategoryTree.meals) && $0.minutes >= 5 && $0.minutes <= 180 }
+        for (meal, window, bounds) in [("lunch", 11 * 60...14 * 60 + 30, 11 * 60...14 * 60 + 30),
+                                       ("dinner", 16 * 60...22 * 60 + 59, 16 * 60...22 * 60)] {
+            let mins = { (d: DayEntry) in cal.component(.hour, from: d.start) * 60 + cal.component(.minute, from: d.start) }
+            let ones = meals.filter { window.contains(mins($0)) }
+            guard !ones.isEmpty else { continue }
+            let name = meal.prefix(1).uppercased() + meal.dropFirst()
+            let med = percentile(ones.map { Double(mins($0)) }, 0.5)
+            set(&b, "routines.\(meal)Time", observed: med, n: ones.count, bounds: Double(bounds.lowerBound)...Double(bounds.upperBound),
+                evidence: "\(name) started around \(TimeOfDay(minutes: Int(med)).label) on \(ones.count) days", now: now)
+            let length = percentile(ones.map { Double($0.minutes) }, 0.5)
+            set(&b, "routines.\(meal)Minutes", observed: length, n: ones.count, bounds: 10...120,
+                evidence: "\(name) took about \(Int(length)) min", now: now)
         }
         return b
     }

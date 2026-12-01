@@ -6,14 +6,24 @@ extension String {
 }
 
 extension DateFormatter {
+    /// Shared per format and calendar: making a formatter is slow and this runs in loops. Don't change the result.
     public static func local(_ format: String, _ cal: Calendar) -> DateFormatter {
+        let key = "\(format)|\(cal.identifier)|\(cal.timeZone.identifier)|\(cal.firstWeekday)"
+        localLock.lock()
+        defer { localLock.unlock() }
+        if let f = localCache[key] { return f }
         let f = DateFormatter()
         f.calendar = cal
         f.timeZone = cal.timeZone
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = format
+        if localCache.count > 200 { localCache.removeAll() }
+        localCache[key] = f
         return f
     }
+
+    nonisolated(unsafe) private static var localCache: [String: DateFormatter] = [:]
+    private static let localLock = NSLock()
 }
 
 public func percentile(_ xs: [Double], _ p: Double) -> Double {

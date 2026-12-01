@@ -84,7 +84,14 @@ public struct Outbox: Codable, Hashable, Sendable {
         }.sorted { $0.at < $1.at }
     }
 
-    public func pending() -> [OutboxItem] { items.sorted { $0.at < $1.at } }
+    /// What the Inbox shows as not sent: failed, deferred or stale. A message still being sent isn't one.
+    public func pending(now: Date) -> [OutboxItem] {
+        items.filter { $0.lastError != nil || $0.retryAt != nil || now.timeIntervalSince($0.at) > Self.staleAfter }
+            .sorted { $0.at < $1.at }
+    }
+
+    /// Saved but never tried (sent while another message was going out).
+    public func untried(now: Date) -> [OutboxItem] { due(now: now).filter { $0.attempts == 0 && $0.lastError == nil } }
 
     public mutating func deferUntil(_ reset: Date, error: String, for id: UUID) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
