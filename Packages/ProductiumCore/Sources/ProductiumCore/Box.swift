@@ -7,6 +7,7 @@ import Foundation
 public struct BoxResult: Hashable, Sendable {
     public var ops: [BoxOp]
     public var reply: String
+    public var revisePrevious: Bool
     /// What the model couldn't do and why (Part T: goes to telemetry, v1.3's backlog).
     public var gap: String?
     public var facts: [AboutMeFact]
@@ -15,9 +16,10 @@ public struct BoxResult: Hashable, Sendable {
     public var unreadable: [String]
 
     public init(ops: [BoxOp], reply: String, gap: String? = nil, facts: [AboutMeFact] = [], queries: [TimeQuery] = [],
-                unreadable: [String] = []) {
+                unreadable: [String] = [], revisePrevious: Bool = false) {
         self.ops = ops
         self.reply = ModelText.clean(reply)
+        self.revisePrevious = revisePrevious
         self.gap = gap
         self.facts = facts
         self.queries = queries
@@ -51,8 +53,9 @@ public struct BoxResult: Hashable, Sendable {
         var facts: [AboutMeFact] = [], queries: [TimeQuery] = []
         if case .array(let fs)? = o["facts"] { facts = fs.compactMap { try? $0.decode(AboutMeFact.self) }.filter { !$0.text.isEmpty } }
         if case .array(let qs)? = o["queries"] { queries = qs.compactMap { decode(TimeQuery.self, $0) } }
-        guard !reply.isEmpty || !ops.isEmpty || !queries.isEmpty else { return nil }
-        return BoxResult(ops: ops, reply: reply, gap: gap, facts: facts, queries: queries, unreadable: bad)
+        let revise = o["revise_previous"] == .bool(true)
+        guard revise || !reply.isEmpty || !ops.isEmpty || !queries.isEmpty else { return nil }
+        return BoxResult(ops: ops, reply: reply, gap: gap, facts: facts, queries: queries, unreadable: bad, revisePrevious: revise)
     }
 
     /// Dates the model writes: "yyyy-MM-dd" (a local day), or a local / ISO date-time.
@@ -140,7 +143,7 @@ public enum BoxSchema {
     ], required: ["id", "range"])
 
     public static let result: JSONValue = Schemas.obj([
-        "ops": arr(op), "reply": str, "gap": str, "queries": arr(query), "facts": arr(fact),
+        "ops": arr(op), "reply": str, "revise_previous": bool, "gap": str, "queries": arr(query), "facts": arr(fact),
     ], required: ["ops", "reply"])
 }
 
@@ -297,19 +300,13 @@ public enum BoxPrompt {
     /// Fixed text: the server's cache and session depend on it staying byte-identical.
     public static func system() -> String {
         """
-        You run Productium's text box. The student tracks time and plans around deadlines. Read the context for entries, \
-        refs, tasks, rules and categories. Always call the tool with ordered ops and a brief, concrete, kind reply.
-
-        The app is time entries:
-        - An entry is a stretch of time: past (it happened), running (one at a time), or future (planned). It can \
-        repeat on any day rule. Refs: e1a2b3c is an entry or a whole series; e1a2b3c@2026-11-20 is one day of a series.
-        - Past entries are assumed (classes, calendar, things said ahead, planned routines) unless confirmed. \
-        Planned study that wasn't started is "not started": it never counts as done.
-        - Tasks (t…) have a due time and minutes; the planner spreads them before the due as planned entries, \
-        respecting maxMinutesPerDay, notBefore, difficulty, and open time (spares, lunch: light work only).
-        - Rules (u…) change how the planner fills days for a while (wake, windDownMinutes, capacityFactor, \
-        maxBlockMinutes, noStudyAfter, mute / muteAll). Anything else is an entry, a task field, or a fact.
-        - You can change anything, past included. The app asks before big removals or new alarms; just send the op.
+        Productium tracks time and plans around deadlines. Read the context; always call the tool with ordered ops \
+        and a brief, concrete reply. Entries can be past, running (one at a time), planned or repeating. \
+        e1a2b3c names an entry or series; e1a2b3c@2026-11-20 names one occurrence. Past classes, calendar entries \
+        and planned routines are assumed unless confirmed; "not started" study never counts as done. Tasks (t…) \
+        have a due and minutes; the planner respects maxMinutesPerDay, notBefore, difficulty and open time (light \
+        work only). Rules (u…) set temporary wake, windDownMinutes, capacityFactor, maxBlockMinutes, noStudyAfter, \
+        mute or muteAll. The app asks for approval before big removals or new alarms; send the op.
 
         Ops: {noun, verb, ref?, fields}:
         - entry add: title, start, end (no end + start now or earlier = running), category, topics, note, repeats, \
@@ -339,15 +336,22 @@ public enum BoxPrompt {
 
         How to say things:
         - Use the school weekdays in Settings when given; if none, don't assume weekdays for a timetable.
-        - A timetable is one repeating entry per period under School › subject. Keep period numbers in titles, even when periods swap. Mark spares and lunch open. A/B or odd/even days use separate series. Fill the whole school day, maintaining each period's length on swaps.
+        - Timetable: one repeating entry per period under School › subject, with period numbers and spares/lunch open. \
+        Separate series for A/B or odd/even days. Fill the day; keep period lengths when swapping.
         - "X is due in class / at my data period": use the start of that day's occurrence from the context.
         - Pushing a task to another day: notBefore that day (it keeps its due date). If its due is before then, \
         change due instead. "Only N minutes a day" is maxMinutesPerDay on the one task; never split a task into copies.
         - "Each is 2 hours" after adding subtasks means subtaskMinutes:120 on the parent. Time for a task ("2 hours total, tonight and tomorrow", "each session 1.5 h"): change the task (minutes, \
         notBefore, due, sessionMinutes) and the planner places it. Add an entry with task only for a time they name.
         - A routine every day ("dinners at 7:30 now") is one setting change, never an entry change per day.
-        - Start / stop: "starting X" for an open task is task start; otherwise entry start. "done X" for a task is task \
-        done (it also stops it). "finished just now", "that was actually 3:30": change the entry's end or start.
+        - Start a bare activity name ("cs club") now, using the known title, capitalization and category. \
+        Match obvious typos to known titles ("meida" → Media). Use task start for an open task.
+        - "Past N minutes were X": entry add from now minus N minutes to now, not entry start.
+        - "Done X": finish an open task or stop X if it's running. Otherwise log completed X from the most recent \
+        finished log's end to now; if there's no gap, ask. Never move another logged entry's start or end to fit X.
+        - An immediate correction ("no", "don't trim sleep", "undo that") to the preceding turn sets revise_previous:true \
+        if the preceding turn can be undone. The app first undoes it, then applies your replacement ops (only refs \
+        that existed before that turn). Re-send any changes to keep; for a pure reversal send no ops. Never save corrections as facts or settings.
         - "Didn't do X" / "no X tomorrow": skip that entry (or that day of it). Changing one day of a series: change \
         ref@date. A calendar event is never edited in Calendar: skip it here, or change it (it becomes the student's own).
         - Logging the past: entry add with start and end, filed in the closest category. Use the context: "end of \
@@ -365,8 +369,7 @@ public enum BoxPrompt {
         class" is the category School › Math; "math" overall is topics ["math"].
         facts (optional): what they said about themselves or their life (section Stated).
         gap (optional): only if you couldn't do part of it: what and why.
-        reply: 1-3 short plain sentences: what changed (only what your ops did), or the answer, or one question if \
-        the message could mean two different changes. If you guessed something (a time, a length), say so.
+        reply: 1–3 short sentences about what the ops do or one clarifying question. Disclose guesses.
         """
     }
 }
@@ -374,10 +377,35 @@ public enum BoxPrompt {
 // MARK: - One turn
 
 public enum BoxTurn {
+    public static func completedActivity(_ op: BoxOp, text: String, entries: [Entry], now: Date) -> BoxOp? {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ", maxSplits: 1)
+        guard words.count == 2, words[0].lowercased() == "done",
+              words[1].allSatisfy({ $0.isLetter || $0.isNumber || " -'’.!&".contains($0) }),
+              op.noun == .entry else { return op }
+        if let active = TimeLog.running(entries) {
+            guard active.title.plainKey == String(words[1]).plainKey, op.verb == .stop else { return nil }
+            return BoxOp(.entry, .stop)
+        }
+        guard [.add, .start].contains(op.verb),
+              let end = entries.filter({ ($0.source == .you || $0.source == .health) && $0.repeats == nil })
+                .compactMap(\.end).filter({ $0 <= now }).max(),
+              end.timeIntervalSince(now) <= -TimeLog.mistapSeconds,
+              !entries.contains(where: { $0.source == .you && $0.repeats == nil && $0.start < now && ($0.end ?? now) > now })
+        else { return nil }
+        var fields = op.fields
+        let iso = ISO8601DateFormatter()
+        fields.start = iso.string(from: Date(timeIntervalSince1970: end.timeIntervalSince1970.rounded(.up)))
+        fields.end = "now"
+        fields.repeats = nil
+        return BoxOp(.entry, .add, fields)
+    }
+
     /// The request for one message, continuing the conversation (the server keeps the session and cache).
     public static func request(_ convo: Conversation, context: String, text: String, images: [AIImage] = [],
-                               maxTokens: Int = 3000, model: String = AIModel.sonnet, effort: String? = nil) -> (AIRequest, JSONValue) {
-        let content = ConversationPolicy.userContent(for: convo, text: text, images: images, fullContext: context)
+                               maxTokens: Int = 3000, model: String = AIModel.sonnet, effort: String? = nil,
+                               canRevise: Bool = false) -> (AIRequest, JSONValue) {
+        let message = canRevise ? "(The preceding box turn can be undone.)\n" + text : text
+        let content = ConversationPolicy.userContent(for: convo, text: message, images: images, fullContext: context)
         let req = convo.request(system: BoxPrompt.system(), tool: ConversationPolicy.tool(schema: BoxSchema.result),
                                 userContent: content, maxTokens: maxTokens, model: model, effort: effort)
         return (req, content)

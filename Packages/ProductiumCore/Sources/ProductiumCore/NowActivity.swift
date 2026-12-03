@@ -7,7 +7,7 @@ import Foundation
 // a session at 19:00) carries the card to show after it (`then`, shown once the content is stale).
 
 public enum NowKind: String, Codable, Sendable {
-    case running, question, untracked, assumed, upNext
+    case running, paused, question, untracked, assumed, upNext
 }
 
 public struct NowButton: Codable, Hashable, Sendable {
@@ -78,18 +78,16 @@ public struct NowInput {
     /// v1.6 C1: a paused session, and a resumed session's countdown end.
     public var paused: PausedSession?
     public var resumedEnds: Date?
-    public var overrun: EntryOverrun?
     public var schoolDay: Bool
     /// When a mood was last logged (nil: never).
     public var lastMood: Date?
 
     public init(now: Date, calendar: Calendar, entries: [Entry], plan: Plan, items: [WorkItem], book: DayRuleBook = DayRuleBook(),
                 tree: CategoryTree, question: Inference? = nil, tiles: [QuickStart] = [], prompts: PromptSettings = PromptSettings(),
-                goalLine: String? = nil, paused: PausedSession? = nil, resumedEnds: Date? = nil, overrun: EntryOverrun? = nil, schoolDay: Bool = false,
+                goalLine: String? = nil, paused: PausedSession? = nil, resumedEnds: Date? = nil, schoolDay: Bool = false,
                 lastMood: Date? = nil) {
         self.lastMood = lastMood
         self.paused = paused
-        self.overrun = overrun
         self.schoolDay = schoolDay
         self.resumedEnds = resumedEnds
         self.now = now
@@ -146,35 +144,25 @@ public enum NowActivity {
         let hm = DateFormatter.local("H:mm", x.calendar)
         let on = { (k: PromptKind) in x.prompts[k] == .liveActivity }
         if let r = TimeLog.running(x.entries) {
-            let decorate = { (state: NowState) -> NowState in
-                guard let overrun = x.overrun else { return state }
-                let id = r.id.uuidString
-                let question = NowCard(kind: .running, title: "Still tracking \(r.title)?",
-                                       subtitle: "Started \(hm.string(from: r.start))", since: r.start,
-                                       buttons: [NowButton("overrun:\(id):yes", "Yes"),
-                                                 NowButton("overrun:\(id):usual", "Stopped at \(hm.string(from: overrun.usualEnd))"),
-                                                 NowButton("overrun:\(id):pick", "Stopped…")])
-                if overrun.askAt <= x.now { return NowState(card: question) }
-                if let until = state.until, until < overrun.askAt { return state }
-                return NowState(card: state.card, then: question, until: overrun.askAt)
-            }
             if let task = r.taskId, x.items.contains(where: { $0.id == task && $0.isOpen }) {
                 var s = session(r, task: task, x, hm)
                 if let e = x.resumedEnds, e > x.now { s.card.ends = e }
-                return decorate(s)
+                return s
             }
-            return decorate(NowState(card: NowCard(kind: .running, title: r.title, subtitle: x.goalLine ?? x.tree.pathText(r.category),
+            return NowState(card: NowCard(kind: .running, title: r.title, subtitle: x.goalLine ?? x.tree.pathText(r.category),
                                                    since: r.start, buttons: [NowButton("pause", "Pause", "pause.fill"),
-                                                                             NowButton("stop", "Stop", "stop.fill")], other: true)))
+                                                                             NowButton("stop", "Stop", "stop.fill")], other: true))
         }
         if let p = x.paused {
-            return NowState(card: NowCard(kind: .running, title: "Paused: \(p.title)", subtitle: "Paused at \(hm.string(from: p.pausedAt))",
-                                          since: p.pausedAt, buttons: [NowButton("resume", "Resume", "play.fill"),
+            return NowState(card: NowCard(kind: .paused, title: "Paused: \(p.title)", subtitle: "Paused at \(hm.string(from: p.pausedAt))",
+                                          buttons: [NowButton("resume", "Resume", "play.fill"),
                                                                        NowButton("stop", "Stop", "stop.fill")]))
         }
-        if on(.questions), let q = x.question, let text = q.question {
+        if on(.questions), let q = x.question, q.isToday(x.now, x.calendar), let text = q.question {
             let buttons = q.answers.filter { $0.plainKey != "somethingelse" }.prefix(3).map { NowButton("answer:\(q.id):\($0)", $0) }
-            return NowState(card: NowCard(kind: .question, title: text, subtitle: q.evidence.first, buttons: Array(buttons), other: true))
+            let question = NowCard(kind: .question, title: text, subtitle: q.evidence.first, buttons: Array(buttons), other: true)
+            return NowState(card: question, then: NowCard(kind: .upNext, title: "Productium", buttons: []),
+                            until: Days.dayInterval(x.now, x.calendar).end)
         }
         let urgent = nextTask(x, besides: upNext(x)?.itemId)
         let untracked = { (since: Date) in

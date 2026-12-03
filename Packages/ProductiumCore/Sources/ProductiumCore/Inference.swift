@@ -95,6 +95,16 @@ public struct Inference: Codable, Hashable, Identifiable, Sendable {
     /// One-tap answers for a question; the first is the proposal.
     public var answers: [String]
     public var band: Band = .hint
+
+    public func isToday(_ now: Date, _ cal: Calendar) -> Bool { cal.isDate(interval.end, inSameDayAs: now) }
+
+    public func questionText(now: Date, calendar cal: Calendar) -> String? {
+        guard let question, !isToday(now, cal) else { return question }
+        let yesterday = cal.date(byAdding: .day, value: -1, to: now)
+        let day = yesterday.map { cal.isDate(interval.end, inSameDayAs: $0) } == true
+            ? "Yesterday" : DateFormatter.local("EEE MMM d", cal).string(from: interval.end)
+        return "\(day): \(question)"
+    }
 }
 
 /// N6: confirm rate per kind (and place) moves a kind between bands. 5 yeses move it up one; 3 noes move it down one.
@@ -160,12 +170,31 @@ public enum InferenceEngine {
         out += wake(x)
         out += arrival(x)
         out += workouts(x)
-        return out.filter { !x.done.contains($0.id) }.map { i in
+        return out.filter { i in
+            guard !x.done.contains(i.id) else { return false }
+            let addsTime = i.proposal.contains { $0.noun == .entry && [.add, .start].contains($0.verb) }
+            return !(addsTime || i.kind == .missingUsual) || !covered(i.interval, x)
+        }.map { i in
             var i = i
             i.confidence = x.learner.adjusted(i.confidence, i.kind)
             i.band = x.learner.band(i.confidence)
             return i
         }
+    }
+
+    static func covered(_ window: DateInterval, _ x: InferenceInput) -> Bool {
+        guard window.duration > 0 else { return false }
+        let entries = Days.expand(x.entries, in: window, now: x.now, book: x.dayRules, calendar: x.calendar)
+            .filter { ($0.source == .you && !$0.assumed && !$0.isPlannedSession) || ($0.source == .plan && $0.mark == .confirmed) }
+            .sorted { $0.start < $1.start }
+        var end = window.start
+        var seconds: TimeInterval = 0
+        for e in entries {
+            let next = min(e.end, window.end)
+            seconds += max(0, next.timeIntervalSince(max(end, e.start)))
+            end = max(end, next)
+        }
+        return seconds >= window.duration / 2
     }
 
     static func hm(_ d: Date, _ cal: Calendar) -> String { DateFormatter.local("H:mm", cal).string(from: d) }
@@ -455,7 +484,7 @@ public struct InferenceState: Codable, Hashable, Sendable {
     public mutating func prune(now: Date) {
         done = done.filter { now.timeIntervalSince($0.value) < 3 * 86400 }
         answers = Array(answers.filter { now.timeIntervalSince($0.at) < 30 * 86400 }.suffix(60))
-        pending.removeAll { now.timeIntervalSince($0.interval.end) > 12 * 3600 }
+        pending.removeAll { now.timeIntervalSince($0.interval.end) > 48 * 3600 }
         alarmStops = Array(alarmStops.filter { now.timeIntervalSince($0.stoppedAt) < 60 * 86400 }.suffix(60))
     }
 }

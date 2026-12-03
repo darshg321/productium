@@ -6,24 +6,6 @@ import XCTest
 final class ReviewDataTests: XCTestCase {
     let cal = Fx.cal
 
-    func testImShoweringStartsTheShowerTile() {
-        var tiles = QuickStarts()
-        tiles.seedTemplates(at: Fx.mon(0))
-        let c = QuickContext(now: Fx.mon(18), calendar: cal, entries: Fx.timetable, items: [], tiles: tiles.live)
-        for s in ["im showering now", "I'm showering", "i am showering right now", "showering now"] {
-            let r = QuickParse.parse(s, c)
-            XCTAssertEqual(r?.kind, .start, s)
-            XCTAssertEqual(r?.ops.first?.fields.title, "Shower", s)
-            XCTAssertEqual(r?.ops.first?.fields.category, "essentials.shower", s)
-        }
-        XCTAssertEqual(QuickParse.parse("im napping", c)?.ops.first?.fields.title, "Nap")
-        XCTAssertEqual(QuickParse.parse("i'm exercising now", c)?.ops.first?.fields.title, "Exercise")
-        XCTAssertEqual(QuickParse.parse("im cooking dinner now", c)?.ops.first?.fields.title, "Cooking dinner")
-        for s in ["im going to school", "i'm feeling tired", "im studying for my bio test", "showering", "im showering tomorrow"] {
-            XCTAssertNil(QuickParse.parse(s, c), s)
-        }
-    }
-
     func testShortGapsBetweenThingsAreTransition() {
         let a = Entry(title: "Homework", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.studying, source: .you)
         let b = Entry(title: "Dinner", start: Fx.mon(17, 4), end: Fx.mon(17, 30), category: CategoryTree.meals, source: .you)

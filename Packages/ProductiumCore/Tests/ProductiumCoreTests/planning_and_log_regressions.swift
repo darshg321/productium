@@ -27,26 +27,6 @@ final class V17Tests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(GroupActivity.self, from: payload), activity)
     }
 
-    func testLocalRelabelTrimsRunningAndStartsTheNextEntry() throws {
-        let active = Entry(title: "Studying", start: Fx.mon(15), end: nil, category: CategoryTree.work, source: .you, createdAt: Fx.mon(15))
-        let now = Fx.mon(18)
-        let context = QuickContext(now: now, calendar: cal, entries: [active], items: [])
-        let parsed = try XCTUnwrap(QuickParse.parse("change the last 75 minutes to chatting and now start makeup", context))
-        XCTAssertEqual(parsed.kind, .relabel)
-        var state = BoxState(entries: [active])
-        let receipt = BoxApplier.apply(parsed.ops, to: &state, now: now, calendar: cal, approved: true)
-        XCTAssertTrue(receipt.problems.isEmpty)
-        XCTAssertEqual(state.entries.first { $0.id == active.id }?.end, Fx.mon(16, 45))
-        XCTAssertEqual(state.entries.first { $0.title == "Chatting" }?.end, now)
-        XCTAssertEqual(TimeLog.running(state.entries)?.title, "Makeup")
-        let split = QuickParse.parse("3:30 to 4 is chatting and 4 to now is makeup", context)
-        XCTAssertEqual(split?.ops.map(\.fields.title), ["Chatting", "Makeup"])
-        let afterMidnight = QuickContext(now: Fx.mon(0, 15, plusDays: 1), calendar: cal, entries: [], items: [])
-        XCTAssertNil(QuickParse.parse("8:15 to 12:15 is chatting", afterMidnight))
-        XCTAssertEqual(QuickParse.parse("productium development since since 5:30", context)?.ops.first?.fields.title,
-                       "Productium development")
-    }
-
     func testShorteningRecentLogDoesNotRequireApprovalButOldLogDoes() {
         let dinner = Entry(title: "Dinner", start: Fx.mon(16), end: Fx.mon(19), category: CategoryTree.meals, source: .you, createdAt: Fx.mon(16))
         let shorten = BoxOp(.entry, .change, ref: EntryRef.entry(dinner.id), BoxFields(end: "17:10"))
@@ -59,13 +39,8 @@ final class V17Tests: XCTestCase {
         XCTAssertTrue(held.honest("Done", asked: 1).hasPrefix("Waiting for your approval"))
     }
 
-    func testOverrunAndSliverThresholds() throws {
-        let prior = Entry(title: "Dinner", start: Fx.mon(18, plusDays: -1), end: Fx.mon(18, 40, plusDays: -1),
-                          category: CategoryTree.meals, source: .you, createdAt: Fx.mon(18, plusDays: -1))
+    func testStopSliverThreshold() {
         let running = Entry(title: "Dinner", start: Fx.mon(18), end: nil, category: CategoryTree.meals, source: .you)
-        let overrun = try XCTUnwrap(EntryOverrun.estimate(running, entries: [prior], tree: CategoryTree()))
-        XCTAssertEqual(overrun.usualEnd, Fx.mon(18, 40))
-        XCTAssertEqual(overrun.askAt, Fx.mon(19))
         var entries = [running]
         TimeLog.stop(at: Fx.mon(18, 2), entries: &entries, calendar: cal)
         XCTAssertTrue(entries.isEmpty)

@@ -48,7 +48,6 @@ final class AppModel {
     /// Today's "Fix It" for the Screen Time automation opens the Shortcuts guide.
     var showShortcutsGuide = false
     var pickBackupFolder = false
-    var overrunToEdit: Entry?
     /// The box has the keyboard: Today holds its clock so typing never waits on the cards below.
     var boxFocused = false
     /// Review → Your Week (the recap) is open (the test runner's `review recap` opens it).
@@ -167,12 +166,20 @@ final class AppModel {
             queueGroupActivity()
         }
         saveTask?.cancel()
-        let snapshot = state
+        let snapshot = state, now = Date()
         saveTask = Task.detached(priority: .utility) {
             try? await Task.sleep(nanoseconds: 400_000_000)
             if Task.isCancelled { return }
-            if let e = Persistence.save(snapshot) {
+            if let e = Persistence.save(snapshot, now: now) {
                 await MainActor.run { AppModel.shared.log(.storage, "save_failed", level: .error, ["error": e]) }
+            } else if !Task.isCancelled {
+                await MainActor.run { [weak self] in
+                    guard !Task.isCancelled, let self else { return }
+                    let cutoff = Telemetry.memoryCutoff(now)
+                    if self.state.telemetry.events.contains(where: { $0.at < cutoff }) {
+                        self.state.telemetry.events.removeAll { $0.at < cutoff }
+                    }
+                }
             }
         }
     }
@@ -184,6 +191,7 @@ final class AppModel {
         ClaudeClient.shared.onCall = { [weak self] call in self?.logCall(call) }
         ClaudeClient.shared.overBudget = { [weak self] in (self?.dollarsToday ?? 0) >= HackClubAI.dailyDollars }
         NotificationService.register()
+        NotificationService.clearDelivered(prefixes: ["plan.overrun."])
         LocationService.shared.onTransition = { [weak self] place, entered in
             Task { @MainActor in self?.handleGeofence(place, entered: entered) }
         }
@@ -280,12 +288,18 @@ final class AppModel {
     }
 
     /// Main-thread time of a Today computation, logged when slow (at most once per name per 10 minutes).
-    func notePerf(_ name: String, since started: SuspendingClock.Instant) {
-        let took = started.duration(to: .now)
-        let ms = Int(took.components.seconds * 1000 + took.components.attoseconds / 1_000_000_000_000_000)
+    private func threadCPUTime() -> Int {
+        var t = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)
+        return t.tv_sec * 1000 + t.tv_nsec / 1_000_000
+    }
+
+    func notePerf(_ name: String, since started: Int) {
+        let ms = threadCPUTime() - started
         guard ms >= 100, Date().timeIntervalSince(perfLogged[name] ?? .distantPast) > 600 else { return }
         perfLogged[name] = Date()
-        let detail = ["what": name, "ms": "\(ms)", "entries": "\(state.entries.count)"]
+        let detail = ["what": name, "ms": "\(ms)", "entries": "\(state.entries.count)",
+                      "foreground": "\(UIApplication.shared.applicationState == .active)"]
         Task { @MainActor in self.log(.lifecycle, "perf", level: .warn, detail) }
     }
 
@@ -445,7 +459,7 @@ final class AppModel {
     func memo<T>(_ name: String, now: Date, extra: String = "", _ make: () -> T) -> T {
         let key = memoKey(state, minute: Int(now.timeIntervalSince1970 / 60), extra: extra)
         if let m = memos[name], m.key == key, let v = m.value as? T { return v }
-        let started = SuspendingClock.now
+        let started = threadCPUTime()
         let v = make()
         notePerf(name, since: started)
         memos[name] = (key: key, value: v as Any)
@@ -503,11 +517,6 @@ final class AppModel {
                 planned += TrackPrompts.running(running, tree: state.categories, goalLine: goalLine(for: running), now: now)
             }
             planned += questionNudges(now: now)
-            if let entry = running, let overrun = currentOverrun, overrun.askAt > now {
-                planned.append(PlannedNudge(id: "plan.overrun.\(entry.id)", kind: .sessionEnd, at: overrun.askAt,
-                                            title: "Still tracking \(entry.title)?", body: "Started \(entry.start.hm)",
-                                            blockId: entry.id, deeplink: "productium://overrun/\(entry.id)"))
-            }
             planned = state.prefs.prompts.filter(planned, liveActivity: RunningActivity.showing)
             // v1.6 C1: while a session is paused, nothing about it (or untracked time) is sent.
             if let p = state.paused {
@@ -575,7 +584,7 @@ final class AppModel {
             f.title = b.title
             f.category = b.category
             f.topics = b.topics.isEmpty ? nil : b.topics
-        } else if let task = QuickParse.task(named: title, quickContext) {
+        } else if let task = QuickParse.task(named: title, in: state.items) {
             applyUI([BoxOp(.task, .start, ref: Ref.task(task.id))], what: "start \(task.title) (\(source))", quiet: true)
             return
         } else {
@@ -1283,7 +1292,7 @@ final class AppModel {
         var prefs: Preferences, policy: BehaviourPolicy, aboutMe: AboutMe, quickStarts: QuickStarts
     }
 
-    private func clearUndo() {
+    func clearUndo() {
         undoReceipt = nil
         undoSide = nil
         undoTurnId = nil
@@ -1371,12 +1380,19 @@ final class AppModel {
     }
 
     @discardableResult
-    func dump(_ raw: String, images: [AIImage] = [], outboxId: UUID? = nil) async -> Bool {
+    private func dump(_ item: OutboxItem) async -> Bool {
+        let raw = item.boxText(now: Date(), calendar: cal)
+        let images = item.images ?? []
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !images.isEmpty else { return false }
         busy.insert("dump")
         defer { busy.remove("dump") }
         let now = Date()
+        let previous = state.conversation.turns.last
+        let revisionId = previous.flatMap { turn in
+            turn.id == undoTurnId && (0...600).contains(item.at.timeIntervalSince(turn.at)) && undoReceipt != nil
+                ? turn.id : nil
+        }
         let bs = boxState
         var input = BoxContextInput(now: now, calendar: cal, state: bs, planned: bs.planned,
                                     aboutMe: aboutMe.markdown, settings: settingsLine)
@@ -1387,19 +1403,30 @@ final class AppModel {
         let context = BoxContext.make(input)
         let route = AIFeature.box.route
         let (req, content) = BoxTurn.request(state.conversation, context: context, text: text, images: images,
-                                             model: route.model, effort: route.effort)
+                                             model: route.model, effort: route.effort, canRevise: revisionId != nil)
         do {
             let tz = cal.timeZone
             let (result, res, tokens) = try await ClaudeClient.shared.send(req, feature: .box) { BoxResult.read($0, timeZone: tz) }
+            guard state.outbox.items.contains(where: { $0.id == item.id }) else { return false }
             let turnId = UUID()
             let callId = lastBoxCall.flatMap { $0.ok ? $0.id : nil }
-            clearUndo()
+            let revised = result.revisePrevious && revisionId != nil && revisionId == undoTurnId
+                && revisionId == state.conversation.turns.last?.id
+            if revised { undo(replanAfter: false) }
             let side = snapshotSide()
             let itemsBefore = state.items
             let beforeIds = Set(itemsBefore.map(\.id))
-            var receipt = applyBoxOps(result.ops, now: now)
+            let proposed = !result.revisePrevious || revised ? result.ops : []
+            let entries = state.entries
+            let completion = item.context == nil && images.isEmpty ? item.text : ""
+            let ops = proposed.compactMap { BoxTurn.completedActivity($0, text: completion, entries: entries, now: now) }
+            var receipt = applyBoxOps(ops, now: now)
+            if ops.count != proposed.count { receipt.problems.append("Couldn't log that without changing another entry.") }
+            if revised { receipt.lines.insert("Undid the previous turn.", at: 0) }
+            if result.revisePrevious && !revised { receipt.problems.append("The previous turn can no longer be undone.") }
+            if !result.revisePrevious || revised { clearUndo() }
             var me = aboutMe
-            for f in result.facts {
+            for f in result.revisePrevious ? [] : result.facts {
                 switch me.apply(f, by: .box, now: now) {
                 case .success(let line): if line.hasPrefix("Noted") { receipt.lines.append(line) }
                 case .failure(let why): receipt.problems.append("Didn't note “\(f.text.prefix(60))”: \(why)")
@@ -1433,16 +1460,17 @@ final class AppModel {
                 state.conversation.turns[i].images = images
                 state.conversation.turns[i].tokens = tokens
             }
-            state.telemetry.boxTurn(receipt, turnId: turnId, message: text, ops: result.ops, at: now)
+            state.telemetry.boxTurn(receipt, turnId: turnId, message: text, ops: ops, at: now)
             for bad in result.unreadable { log(.gap, "unreadable_op", level: .warn, ["turn": turnId.uuidString, "op": bad]) }
             if let g = result.gap { state.telemetry.gap(g, said: reply, turnId: turnId, at: now) }
-            if !receipt.lines.isEmpty || !receipt.before.isEmpty || !receipt.tasksBefore.isEmpty || !receipt.rulesBefore.isEmpty {
+            if receipt.lines.count > (revised ? 1 : 0) || !receipt.held.isEmpty || !receipt.before.isEmpty
+                || !receipt.tasksBefore.isEmpty || !receipt.rulesBefore.isEmpty {
                 undoTurnId = turnId
                 undoReceipt = receipt
                 undoSide = side
             }
             state.approvals += Approvals.from(receipt.held, turnId: turnId, at: now)
-            if let outboxId { state.outbox.sent(outboxId) }
+            state.outbox.sent(item.id)
             replan()
             for item in state.items where !beforeIds.contains(item.id) { followUp(new: item) }
             return true
@@ -1470,86 +1498,32 @@ final class AppModel {
         }
     }
 
-    // MARK: Everyday lane (O7) and the outbox (A9)
+    // MARK: Outbox
 
-    var quickContext: QuickContext {
-        QuickContext(now: Date(), calendar: cal, entries: state.entries, items: state.items, tree: state.categories,
-                     rules: state.categoryRules, scrollingApps: state.scrollingApps, book: state.dayRules, tiles: state.quickStarts.live)
-    }
+    static let queuedReply = "Saved, will send when online."
 
-    /// Everything said to Productium goes through here: the box, notification replies, Siri and Shortcuts.
-    /// 1. Saved to the outbox first (and to disk), so it's never lost. 2. The local fast path, no network.
-    /// 3. Only then Sonnet, inside a background task. A reply from a notification always gets an answer back.
     @discardableResult
     func submit(_ raw: String, images: [AIImage] = [], source: OutboxItem.Source = .app, context: String? = nil) async -> Bool {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !images.isEmpty else { return false }
-        let now = Date()
-        var outboxId: UUID?
-        if images.isEmpty {
-            outboxId = state.outbox.add(text, source: source, context: context, at: now)
-            if let e = Persistence.save(state) { log(.storage, "save_failed", level: .error, ["error": e]) }
-        }
-        if images.isEmpty, context == nil, let q = QuickParse.parse(text, quickContext) {
-            if let id = outboxId { state.outbox.sent(id) }
-            let receipt = applyQuick(q, text: text)
-            save()
-            if source != .app {
-                NotificationService.receipt(receipt.honest(receipt.lines.last ?? "Done", asked: q.ops.count), body: nil)
-            }
-            return true
-        }
-        if let reset = activeServerReset {
-            let message = AIError.subscriptionLimit(reset).localizedDescription
-            if let id = outboxId {
-                state.outbox.deferUntil(reset, error: message + " Your message is saved and will be sent then.", for: id)
-                save()
-            } else {
-                toast = message + " Your draft is saved."
-            }
-            if source != .app, outboxId != nil { NotificationService.receipt("Saved", body: message) }
+        let count = state.outbox.items.count
+        guard let id = state.outbox.add(raw, images: images, source: source, context: context, at: Date()),
+              let item = state.outbox.items.first(where: { $0.id == id }) else { return false }
+        saveTask?.cancel()
+        if let error = Persistence.save(state) {
+            log(.storage, "save_failed", level: .error, ["error": error])
+            if state.outbox.items.count > count { state.outbox.sent(id) }
+            toast = "Couldn't save your message. Try again."
             return false
         }
-        guard !busy.contains("dump") else { return false }
-        let bg = UIApplication.shared.beginBackgroundTask(withName: "box") { }
-        defer { UIApplication.shared.endBackgroundTask(bg) }
-        let item = outboxId.flatMap { id in state.outbox.items.first { $0.id == id } }
-        let ok = await dump(item?.boxText(now: Date(), calendar: cal) ?? text, images: images, outboxId: outboxId)
-        if !ok, let id = outboxId { failOutbox(id) }
-        if ok, !state.outbox.untried(now: Date()).isEmpty { Task { await flushOutbox() } }
+        let ok = await sendQueued(item)
         if source != .app {
-            if ok {
-                let t = state.conversation.turns.last
-                NotificationService.receipt(t?.applied.changes.last ?? "Done", body: t?.reply)
-            } else {
-                NotificationService.receipt("Saved", body: "I'll handle it when you open Productium.")
-            }
+            let turn = ok ? state.conversation.turns.last : nil
+            NotificationService.receipt(turn?.applied.changes.last ?? turn?.reply ?? Self.queuedReply, body: turn?.reply)
+        }
+        if !busy.contains("dump"), !state.outbox.untried(now: Date()).isEmpty {
+            Task { await flushOutbox() }
         }
         log(.box, "submitted", ["source": source.rawValue, "ok": "\(ok)", "outbox": "\(state.outbox.items.count)"])
         return ok
-    }
-
-    /// A message the local fast path took: applied through the box's own applier, shown as a turn (with Undo), but
-    /// never sent to the server (no assistant content, so it isn't in the conversation's history).
-    @discardableResult
-    func applyQuick(_ q: QuickParsed, text: String) -> BoxReceipt {
-        let now = Date()
-        clearUndo()
-        let side = snapshotSide()
-        let receipt = applyBoxOps(q.ops, now: now, approved: q.kind == .relabel)
-        if q.kind == .mood, let m = q.ops.first?.fields.mood, state.integrations.health { HealthService.shared.logStateOfMind(m) }
-        let turnId = UUID()
-        let reply = receipt.honest(receipt.lines.last ?? "Done.", asked: q.ops.count)
-        state.conversation.add(ConversationTurn(id: turnId, at: now, text: text, userContent: .array([]), reply: reply,
-                                                applied: AppliedReport(changes: receipt.lines, problems: receipt.problems)))
-        state.telemetry.boxTurn(receipt, turnId: turnId, message: text, ops: q.ops, at: now)
-        log(.box, "local", ["kind": q.kind.rawValue, "turn": turnId.uuidString])
-        state.approvals += Approvals.from(receipt.held, turnId: turnId, at: now)
-        undoTurnId = turnId
-        undoReceipt = receipt
-        undoSide = side
-        replan()
-        return receipt
     }
 
     /// Something was started, stopped or logged: it answers any tracking prompt, the start gets a button (D2), and
@@ -1583,19 +1557,15 @@ final class AppModel {
 
     func sendQueued(_ item: OutboxItem) async -> Bool {
         guard !busy.contains("dump"), state.outbox.items.contains(where: { $0.id == item.id }) else { return false }
-        if let q = QuickParse.parse(item.text, quickContext), item.context == nil,
-           Date().timeIntervalSince(item.at) <= 10 * 60 {
-            state.outbox.sent(item.id)
-            applyQuick(q, text: item.text)
-            return true
-        }
         if let reset = activeServerReset {
             let message = AIError.subscriptionLimit(reset).localizedDescription + " Your message is saved and will be sent then."
             state.outbox.deferUntil(reset, error: message, for: item.id)
             save()
             return false
         }
-        if await dump(item.boxText(now: Date(), calendar: cal), outboxId: item.id) { return true }
+        let bg = UIApplication.shared.beginBackgroundTask(withName: "box") { }
+        defer { UIApplication.shared.endBackgroundTask(bg) }
+        if await dump(item) { return true }
         failOutbox(item.id)
         return false
     }
@@ -1664,7 +1634,7 @@ final class AppModel {
         save()
     }
 
-    func undo() {
+    func undo(replanAfter: Bool = true) {
         guard let receipt = undoReceipt, let id = undoTurnId else { return }
         var bs = boxState
         BoxApplier.undo(receipt, in: &bs)
@@ -1679,9 +1649,10 @@ final class AppModel {
             state.conversation.turns[i].applied.problems.append("The student undid all of these changes")
             state.conversation.turns[i].applied.changes = state.conversation.turns[i].applied.changes.map { "(undone) " + $0 }
         }
+        state.approvals.removeAll { $0.turnId == id }
         log(.box, "undo", ["turn": id.uuidString])
         clearUndo()
-        replan()
+        if replanAfter { replan() }
     }
 
     func clearConversation() {
@@ -1770,6 +1741,7 @@ final class AppModel {
     }
 
     func applyRestore(_ p: RestorePreview) {
+        saveTask?.cancel()
         ExportService.restore(p.bundle, into: self)
         clearUndo()
         Task { await checkPermissions() }
@@ -1782,8 +1754,9 @@ final class AppModel {
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         clearCallLog()
         aboutMe = .empty
+        saveTask?.cancel()
         state = AppState()
-        Persistence.save(state)
+        Persistence.save(state, replacingTelemetry: true)
     }
 }
 

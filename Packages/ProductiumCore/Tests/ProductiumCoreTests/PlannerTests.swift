@@ -4,6 +4,27 @@ import XCTest
 final class PlannerTests: XCTestCase {
     let cal = Fx.cal
 
+    func testProjectStepsFollowTheirCreationOrderEvenWhenOverdue() throws {
+        let now = Fx.mon(7)
+        for firstDue in [Fx.mon(22), Fx.mon(1)] {
+            let parent = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(22, plusDays: 5), estimateMinutes: 60)
+            let steps = [firstDue, Fx.mon(22, plusDays: 3), Fx.mon(22, plusDays: 2)].enumerated().map { i, due in
+                var step = WorkItem(title: "Step \(i)", kind: .assignment, due: due, estimateMinutes: 30)
+                step.parentId = parent.id
+                step.createdAt = now.addingTimeInterval(Double(i) - 3600)
+                return step
+            }
+            let plan = Planner.plan(Fx.input(now: now, items: [parent] + steps.reversed()))
+            XCTAssertTrue(plan.study(for: parent.id).isEmpty)
+            var end = now
+            for step in steps {
+                let sessions = plan.study(for: step.id)
+                XCTAssertGreaterThanOrEqual(try XCTUnwrap(sessions.map(\.start).min()), end)
+                end = try XCTUnwrap(sessions.map(\.end).max())
+            }
+        }
+    }
+
     func testNoStudyDuringSchoolActivitiesOrSleep() {
         let essay = WorkItem(title: "History essay", kind: .essay, due: Fx.mon(23, 59, plusDays: 6), estimateMinutes: 240, importance: 4)
         let test = WorkItem(title: "Chem test", kind: .test, due: Fx.mon(9, 0, plusDays: 4), estimateMinutes: 150, importance: 4)

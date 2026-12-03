@@ -43,6 +43,9 @@ public struct Telemetry: Codable, Hashable, Sendable {
     public var events: [TelemetryEvent] = []
     public init() {}
 
+    public static func memoryCutoff(_ now: Date) -> Date { now.addingTimeInterval(-3 * 86400) }
+    public static func exportCutoff(_ now: Date) -> Date { now.addingTimeInterval(-7 * 86400) }
+
     public mutating func record(_ area: TelemetryEvent.Area, _ name: String, level: TelemetryEvent.Level = .info,
                                 at: Date = Date(), _ detail: [String: String] = [:]) {
         events.append(TelemetryEvent(at: at, area: area, name: name, level: level,

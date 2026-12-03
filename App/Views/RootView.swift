@@ -62,11 +62,6 @@ struct RootView: View {
         .animation(.spring(duration: 0.35), value: model.toast)
         .animation(.spring(duration: 0.35), value: model.rewardMoment)
         .sheet(isPresented: $showPause) { PauseSheet() }
-        .sheet(item: Bindable(model).overrunToEdit) { entry in
-            StartTimeSheet(title: "Stopped \(entry.title) At", initial: model.currentOverrun?.usualEnd ?? Date()) {
-                model.endOverrun(entry.id, at: $0)
-            }
-        }
         .onChange(of: model.deepLink) { _, link in open(link) }
         .onAppear { open(model.deepLink) }
         .task { TestHooks.shared.start(model) }
@@ -80,10 +75,6 @@ struct RootView: View {
         else if link.hasPrefix("productium://review") { tab = 3; showSettings = false }
         else if link.hasPrefix("productium://settings") { tab = 3; showSettings = true }
         else if link.hasPrefix("productium://group") { tab = 5 }
-        else if link.hasPrefix("productium://overrun/"), let id = UUID(uuidString: String(link.split(separator: "/").last ?? "")) {
-            tab = 0
-            model.answerOverrun(id, action: "pick")
-        }
         else if link.hasPrefix("productium://gap") { tab = 0; showPause = true }
         else if link.hasPrefix("productium://question") {
             tab = 0

@@ -72,7 +72,7 @@ public struct Feedback: Codable, Hashable, Identifiable, Sendable {
 
 public struct AppState: Codable, Sendable {
     /// 8 = v1.6, the first of the new line (`Migrations`); older stored data is refused with `BeforeBaseline`.
-    public static let schema = 11
+    public static let schema = 12
     public var schema = AppState.schema
     public var onboarded = false
     /// v1.2 Part 0: everything timed (classes, events, sessions, sleep, the log, the plan's blocks).
@@ -274,13 +274,13 @@ public struct AppState: Codable, Sendable {
     /// v1.6 G3: what an export or backup carries: everything, with the development log cut to its last 7 days.
     public func forExport(now: Date) -> AppState {
         var s = self
-        s.telemetry.events.removeAll { $0.at < now.addingTimeInterval(-7 * 86400) }
+        s.telemetry.events.removeAll { $0.at < Telemetry.exportCutoff(now) }
         return s
     }
 
     public mutating func prune(now: Date) {
         snoozed = snoozed.filter { $0.value > now.addingTimeInterval(-3600) }
-        telemetry.prune(now: now)
+        motion.removeAll { $0.end < now.addingTimeInterval(-14 * 86400) }
         prompts.prune(now: now)
         trace.prune(now: now)
         inference.prune(now: now)

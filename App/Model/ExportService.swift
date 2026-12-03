@@ -40,7 +40,7 @@ enum PlistJSON {
 
 @MainActor
 enum ExportService {
-    static let representedFiles: Set<String> = ["container/state.json", "container/archive.json", "container/ai-calls.json",
+    static let representedFiles: Set<String> = ["container/state.json", "container/archive.json", "container/ai-calls.json", "container/telemetry.json",
                                                  "documents/about-me.md"]
 
     static var documentsURL: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
@@ -71,8 +71,10 @@ enum ExportService {
         if let s = model.subscription.flatMap(JSONValue.encoding) { snapshots["subscription"] = s }
         // The alarms Productium has on the device (v1.1 C3), to compare with what the plan says should exist.
         if let al = JSONValue.encoding(await AlarmScheduler.shared.current()) { snapshots["alarms"] = al }
-        return ExportBundle(exportedAt: Date(), device: device, state: model.state.forExport(now: Date()), aboutMe: model.aboutMe.markdown,
-                            callLog: await model.loadCallLog(),
+        let now = Date()
+        let callLog = await Task.detached(priority: .utility) { CallLogStore.load(since: Telemetry.exportCutoff(now)) }.value
+        return ExportBundle(exportedAt: now, device: device, state: Persistence.exportState(model.state, now: now),
+                            aboutMe: model.aboutMe.markdown, callLog: callLog,
                             sharedDefaults: [:],
                             appDefaults: PlistJSON.domain(UserDefaults.standard.persistentDomain(forName: appDomainName)),
                             files: files(), pendingNotifications: pending, deliveredNotifications: delivered,
@@ -139,7 +141,7 @@ enum ExportService {
     }
 
     static func restore(_ b: ExportBundle, into model: AppModel) {
-        if let data = try? ExportBundle.encoder().encode(model.state) {
+        if let data = try? ExportBundle.encoder().encode(Persistence.exportState(model.state, now: Date())) {
             try? data.write(to: Persistence.url.deletingLastPathComponent().appendingPathComponent("state-before-restore.json"), options: .atomic)
         }
         model.state.restore(full: b.state)
@@ -159,7 +161,7 @@ enum ExportService {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
         }
-        Persistence.save(model.state)
+        Persistence.save(model.state, replacingTelemetry: true)
     }
 }
 

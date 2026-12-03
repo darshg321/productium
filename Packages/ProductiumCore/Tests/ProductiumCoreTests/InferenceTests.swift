@@ -75,6 +75,29 @@ final class InferenceTests: XCTestCase {
         XCTAssertEqual(slow?.band, .hint)
     }
 
+    func testTrackedCommuteSuppressesWalkByUnionCoverage() {
+        let start = Fx.mon(8, 9), end = Fx.mon(8, 23), now = Fx.mon(9)
+        let motion = [MotionSpan(start: start, end: end, kind: .walking, confidence: 2)]
+        func walks(_ entries: [Entry]) -> [Inference] {
+            InferenceEngine.run(x(now, motion: motion, entries: entries)).filter { $0.kind == .walk }
+        }
+        XCTAssertEqual(walks([]).first?.band, .ask)
+        let commute = Entry(title: "Commute", start: Fx.mon(8, 8), end: Fx.mon(8, 24), category: CategoryTree.travel,
+                            source: .you, createdAt: now)
+        XCTAssertTrue(walks([commute]).isEmpty)
+        var plan = commute
+        plan.source = .plan
+        XCTAssertEqual(walks([plan]).count, 1)
+        plan.marks[DayKeys.key(now, cal)] = .confirmed
+        XCTAssertTrue(walks([plan]).isEmpty)
+        var partial = commute
+        partial.start = start
+        partial.end = Fx.mon(8, 15)
+        var duplicate = partial
+        duplicate.id = UUID()
+        XCTAssertEqual(walks([partial, duplicate]).count, 1)
+    }
+
     func testLateAlarmWakeCutsThePlannedNight() {
         let planned = Entry(title: "Sleep", start: Fx.mon(22, 30, plusDays: -1), end: Fx.mon(6, 40), category: CategoryTree.sleep, alert: .wake, source: .plan)
         let stop = AlarmStop(ringAt: Fx.mon(6, 40), stoppedAt: Fx.mon(7, 2))

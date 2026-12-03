@@ -108,6 +108,18 @@ final class MigrationTests: XCTestCase {
         XCTAssertFalse(s.items.isEmpty)
     }
 
+    func testOutboxAttachmentsDecodeAcrossSchemaChange() throws {
+        let data = Data(#"{"schema":11,"outbox":{"items":[{"id":"26D64628-EBCF-4004-8724-E825E55ED6B1","text":"Study","source":"app","at":"2026-11-16T16:00:00Z","attempts":0}]}}"#.utf8)
+        var state = try decoder().decode(AppState.self, from: data)
+        XCTAssertEqual(state.schema, AppState.schema)
+        XCTAssertEqual(state.outbox.items.first?.text, "Study")
+        XCTAssertNil(state.outbox.items.first?.images)
+        let image = AIImage(mediaType: "image/jpeg", base64: "aW1hZ2U=")
+        XCTAssertNotNil(state.outbox.add("", images: [image], source: .app, at: Fx.mon(16)))
+        let restored = try decoder().decode(AppState.self, from: ExportBundle.encoder().encode(state))
+        XCTAssertEqual(restored.outbox.items.last?.images, [image])
+    }
+
     func testMealsBecomeFood() throws {
         var s = try decoder().decode(AppState.self, from: try Self.fixture())
         XCTAssertEqual(s.categories.node(CategoryTree.meals)?.name, "Food")

@@ -1,14 +1,10 @@
 import Foundation
 
-// v1.2 A9: a reply typed into a notification (or a Shortcut, Siri, the box) is saved here before anything else
-// happens, so it's never lost when Tailscale is off or iOS suspends the app. The local fast path (`QuickParse`) runs
-// first and needs no network; only what it can't take goes to Sonnet. Unsent items are retried on launch and in
-// background refresh, and removed only once applied.
-
 public struct OutboxItem: Codable, Hashable, Identifiable, Sendable {
     public enum Source: String, Codable, Sendable { case notification, app, shortcut, siri, share }
     public var id: UUID
     public var text: String
+    public var images: [AIImage]?
     public var at: Date
     public var source: Source
     /// What the notification was asking about ("What are you up to?" at 15:40), so the answer keeps its meaning later.
@@ -18,9 +14,10 @@ public struct OutboxItem: Codable, Hashable, Identifiable, Sendable {
     public var lastTriedAt: Date?
     public var retryAt: Date?
 
-    public init(id: UUID = UUID(), text: String, at: Date, source: Source, context: String? = nil) {
+    public init(id: UUID = UUID(), text: String, images: [AIImage]? = nil, at: Date, source: Source, context: String? = nil) {
         self.id = id
         self.text = text
+        self.images = images
         self.at = at
         self.source = source
         self.context = context
@@ -44,16 +41,15 @@ public struct Outbox: Codable, Hashable, Sendable {
     public init() {}
 
     @discardableResult
-    public mutating func add(_ text: String, source: OutboxItem.Source, context: String? = nil, at: Date) -> UUID? {
+    public mutating func add(_ text: String, images: [AIImage] = [], source: OutboxItem.Source, context: String? = nil, at: Date) -> UUID? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return nil }
-        // The same reply twice within a minute (a double tap) is one reply.
-        if let dup = items.first(where: { $0.text == t && abs($0.at.timeIntervalSince(at)) < 60 }) { return dup.id }
-        // Sending a failed reply again is that reply, not a second copy to be applied later.
-        if let i = items.firstIndex(where: { $0.text == t && $0.lastError != nil && $0.context == context }) {
-            return items[i].id
-        }
-        let item = OutboxItem(text: t, at: at, source: source, context: context)
+        guard !t.isEmpty || !images.isEmpty else { return nil }
+        let attachments = images.isEmpty ? nil : images
+        if let existing = items.first(where: {
+            $0.text == t && $0.images == attachments && $0.context == context
+                && (abs($0.at.timeIntervalSince(at)) < 60 || $0.lastError != nil)
+        }) { return existing.id }
+        let item = OutboxItem(text: t, images: attachments, at: at, source: source, context: context)
         items.append(item)
         return item.id
     }

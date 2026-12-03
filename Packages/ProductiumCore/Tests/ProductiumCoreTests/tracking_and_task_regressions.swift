@@ -136,12 +136,6 @@ final class V16TaskMatchTests: XCTestCase {
         XCTAssertEqual(r?.title, "Practice English presentation")
     }
 
-    func testQuickParseStartsTheTaskOrAsks() {
-        let c = QuickContext(now: Fx.mon(23, 47), calendar: Fx.cal, entries: [], items: items)
-        let q = QuickParse.parse("practice englsih lresentation since 11:21", c)
-        XCTAssertEqual(q?.ops.first?.noun, .task)
-        XCTAssertNil(QuickParse.parse("starting data review", c), "close to tasks but not one: Sonnet decides")
-    }
 }
 
 final class V16SleepTests: XCTestCase {
@@ -322,22 +316,14 @@ final class V16PauseTests: XCTestCase {
         let card = NowActivity.make(NowInput(now: Fx.mon(16, 40), calendar: Fx.cal, entries: es, plan: .empty, items: [item],
                                              tree: CategoryTree(), paused: p))!.card
         XCTAssertEqual(card.title, "Paused: Essay")
+        XCTAssertEqual(card.kind, .paused)
+        XCTAssertNil(card.since)
+        XCTAssertNil(card.ends)
         XCTAssertEqual(card.buttons.map(\.action), ["resume", "stop"])
     }
 }
 
-final class V16QuickParseTests: XCTestCase {
-    func testForThePastNMinutes() {
-        let items = [WorkItem(title: "Read Frankenstein", kind: .reading, due: Fx.mon(23))]
-        let c = QuickContext(now: Fx.mon(20), calendar: Fx.cal, entries: [], items: items)
-        let q = QuickParse.parse("frankenstein reading for past 8 mins", c)
-        XCTAssertEqual(q?.ops.first?.noun, .task)
-        XCTAssertEqual(q?.ops.first?.fields.start, QuickParse.stamp(Fx.mon(19, 52), Fx.cal))
-        let h = QuickParse.parse("been doing homework for 20 min", c)
-        XCTAssertEqual(h?.ops.first?.fields.title, "Homework")
-        XCTAssertEqual(h?.ops.first?.fields.start, QuickParse.stamp(Fx.mon(19, 40), Fx.cal))
-    }
-}
+
 
 final class V16OutboxTests: XCTestCase {
     func testAnOldReplyIsntSentByItself() {

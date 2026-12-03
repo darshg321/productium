@@ -15,11 +15,12 @@ struct DumpBox: View {
     var body: some View {
         Card {
             CardHeader(title: "Inbox", symbol: "tray.and.arrow.down.fill", color: .blue,
-                       detail: model.busy.contains("dump") ? "Reading…" : nil)
+                       detail: model.busy.contains("dump") ? "Sending…" : nil)
             // v1.6 G10: an old reply that never went out is yours to send or drop.
             ForEach(model.state.outbox.pending(now: Date()), id: \.id) { item in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Not sent \(item.at.relativeDay) at \(item.at.hm): “\(item.text)”").font(.subheadline).lineLimit(3)
+                    let label = item.text.isEmpty ? "Screenshot" : item.text
+                    Text("Not sent \(item.at.relativeDay) at \(item.at.hm): “\(label)”").font(.subheadline).lineLimit(3)
                     if let e = item.lastError { Text(e).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
                     HStack(spacing: 16) {
                         Button("Retry") { model.resendOutbox(item.id) }
@@ -108,7 +109,9 @@ struct DumpBox: View {
         focused = false
         Task {
             let sent = await model.submit(t, images: imgs, source: .app)
-            let queued = imgs.isEmpty && model.state.outbox.items.contains { $0.text == t.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let queued = model.state.outbox.items.contains {
+                $0.text == t.trimmingCharacters(in: .whitespacesAndNewlines) && ($0.images ?? []) == imgs
+            }
             if (sent || queued) && text == t {
                 model.clearDraft()
                 text = ""

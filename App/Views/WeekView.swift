@@ -212,15 +212,8 @@ struct DayEntryList: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if !due.isEmpty { dueCard(due).padding(.horizontal, 16).padding(.top, 12) }
-                        HStack(spacing: 0) {
-                            Text("Planned").frame(maxWidth: .infinity)
-                            Text("What happened").frame(maxWidth: .infinity)
-                        }
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        .padding(.leading, Self.gutter).padding(.trailing, 12).padding(.top, 12)
                         grid(rows: planned, actual: actual, gaps: gaps, worked: worked, span: span, now: now)
-                            .padding(.top, 12)
-                            .padding(.bottom, 24)
+                            .padding(.trailing, 12).padding(.top, 12).padding(.bottom, 24)
                     }
                 }
                 .simultaneousGesture(MagnifyGesture()
@@ -264,103 +257,52 @@ struct DayEntryList: View {
         DispatchQueue.main.async { proxy.scrollTo(hour, anchor: .top) }
     }
 
-    private func y(_ d: Date, _ span: DateInterval) -> CGFloat {
-        CGFloat(min(max(d.timeIntervalSince(span.start), 0), span.duration) / 3600) * hourHeight
-    }
-
     private func grid(rows: [DayEntry], actual: [LogSlice], gaps: [LogSlice], worked: Set<String>,
                       span: DateInterval, now: Date) -> some View {
-        let hours = Int((span.duration / 3600).rounded())
         let planned = rows.filter { $0.end > span.start && $0.start < span.end && $0.end > $0.start }
-        let lanes = Self.lanes(planned)
-        return GeometryReader { geo in
-            let width = max(0, (geo.size.width - Self.gutter) / 2)
-            ZStack(alignment: .topLeading) {
-                ForEach(0...hours, id: \.self) { h in
-                    HStack(alignment: .center, spacing: 6) {
-                        Text(label(h, span)).font(.caption2).foregroundStyle(.secondary)
-                            .frame(width: Self.gutter - 10, alignment: .trailing)
-                        Rectangle().fill(Color(.separator)).frame(height: 0.5)
-                    }
-                    .frame(height: 12)
-                    .padding(.top, max(0, CGFloat(h) * hourHeight - 6))
-                    .id(h)
+        let lanes = DayGridLayout.lanes(planned, start: \.start, end: \.end)
+        return DayGrid(span: span, now: now, hourHeight: hourHeight, gutter: Self.gutter) { grid in
+            ForEach(gaps, id: \.start) { g in
+                Button { filling = g } label: {
+                    Text("\(minutesLabel(g.minutes)) untracked")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .frame(width: grid.width, height: grid.height(g.start, g.end), alignment: .topLeading)
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(Color(.systemGray3), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
                 }
-                ForEach(gaps, id: \.start) { g in
-                    Button { filling = g } label: {
-                        Text("\(minutesLabel(g.minutes)) untracked")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .frame(width: width, height: max(y(g.end, span) - y(g.start, span) - 2, 0), alignment: .topLeading)
-                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(Color(.systemGray3), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
-                    }
-                    .buttonStyle(.plain)
-                    .clipped()
-                    .offset(x: Self.gutter + width, y: y(g.start, span) + 1)
-                    .accessibilityLabel("\(minutesLabel(g.minutes)) untracked from \(g.start.hm). Fill in.")
-                }
-                ForEach(actual, id: \.start) { slice in
-                    if let entry = slice.entry {
-                        EntryBlock(entry: entry, now: now, height: max(y(slice.end, span) - y(slice.start, span) - 2, 0))
-                            .frame(width: max(0, width - 2))
-                            .offset(x: Self.gutter + width, y: y(slice.start, span) + 1)
-                            .onTapGesture { editing = entry }
-                            .contextMenu { menu(entry, span: span, now: now) }
-                    }
-                }
-                ForEach(planned, id: \.id) { entry in
-                    let top = y(entry.start, span)
-                    let lane = lanes[entry.id] ?? (lane: 0, of: 1)
-                    let laneWidth = width / CGFloat(max(1, lane.of))
-                    EntryBlock(entry: entry, now: now, height: max(y(entry.end, span) - top - 2, 0),
-                               worked: worked.contains(entry.id))
-                        .frame(width: max(0, laneWidth - 2))
-                        .offset(x: Self.gutter + laneWidth * CGFloat(lane.lane), y: top + 1)
-                        .onTapGesture {
-                            if entry.source == .plan && model.state.categories.isUnder(entry.category, CategoryTree.sleep) {
-                                sleepSettings = true
-                            } else {
-                                editing = entry
-                            }
-                        }
+                .buttonStyle(.plain)
+                .clipped()
+                .offset(x: grid.x(true), y: grid.y(g.start) + 1)
+                .accessibilityLabel("\(minutesLabel(g.minutes)) untracked from \(g.start.hm). Fill in.")
+            }
+            ForEach(actual, id: \.start) { slice in
+                if let entry = slice.entry {
+                    EntryBlock(entry: entry, now: now, height: grid.height(slice.start, slice.end))
+                        .frame(width: max(0, grid.width - 2))
+                        .offset(x: grid.x(true), y: grid.y(slice.start) + 1)
+                        .onTapGesture { editing = entry }
                         .contextMenu { menu(entry, span: span, now: now) }
                 }
-                if span.contains(now) {
-                    HStack(spacing: 0) {
-                        Circle().fill(Color.red).frame(width: 9, height: 9)
-                        Rectangle().fill(Color.red).frame(height: 1.5)
+            }
+            ForEach(planned, id: \.id) { entry in
+                let top = grid.y(entry.start)
+                let lane = lanes[entry.id] ?? (lane: 0, of: 1)
+                let laneWidth = grid.width / CGFloat(max(1, lane.of))
+                EntryBlock(entry: entry, now: now, height: grid.height(entry.start, entry.end),
+                           worked: worked.contains(entry.id))
+                    .frame(width: max(0, laneWidth - 2))
+                    .offset(x: grid.x(false) + laneWidth * CGFloat(lane.lane), y: top + 1)
+                    .onTapGesture {
+                        if entry.source == .plan && model.state.categories.isUnder(entry.category, CategoryTree.sleep) {
+                            sleepSettings = true
+                        } else {
+                            editing = entry
+                        }
                     }
-                    .offset(x: Self.gutter - 5, y: y(now, span) - 4.5)
-                    .allowsHitTesting(false)
-                }
+                    .contextMenu { menu(entry, span: span, now: now) }
             }
         }
-        .frame(height: CGFloat(hours) * hourHeight)
-        .padding(.trailing, 12)
-    }
-
-    /// Planned blocks that overlap sit side by side at their real times: each one's lane and how many lanes its
-    /// overlapping group needs.
-    static func lanes(_ xs: [DayEntry]) -> [String: (lane: Int, of: Int)] {
-        var out: [String: (lane: Int, of: Int)] = [:]
-        var group: [(id: String, lane: Int)] = []
-        var laneEnds: [Date] = []
-        var groupEnd = Date.distantPast
-        func flush() {
-            for g in group { out[g.id] = (g.lane, laneEnds.count) }
-            group = []
-            laneEnds = []
-        }
-        for e in xs.sorted(by: { ($0.start, $1.end) < ($1.start, $0.end) }) {
-            if e.start >= groupEnd { flush() }
-            let lane = laneEnds.firstIndex { $0 <= e.start } ?? laneEnds.count
-            if lane == laneEnds.count { laneEnds.append(e.end) } else { laneEnds[lane] = e.end }
-            group.append((e.id, lane))
-            groupEnd = max(groupEnd, e.end)
-        }
-        flush()
-        return out
     }
 
     @ViewBuilder
@@ -379,13 +321,6 @@ struct DayEntryList: View {
         } else {
             Button("Remove", systemImage: "trash", role: .destructive) { model.remove(d) }
         }
-    }
-
-    private func label(_ h: Int, _ span: DateInterval) -> String {
-        let d = span.start.addingTimeInterval(Double(h) * 3600)
-        let hour = Calendar.current.component(.hour, from: d)
-        if hour == 12 { return "Noon" }
-        return d.formatted(.dateTime.hour())
     }
 
     private func dueCard(_ due: [WorkItem]) -> some View {

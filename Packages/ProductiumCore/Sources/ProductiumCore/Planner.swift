@@ -377,11 +377,16 @@ public enum Planner {
         func buildDemands() -> [Demand] {
             let parents = Set(input.items.filter { $0.isOpen }.compactMap(\.parentId))
             var out: [Demand] = []
-            for item in input.items where item.isOpen && !parents.contains(item.id) {
+            for original in input.items where original.isOpen && !parents.contains(original.id) {
+                var item = original
                 let left = remainingMinutes(item)
                 guard left > 0 else { continue }
-                if item.due <= input.now { continue }
-                var ds = item.kind.isMemoryBased ? spacedSessions(item, minutes: left) : pacedChunks(item, minutes: left)
+                let overdue = item.due <= input.now
+                if overdue {
+                    guard item.parentId != nil else { continue }
+                    item.due = Days.dayInterval(max(input.now, item.notBefore ?? input.now), cal).end
+                }
+                var ds = item.kind.isMemoryBased && !overdue ? spacedSessions(item, minutes: left) : pacedChunks(item, minutes: left)
                 // "Not today" / "start Thursday" (A2): nothing before notBefore.
                 if let nb = item.notBefore, nb > input.now {
                     guard nb < item.due else { continue }
@@ -405,6 +410,12 @@ public enum Planner {
                                          hint: "Starter: " + (item.firstStep ?? "just open it and do the first small part"))
                     _ = first
                     ds.insert(starter, at: 0)
+                }
+                if overdue, let last = days.last {
+                    for k in ds.indices {
+                        ds[k].latest = Days.dayInterval(last.start, cal).end
+                        ds[k].preferredDay = dayIndex(of: ds[k].earliest)
+                    }
                 }
                 out += ds
             }
@@ -517,18 +528,52 @@ public enum Planner {
             return arr
         }
 
-        mutating func allocate(_ demandsIn: [Demand]) {
+        mutating func allocate(_ demands: [Demand]) {
+            let steps = Dictionary(grouping: input.items.filter { $0.isOpen && $0.parentId != nil }, by: \.parentId)
+            let byItem = Dictionary(grouping: demands, by: { $0.item.id })
+            var eligible = demands.filter { $0.item.parentId == nil }
+            var chains = steps.values.map { chain in
+                chain.sorted { ($0.createdAt, $0.due) < ($1.createdAt, $1.due) }
+            }
+            var after: [UUID: Date] = [:]
+            var released = input.pullForwardMinutes
+            while !eligible.isEmpty || !chains.isEmpty {
+                for chain in chains {
+                    let step = chain[0]
+                    eligible += (byItem[step.id] ?? []).map { demand in
+                        var d = demand
+                        d.earliest = max(d.earliest, after[step.id] ?? input.now)
+                        return d
+                    }
+                }
+                allocateBatch(eligible, released: &released)
+                eligible.removeAll()
+                chains = chains.compactMap { chain in
+                    guard chain.count > 1, byItem[chain[0].id] != nil, shortfalls[chain[0].id] == nil,
+                          let end = lastSessionEnd(chain[0].id) else { return nil }
+                    after[chain[1].id] = end
+                    return Array(chain.dropFirst())
+                }
+            }
+        }
+
+        func lastSessionEnd(_ id: UUID) -> Date? {
+            let fixed = entryDays.values.flatMap { $0 }.filter { $0.taskId == id && $0.source == .you && $0.end > input.now && !$0.running }
+            return (fixed.map(\.end) + (blocks + input.locked).filter { $0.itemId == id }.map(\.end)).max()
+        }
+
+        mutating func allocateBatch(_ demandsIn: [Demand], released: inout Int) {
             let demands = demandsIn.sorted {
                 if $0.latest != $1.latest { return $0.latest < $1.latest }
-                return $0.value > $1.value
+                if $0.value != $1.value { return $0.value > $1.value }
+                return $0.item.id.uuidString < $1.item.id.uuidString
             }
             var unplaced: [Demand] = []
-            var released = input.pullForwardMinutes
             let todayEnd = Days.dayInterval(input.now, cal).end
             for d in demands {
                 if released >= d.minutes, !d.isReview, (d.item.notBefore ?? input.now) < todayEnd {
                     var early = d
-                    early.earliest = max(input.now, d.item.notBefore ?? input.now)
+                    early.earliest = max(d.item.parentId == nil ? input.now : d.earliest, d.item.notBefore ?? input.now)
                     if place(&early, length: d.minutes, mode: .today) {
                         released -= d.minutes
                         continue
@@ -548,7 +593,7 @@ public enum Planner {
             }
             let horizonEnd = days.last.flatMap { cal.date(byAdding: .day, value: 1, to: $0.start) } ?? input.now
             for d in afterSleep {
-                if d.latest >= horizonEnd { continue }
+                if d.latest >= horizonEnd && d.item.parentId == nil { continue }
                 if let leftover = displace(for: d) {
                     shortfalls[leftover.item.id, default: 0] += leftover.minutes
                 }
@@ -699,7 +744,7 @@ public enum Planner {
                 let take = min(allow, demand.minutes)
                 guard take >= Planner.minChunk else { continue }
                 let start = day.workEnd
-                guard start.addingTimeInterval(Double(take) * 60) <= d.item.due else { continue }
+                guard start >= d.earliest, start.addingTimeInterval(Double(take) * 60) <= d.item.due else { continue }
                 var copy = demand
                 copy.hint = SleepPolicy.recoveryAdvice(minutes: take)
                 commit(demand: copy, length: take, dayIndex: di, intervalIndex: 0, start: start,
@@ -718,7 +763,7 @@ public enum Planner {
                 guard let idx = blocks.indices.filter({ i in
                     let b = blocks[i]
                     guard b.isStudy, let id = b.itemId, id != d.item.id, let other = itemsById[id] else { return false }
-                    return other.importance <= d.item.importance - 2 && b.start >= d.earliest && b.end <= d.latest
+                    return other.parentId == nil && other.importance <= d.item.importance - 2 && b.start >= d.earliest && b.end <= d.latest
                         && b.minutes >= Planner.minChunk
                 }).min(by: { (itemsById[blocks[$0].itemId!]?.importance ?? 0) < (itemsById[blocks[$1].itemId!]?.importance ?? 0) })
                 else { break }

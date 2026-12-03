@@ -35,6 +35,21 @@ final class NowActivityTests: XCTestCase {
         XCTAssertLessThanOrEqual(s.card.starts.count, NowActivity.startsShown)
     }
 
+    func testLongRunningEntryStillHasPauseAndStop() throws {
+        let prior = told("Walk", Fx.mon(16, plusDays: -1), Fx.mon(16, 20, plusDays: -1))
+        let running = told("Walk", Fx.mon(16), nil)
+        let state = try XCTUnwrap(NowActivity.make(input(Fx.mon(20), entries: [prior, running])))
+        XCTAssertEqual(state.card.kind, .running)
+        XCTAssertEqual(state.card.buttons.map(\.action), ["pause", "stop"])
+        XCTAssertNil(state.then)
+    }
+
+    func testYesterdayQuestionStaysOffTheLiveActivity() {
+        let now = Fx.mon(9, plusDays: 1)
+        XCTAssertNotEqual(NowActivity.make(input(now, entries: [], question: question))?.card.kind, .question)
+        XCTAssertEqual(question.questionText(now: now, calendar: cal), "Yesterday: Were you out for a walk?")
+    }
+
     func testStartsUseTheWholeRowWithoutRepeats() {
         let es = Fx.timetable + [told("Gaming", Fx.mon(16), nil)]
         var x = input(Fx.mon(16, 30), entries: es)
