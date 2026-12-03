@@ -1481,13 +1481,6 @@ final class AppModel {
                 LocalStore.defaults.set(reset, forKey: "box.serverReset")
                 BackgroundRefresh.schedule(outboxAt: reset)
             }
-            let msg = ai?.errorDescription ?? "Couldn't reach the Productium server. Check the internet connection, then send again."
-            if outboxId == nil {
-                state.conversation.add(ConversationTurn(at: now, text: text, images: images, userContent: content, reply: msg,
-                                                        callId: lastBoxCall.flatMap { $0.at >= now ? $0.id : nil }, failed: true,
-                                                        detail: ai?.detail ?? (ai == nil ? error.localizedDescription : nil),
-                                                        context: context))
-            }
             log(.box, "failed", level: .error, ["message": text, "error": ai?.detail ?? error.localizedDescription])
             lastDumpError = ai?.errorDescription ?? error.localizedDescription
             save()
