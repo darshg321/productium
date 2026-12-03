@@ -45,12 +45,9 @@ enum NotificationService {
                                      text("run.switch", "Switch", "What are you doing now?")])
         let end = cat(.sessionEnd, [a("end.15", "+15 Min", "plus"), a("run.pause", "Pause", "pause.fill"),
                                     a("end.tomorrow", "Finish Tomorrow", "arrow.uturn.forward"), a("item.done", "It's Done", "checkmark")])
-        let overrun = UNNotificationCategory(identifier: "OVERRUN", actions: [
-            a("overrun.yes", "Yes"), a("overrun.usual", "Stop at Usual Time"), a("overrun.pick", "Stopped…", foreground: true)
-        ], intentIdentifiers: [], options: [])
         let rate = cat(.focusRating, [a("rate.1", "Unfocused"), a("rate.2", "Focused")])
         UNUserNotificationCenter.current().setNotificationCategories([start, lead, checkIn, scroll, deadline, untracked, sleep,
-                                                                      question, planQ, running, end, overrun, rate])
+                                                                      question, planQ, running, end, rate])
     }
 
     static func requestAuthorization() async -> Bool {
@@ -82,8 +79,7 @@ enum NotificationService {
         if !n.actions.isEmpty { info["actions"] = n.actions }
         c.userInfo = info
         if let cat = n.kind.category { c.categoryIdentifier = cat.rawValue }
-        if n.id.hasPrefix("plan.overrun.") { c.categoryIdentifier = "OVERRUN" }
-        if n.kind == .question, n.id.hasPrefix("q.plan") { c.categoryIdentifier = planQuestionCategory }
+        if n.kind == .question, (n.id.hasPrefix("q.plan") || n.id.hasPrefix("track.qplan.")) { c.categoryIdentifier = planQuestionCategory }
         if let b = n.blockId { c.threadIdentifier = b.uuidString }
         if n.kind == .running { c.threadIdentifier = "running" }
         c.interruptionLevel = n.kind == .running ? .passive : .active

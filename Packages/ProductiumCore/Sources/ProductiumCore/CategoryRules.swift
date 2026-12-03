@@ -1,6 +1,6 @@
 import Foundation
 
-// v1.2 C2: filing entries that don't come through the box (start buttons, the local fast path, notification answers,
+// v1.2 C2: filing entries that don't come through the box (start buttons, notification answers,
 // Shortcuts, sensors). Learned title → category rules first (your corrections beat the box's filings), then the
 // task's own category, then the tree's own names and a few fallbacks. Topics come from the timetable's classes, the
 // task's subject and topics, and title words that name a class.

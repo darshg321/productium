@@ -16,6 +16,11 @@ struct ProductiumApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                     model.releaseCaches()
                 }
+                .task(id: phase) {
+                    guard phase == .active else { return }
+                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                    model.syncNowActivity()
+                }
                 .task(id: model.serverReset) {
                     guard let reset = model.activeServerReset else { return }
                     do { try await Task.sleep(for: .seconds(max(0, reset.timeIntervalSinceNow))) } catch { return }
@@ -86,10 +91,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 if let id = itemId { model.finishTomorrow(id) }
             case "item.focus":
                 if let id = itemId, let item = model.state.items.first(where: { $0.id == id }) { model.focusNow(on: item) }
-            case "overrun.yes", "overrun.usual":
-                if let id = blockId { model.answerOverrun(id, action: String(action.dropFirst("overrun.".count))) }
-            case "overrun.pick":
-                if let id = blockId { model.deepLink = "productium://overrun/\(id)" }
+
             case "run.stop": model.stopRunning(source: "notification")
             case "run.pause": model.pauseRunning(source: "notification")
             case let a where a.hasPrefix("rate."):

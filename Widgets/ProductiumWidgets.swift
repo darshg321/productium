@@ -55,6 +55,8 @@ struct NowLiveActivity: Widget {
             } compactTrailing: {
                 if let since = card.ends ?? card.since {
                     Text(since, style: .timer).monospacedDigit().frame(maxWidth: 48)
+                } else if card.kind == "paused" {
+                    Image(systemName: "pause.fill").accessibilityLabel("Paused")
                 } else if let r = context.state.rings {
                     MiniRings(rings: r).frame(width: 18, height: 18)
                 }
@@ -75,6 +77,7 @@ enum NowLook {
     static func symbol(_ kind: String) -> String {
         switch kind {
         case "running": return "record.circle"
+        case "paused": return "pause.circle"
         case "question": return "questionmark.bubble"
         case "untracked": return "questionmark.circle"
         case "assumed": return "checkmark.circle.badge.questionmark"
@@ -170,11 +173,6 @@ private struct NowButtons: View {
         if !card.buttons.isEmpty || card.other {
             HStack(spacing: 6) {
                 ForEach(card.buttons, id: \.action) { b in
-                    if b.action.hasPrefix("overrun:"), b.action.hasSuffix(":pick"),
-                       let id = b.action.split(separator: ":").dropFirst().first, let url = AppInfo.url("overrun/\(id)") {
-                        Link(b.label, destination: url).buttonStyle(.borderedProminent)
-                            .buttonBorderShape(.capsule).tint(.white.opacity(0.2))
-                    } else {
                     Button(intent: NowActionIntent(action: b.action)) {
                         if let s = b.symbol, card.buttons.count >= 4 { Image(systemName: s).accessibilityLabel(b.label) }
                         else if let s = b.symbol { Label(b.label, systemImage: s).lineLimit(1) } else { Text(b.label).lineLimit(1) }
@@ -182,7 +180,6 @@ private struct NowButtons: View {
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
                     .tint(b.action == "stop" ? .red : Color.white.opacity(0.2))
-                    }
                 }
                 if card.other {
                     Link(destination: AppInfo.url(card.kind == "question" ? "question" : "box")!) {

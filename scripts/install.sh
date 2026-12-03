@@ -6,7 +6,8 @@
 #
 # --dev installs the latest dev build instead (Productium Dev, a separate app with its own data).
 #
-# Installs what's missing and updates what's there (flatpak, usbmuxd, Impactor and pymobiledevice3), signs you in to your Apple ID the first time,
+# Checks for flatpak, curl and (for USB) usbmuxd, and only asks for sudo to install the ones that are missing. Installs or
+# updates Impactor and pymobiledevice3 (no sudo), signs you in to your Apple ID the first time,
 # downloads the latest build from GitHub releases, then signs it and installs it on the phone. Wi-Fi works once the
 # phone has had one USB install from this computer (that install turns Wi-Fi installs on).
 # Run it again any time to update, or to refresh the app before its 7 days run out.
@@ -30,11 +31,22 @@ done
 
 [[ "$(uname -s)" == Linux ]] || die "this script is for Linux. on Windows or macOS, use Impactor or SideStore (see the README)"
 
-# 1. system packages: flatpak (to run Impactor) and usbmuxd (to talk to the phone over USB), installed or updated
+# 1. how it goes on the phone: USB, or Wi-Fi if it's been installed over USB from here before
+say "how should it go on the phone?"
+echo "  1) USB cable"
+echo "  2) Wi-Fi (same network as this computer; needs one USB install from here first)"
+read -rp "choose 1 or 2 [1]: " how < "$TTY"
+case "${how:-1}" in
+  1) VIA=usb ;;
+  2) VIA=wifi ;;
+  *) die "pick 1 or 2" ;;
+esac
+
+# system packages: flatpak (to run Impactor), curl, and usbmuxd (to talk to the phone over USB), only if missing
 install_pkgs() {
   local sudo=""; [[ $EUID -ne 0 ]] && sudo=sudo
   if command -v apt-get >/dev/null; then $sudo apt-get update && $sudo apt-get install -y "$@"
-  elif command -v dnf >/dev/null; then $sudo dnf install -y "$@" && $sudo dnf upgrade -y "$@"
+  elif command -v dnf >/dev/null; then $sudo dnf install -y "$@"
   elif command -v pacman >/dev/null; then $sudo pacman -S --needed --noconfirm "$@"
   elif command -v zypper >/dev/null; then $sudo zypper install -y "$@"
   else die "couldn't find a package manager. install these yourself and run again: $*"
@@ -43,14 +55,17 @@ install_pkgs() {
 
 need=()
 command -v flatpak >/dev/null || need+=(flatpak)
-command -v usbmuxd >/dev/null || [[ -x /usr/sbin/usbmuxd ]] || need+=(usbmuxd)
 command -v curl >/dev/null || need+=(curl)
+[[ $VIA == usb ]] && ! command -v usbmuxd >/dev/null && [[ ! -x /usr/sbin/usbmuxd ]] && need+=(usbmuxd)
 if ((${#need[@]})); then
-  say "installing ${need[*]}"
-  install_pkgs flatpak usbmuxd curl
-else
-  say "updating flatpak, usbmuxd and curl"
-  install_pkgs flatpak usbmuxd curl || echo "couldn't update them; carrying on with what's installed"
+  if ((${#need[@]} == 1)); then
+    msg="Dependency ${need[0]} is not met, it must be installed to sideload Productium"
+  else
+    msg="Dependencies $(IFS=,; echo "${need[*]:0:${#need[@]}-1}" | sed 's/,/, /g') and ${need[-1]} are not met, they must be installed to sideload Productium"
+  fi
+  say "$msg"
+  [[ $EUID -ne 0 ]] && echo "(installing them needs sudo)"
+  install_pkgs "${need[@]}"
 fi
 
 # 2. Impactor, which signs the app with your Apple ID and installs it
@@ -84,17 +99,7 @@ ensure_uv() {
   export PATH="$HOME/.local/bin:$PATH"
 }
 
-# 4. the phone: USB, or Wi-Fi if it's been installed over USB from here before
-say "how should it go on the phone?"
-echo "  1) USB cable"
-echo "  2) Wi-Fi (same network as this computer; needs one USB install from here first)"
-read -rp "choose 1 or 2 [1]: " how < "$TTY"
-case "${how:-1}" in
-  1) VIA=usb ;;
-  2) VIA=wifi ;;
-  *) die "pick 1 or 2" ;;
-esac
-
+# 4. get the phone ready
 if [[ $VIA == usb ]]; then
   say "plug in your iPhone, unlock it and tap Trust if it asks"
 else

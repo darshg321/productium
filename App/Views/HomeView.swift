@@ -38,7 +38,7 @@ struct TodayView: View {
                             AlertCard(now: now)
                             PastDueCard(now: now)
                             ForEach(model.approvals.filter { $0.turnId == nil }) { a in Card { ApprovalRow(approval: a) } }
-                            if let q = model.state.inference.pending.first { QuestionCard(question: q) }
+                            ForEach(model.state.inference.pending) { QuestionCard(question: $0) }
                             if model.screenshotOffer != nil { ScreenshotOfferCard() }
                         }
                         StartList(now: now).id("grid")
@@ -439,7 +439,7 @@ struct QuestionCard: View {
 
     var body: some View {
         Card {
-            CardHeader(title: question.question ?? "", symbol: "questionmark.bubble.fill", color: .purple)
+            CardHeader(title: question.questionText(now: Date(), calendar: model.cal) ?? "", symbol: "questionmark.bubble.fill", color: .purple)
             ForEach(question.evidence, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
             HStack {
                 ForEach(question.answers.filter { $0.plainKey != "somethingelse" }, id: \.self) { a in
@@ -459,12 +459,12 @@ struct QuestionCard: View {
                         other = ""
                         typing = false
                         model.resolveQuestion(question, "Something else")
-                        Task { await model.submit(t, source: .app, context: question.question) }
+                        Task { await model.submit(t, source: .app, context: question.questionText(now: Date(), calendar: model.cal)) }
                     }
                     .disabled(other.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            Button("Not now") { model.dismissQuestion() }.font(.caption).buttonStyle(.borderless).foregroundStyle(.secondary)
+            Button("Not now") { model.dismissQuestion(question) }.font(.caption).buttonStyle(.borderless).foregroundStyle(.secondary)
         }
     }
 }
@@ -585,13 +585,12 @@ struct AssumedCard: View {
     }
 }
 
-/// v1.7.4: a task whose due time passed gets no more planned time, so it asks what happens to it.
 struct PastDueCard: View {
     @Environment(AppModel.self) private var model
     let now: Date
 
     var body: some View {
-        let queue = model.state.items.filter { $0.isOpen && $0.parentId == nil && $0.due < now }.sorted { $0.due < $1.due }
+        let queue = model.state.items.filter { $0.isOpen && $0.due < now }.sorted { $0.due < $1.due }
         if let t = queue.first {
             VStack(alignment: .leading, spacing: 8) {
                 SectionHeader("Past Due")

@@ -124,6 +124,5 @@ final class DayRuleTests: XCTestCase {
         let on = Days.on(tue, [odd, even], now: mon, book: book, calendar: cal).map(\.title)
         XCTAssertEqual(on, [monDay == 1 ? "P1 Math" : "P1 Spare"], "the flipped day runs the other timetable")
         XCTAssertFalse(Rotation.set(tue, to: monDay, book: &book, calendar: cal))
-        XCTAssertEqual(QuickParse.parse("today is a day 2", QuickContext(now: mon, calendar: cal, entries: [], items: []))?.ops.first?.fields.text, "today 2")
     }
 }

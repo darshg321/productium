@@ -12,7 +12,7 @@ Read the migration rule below, then jump to the relevant area. The rest is refer
 | Changing | Start here | Verify with |
 |---|---|---|
 | Task Done / Clear / Reopen | `BoxOps.swift` (shared transition), `TaskHistory.swift`; `App/Model/task_actions.swift` for UI | `BoxOpsTests`, `TaskHistoryTests` |
-| Inbox, local phrases, approvals, Undo | `AppModel.applyBoxOps`, `QuickParse.swift`, `Box.swift`, `BoxOps.swift`, `BoxSideOps.swift` (§4) | `QuickParseTests`, `BoxOpsTests`; offline Inbox evals for prompt/tool changes |
+| Inbox, approvals, Undo | `AppModel.submit`, `Box.swift`, `BoxOps.swift`, `BoxSideOps.swift` (§4) | `BoxOpsTests`; Inbox evals for prompt/tool changes |
 | Scheduling and tracked time | `Planner.swift` produces `Plan`; `PlanEntries` projects it; `Days.expand` and `TimeLog.past` read the editable timeline (§3.1, §3.4) | `PlannerTests`, `PlannerEntryTests`, `TimeLogTests` |
 | Rings, score, Review | `DayRings.swift`, `Accountability.swift`, `ReviewView.swift` (§3.4) | `DayRingsTests`, `ReviewDataTests` |
 | Stored data, exports, backups | Core `AppState.swift`, `Migrations.swift`, `Export.swift`; app `ExportService.swift` (§2, §8) | `MigrationTests`, `ExportTests` |
@@ -63,7 +63,7 @@ Dev builds (`dev` branch → `dev-build` pre-release, "Productium Dev", bundle i
 | `now <action>` | a Now Live Activity button: `stop`, `start:<title>`, `answer:<id>:<answer>`, `yes:<ref>`, `no:<ref>`, `task:<id>` |
 | `backup` | write the daily backup now (needs a folder picked) |
 | `open <url>` | any link, e.g. `productium-dev://gap` (pause sheet), an invite link |
-| `say <text>` | the box (local phrases work offline; anything else needs the Claude server) |
+| `say <text>` | the box (requires Claude; offline messages queue) |
 | `start <title>` · `start-next` (what the pause sheet / Control Center do) · `stop` · `mood <1-5>` · `confirm-today` | the log |
 | `approve` · `decline` · `answer <yes\|no\|skipped\|sick\|no-school>` · `dismiss` | cards and sheets |
 | `refresh` · `replan` · `learn` · `leaderboard` | background work, on demand |
@@ -112,7 +112,7 @@ every exhaustive `switch` in `App/Views/Theme.swift` and core.
 
 ## 2. Data model (`AppState`, one Codable struct, persisted as `state.json` in Application Support)
 
-`AppState.schema = 11` (v1.7.6; 8 is the v1.6 baseline). `AppState.init(from:)` decodes leniently, then
+`AppState.schema = 12` (v1.7.7; 8 is the v1.6 baseline). `AppState.init(from:)` decodes leniently, then
 `Migrations.upgrade` runs one step per bump. State, restores and backups all go through it. Below 8 throws `BeforeBaseline`:
 a restore says "This backup is from before 1.6", and a 1.5 state.json is moved to `state-pre-1.6.json` at launch
 (onboarding says so). `MigrationTests` decode `Tests/…/Fixtures/state-1.6.json` (the `history` scenario; rewrite it
@@ -163,7 +163,7 @@ field survives. Main parts:
 |---|---|---|
 | Time | `Entry.swift`, `Days.swift`, `TimeLog.swift`, `Rules.swift`, `Timetable.swift`, `CalendarEntries.swift`, `EntryBuilder.swift`, `SleepNights.swift`, `CheckIns.swift` | entries, occurrences, the resolved log, sensor-built entries, nights from Health samples. |
 | Planner | `Planner.swift`, `Routines.swift`, `SleepPolicy.swift`, `Palette.swift`, `Accountability.swift` | the plan from entries, rules, habits and at-risk tasks; day accounts and `DayScore`. |
-| The box | `Box.swift`, `BoxOps.swift`, `BoxSideOps.swift`, `QuickParse.swift`, `Outbox.swift`, `Approvals.swift`, `Conversation.swift`, `Query.swift`, `Reply.swift`, `AI.swift`, `Usage.swift`, `AboutMe.swift` | prompt, context, schema, applier (risk → Approve), the local fast path, the outbox, queries. |
+| The box | `Box.swift`, `BoxOps.swift`, `BoxSideOps.swift`, `Outbox.swift`, `Approvals.swift`, `Conversation.swift`, `Query.swift`, `Reply.swift`, `AI.swift`, `Usage.swift`, `AboutMe.swift` | prompt, context, schema, applier (risk → Approve), the outbox, queries. |
 | Categories | `Categories.swift`, `CategoryRules.swift`, `Taxonomy.swift`, `CategoryPalette.swift` | the tree, filing rules, the tidy-up pass. |
 | Doing and seeing | `QuickStart.swift` (grid, templates, ranking, + `Habits`), `GridTidy.swift`, `Goals.swift`, `Ring.swift` (`RingModel`, `DayForecast`, `ForecastVerdict`, `UpNext`, `MoodMap`), `DayRings.swift` (+ `DayCompare`), `NowActivity.swift`, `TrackPrompts.swift`, `PromptSettings.swift`, `Nudges.swift`, `Alarms.swift`, `Rewards.swift`, `Metrics.swift` | the activity grid, goals, the three rings, the Now activity, prompts and their severities, notifications, alarms, celebrations. |
 | Learning | `TaskHistory.swift`, `Patterns.swift`, `InsightPass.swift`, `ChangeLog.swift`, `Avoidance.swift`, `CapacityLearner.swift`, `Personalization.swift`, `Beliefs.swift` | track record, patterns, the quiet weekly pass. |
@@ -344,15 +344,10 @@ on school mornings) + bedtime / leave / missed start; the reconciler diffs with 
 
 ## 4. The box (Part 0, O6–O8)
 
-- Everything said goes through `AppModel.submit`: saved to the `Outbox` (and disk) first, then `QuickParse` (start,
-  "I'm showering (now)" → the tile whose name matches the -ing word, stop / done, "X from A to B", mood, "school as usual";
-  v1.5 B3: "X since 11:15", "X since 10 mins ago", "X 5 minutes ago", "woke up (at 7:15)" (ends the night),
-  "out of bed" (starts Getting ready), "done getting ready" (today's assumed occurrence ends now), a tile's name alone
-  ("shower"), "today is a day 2"; titles never keep time words and no button is made from one; certain or pass, no
-  network), then Sonnet inside a background task. C4: the reply follows the receipt (`BoxReceipt.honest`): when nothing
-  asked for worked it says so, and failures are added to a partial success. A reply from a notification always gets a quiet receipt; unsent ones retry on launch and refresh. Sending a
-  failed reply's text again reuses its outbox item. Pending replies stay in the Inbox until applied or deleted.
-  A shared Claude subscription limit defers network sends until its reported reset; simple logs still run locally.
+- `AppModel.submit` saves each message (including screenshots) to the outbox before sending it to Claude. Offline
+  messages can be retried from the Inbox and retry on launch and refresh; duplicate failed sends reuse the item.
+  Subscription limits defer sending until reset. Start buttons still work offline. `BoxReceipt.honest` reports failed
+  and partial changes. A correction can set `revise_previous`: undo the preceding turn, then apply the replacement ops.
 - Sonnet: `BoxPrompt.system()` (fixed, < 6,900 characters, cached), `BoxContext.make` (Settings, About Me, the
   running entry, the series, yesterday … +7 days with refs and flags, open tasks, track record, goals, places, rules,
   the category tree and recent streak days with untracked minutes), forced tool `BoxSchema.result` (`ops`, `reply`, `gap`, `queries`, `facts`), lenient
@@ -368,9 +363,9 @@ on school mornings) + bedtime / leave / missed start; the reconciler diffs with 
   keeps an exact title/due-day check; inferred tasks use `TaskMatch.twin`. `BoxApplier.risk` holds (never refuses) removing a whole series, ≥1 h of your own logged time, or
   a new alarm: one Approve / Decline (`AppState.approvals`). Receipts are day by day; Undo restores the snapshot.
 - Queries (F): `TimeQuery` run on the phone; `{q1.total}` etc. filled by code; `ChartCard`; Pin to Review re-runs live.
-- Evals (`scripts/inbox-eval/run.sh`): `--v12` 40 cases (14 real prompts + everyday, A1–A3, nouns, warnings, K1
-  actions, exceptions), each with a reference answer (`--v12-reference` 40/40) and a check that fails when nothing is
-  done (`--v12-nothing` 0/40); `--v12q` 6 query cases; `--taxonomy`; `--insight`.
+- Evals (`scripts/inbox-eval/run.sh`): `--v12` real prompts + everyday, A1–A3, nouns, warnings, K1
+  actions and exceptions; filter `v177` for the new short messages and corrections. `--v12-reference` checks
+  the reference ops offline; `--v12-nothing` checks that doing nothing fails. Also: `--v12q` 6 query cases; `--taxonomy`; `--insight`.
 
 ## 5. Behaviour change (Sonnet insight pass, applied quietly)
 
@@ -460,8 +455,8 @@ feedback), `aboutMe`,
 represented, base64, includes `drafts/` and `last-ai-error.txt`), pending/delivered notifications, permission
 statuses, device info, server snapshots. `ExportFiles.keep` decides which files go in and come back (relative paths
 only; never Library, Backups/, an absolute path or a `state-*.json` copy). `RestoreDefaults.skipped` are defaults
-about this install (`location.askedAlways`, the alarms ledger, a run in progress) that a restore never copies. Only
-telemetry is trimmed in the exported state (to seven days). API key excluded. A test checks every
+about this install (`location.askedAlways`, the alarms ledger, a run in progress) that a restore never copies. Telemetry and the call log are trimmed to seven days in exports. The app keeps three recent days of telemetry
+in memory and the remainder in `telemetry.json`. API key excluded. A test checks every
 `AppState` property is exported (`ExportTests.populated()` must set any new field) and that round-trip is
 identical except `exportedAt`. Restore previews, then replaces (saving `state-before-restore.json`, which exports
 leave out).
@@ -522,7 +517,7 @@ the Caddy site in place, validates and reloads Caddy (keeping the old site if th
 - `core-tests` runs on Linux. On a release or dev-build run its unsigned device build is the iOS compile check;
   CI skips the redundant simulator compile. `ios-compile` still checks runs that aren't compiling or reusing an IPA.
   The `ui-test` workflow builds while the simulator boots.
-- `ios-free-ipa` runs after core tests pass. The next `1.7` patch after `v1.7.4` is `v1.7.5`. On **main**, it releases only when `App/`, `Shared/`, `Packages/`,
+- `ios-free-ipa` runs after core tests pass. The next `1.7` patch after `v1.7.6` is `v1.7.7`. On **main**, it releases only when `App/`, `Shared/`, `Packages/`,
   `Widgets/`, or `project.yml` differ from the last release tag. The quoted `settings.base.MARKETING_VERSION` in
   `project.yml` sets the major.minor (e.g. `"1.7"`). CI uses the highest patch tag in that series + 1, or starts
   at `.0` for a new series. Change that setting only to start a new major/minor series.
@@ -681,7 +676,16 @@ mood repair (Sirois & Pychyl 2013), so respond with easier entry, not pressure. 
   timing earlier and added about 47 min of weeknight sleep, but it was a package with devices, so the nudge only
   suggests ten minutes outside on days with nothing fixed.
 
-## 13. Status and known loose ends (2026-12-01)
+## 13. Status and known loose ends (2026-12-02)
+
+- v1.7.7: all Inbox messages go through Claude; start buttons still work instantly. Immediate corrections can undo and
+  replace the previous turn. “Done getting ready” uses the gap after the last finished log, never trims Sleep.
+  Live Activity: no overrun prompt; paused has no timer; start retries on a visibility error. Covered inferences are
+  suppressed (≥50% of the interval); only today's questions appear live and earlier ones show their day in Today.
+  Planner: open project steps follow creation/due order, including overdue steps. Schedule and Group share `DayGrid`.
+  Motion keeps 14 days; telemetry keeps 3 days in memory and 7 in export; exports include 7 days of AI calls.
+  Performance warnings measure thread CPU time. Phone checks remain: card height with starts, day slide, Group past
+  days, and time from a one-line Inbox submission to start.
 
 - v1.7.6 (from the 1.7.4/1.7.5 notes in the `darsh` backup, `plan_v1.7.6.md`): the Inbox lists only failed, deferred
   or stale messages as not sent (`Outbox.pending(now:)`), and a message sent while another was going out follows
@@ -693,8 +697,7 @@ mood repair (Sirois & Pychyl 2013), so respond with easier entry, not pressure. 
   score and `WorkDone`. Lunch and dinner are planned every day at learned times (`routines.lunchTime`, learned
   from anything logged under Food), unless a meal of yours is within 90 min. Old Screen Time automations that keep
   running (≥5 a day) keep the setup card up, naming them. Backups encode off the main thread; `DateFormatter.local`
-  is cached. Not done: one grid shared by Schedule and the Group tab, renaming the version-named files. Needs a CI
-  compile and a device check: Lock Screen card height with the starts row, the day slide, Group past days.
+  is cached.
   Also: only productive things are suggested (Home's Suggested, the Live Activity's starts) or planned as habits
   (`Habits.detect`); Meals is Food (schema 11 renames it and the Eating button, with Eating / Cooking / Preparing food
   as aliases); the taxonomy pass runs once something new sits in Other, a broad node or a thin leaf, else daily, sees

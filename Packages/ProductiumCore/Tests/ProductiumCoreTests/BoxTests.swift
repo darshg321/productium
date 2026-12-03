@@ -5,6 +5,23 @@ import XCTest
 final class BoxTests: XCTestCase {
     let cal = Fx.cal
 
+    func testDoneActivityCannotShortenAnExistingLog() throws {
+        let now = Fx.mon(9)
+        let sleep = Entry(title: "Sleep", start: Fx.mon(2, 4), end: Fx.mon(8, 40), category: CategoryTree.sleep,
+                          source: .you, createdAt: Fx.mon(8, 40))
+        let text = "done getting ready"
+        let trim = BoxOp(.entry, .change, ref: EntryRef.entry(sleep.id), BoxFields(end: "07:30"))
+        XCTAssertNil(BoxTurn.completedActivity(trim, text: text, entries: [sleep], now: now))
+        let proposed = BoxOp(.entry, .add, BoxFields(title: "Getting ready", start: "07:30", end: "now",
+                                                   category: CategoryTree.gettingReady))
+        let op = try XCTUnwrap(BoxTurn.completedActivity(proposed, text: text, entries: [sleep], now: now))
+        var state = BoxState(entries: [sleep])
+        let result = BoxApplier.apply([op], to: &state, now: now, calendar: cal)
+        XCTAssertTrue(result.problems.isEmpty)
+        XCTAssertEqual(state.entries.first { $0.id == sleep.id }, sleep)
+        XCTAssertEqual(state.entries.first { $0.id != sleep.id }?.start, sleep.end)
+    }
+
     func testReadIsLenient() {
         let v: JSONValue = .object([
             "reply": "Done",

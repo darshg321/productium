@@ -13,6 +13,7 @@ enum Persistence {
     /// v1.7.6: archived conversations (most of the state's size) live in their own file, written only when they change,
     /// so the frequent saves of state.json stay small.
     static var archiveURL: URL { LocalStore.containerURL.appendingPathComponent("archive.json") }
+    static var telemetryURL: URL { LocalStore.containerURL.appendingPathComponent("telemetry.json") }
     nonisolated(unsafe) private static var savedArchive: ConversationArchive?
     private static let lock = NSLock()
 
@@ -48,6 +49,13 @@ enum Persistence {
                 s.archive = archive
                 savedArchive = archive
             }
+            let now = Date()
+            s.motion.removeAll { $0.end < now.addingTimeInterval(-14 * 86400) }
+            let cutoff = Telemetry.memoryCutoff(now)
+            if s.telemetry.events.contains(where: { $0.at < cutoff }),
+               save(s, now: now) == nil {
+                s.telemetry.events.removeAll { $0.at < cutoff }
+            }
             return s
         } catch {
             loadError = "\(error) (\(data.count) bytes)"
@@ -57,7 +65,7 @@ enum Persistence {
 
     /// Returns the error text when the state couldn't be encoded or written, so callers can record it (T2).
     @discardableResult
-    static func save(_ s: AppState) -> String? {
+    static func save(_ s: AppState, now: Date = Date(), replacingTelemetry: Bool = false) -> String? {
         lock.lock()
         defer { lock.unlock() }
         let enc = JSONEncoder()
@@ -70,11 +78,37 @@ enum Persistence {
             }
             var main = s
             main.archive = ConversationArchive()
+            let cutoff = Telemetry.memoryCutoff(now)
+            let expired = main.telemetry.events.filter { $0.at < cutoff }
+            if replacingTelemetry || !expired.isEmpty {
+                let older = replacingTelemetry ? [] : try readTelemetry()
+                let recent = (older + expired).filter { $0.at >= Telemetry.exportCutoff(now) }
+                var seen = Set<TelemetryEvent>()
+                let unique = recent.filter { seen.insert($0).inserted }
+                try enc.encode(unique).write(to: telemetryURL, options: options)
+            }
+            main.telemetry.events.removeAll { $0.at < cutoff }
             try enc.encode(main).write(to: url, options: options)
             return nil
         } catch {
             return "\(error)"
         }
+    }
+    private static func readTelemetry() throws -> [TelemetryEvent] {
+        do { return try ExportBundle.decoder().decode([TelemetryEvent].self, from: Data(contentsOf: telemetryURL)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
+    }
+
+    static func exportState(_ state: AppState, now: Date) -> AppState {
+        lock.lock()
+        defer { lock.unlock() }
+        var snapshot = state.forExport(now: now)
+        let older = (try? readTelemetry()) ?? []
+        let current = Set(snapshot.telemetry.events)
+        snapshot.telemetry.events = older.filter { $0.at >= Telemetry.exportCutoff(now) && !current.contains($0) }
+            + snapshot.telemetry.events
+        snapshot.telemetry.events.sort { $0.at < $1.at }
+        return snapshot
     }
 }
 
@@ -98,15 +132,15 @@ enum CallLogStore {
     static var url: URL { LocalStore.containerURL.appendingPathComponent("ai-calls.json") }
     static var directory: URL { LocalStore.containerURL.appendingPathComponent("ai-calls", isDirectory: true) }
 
-    static func load() -> AICallLog {
+    static func load(since: Date = .distantPast) -> AICallLog {
         let decoder = ExportBundle.decoder()
         let old = (try? Data(contentsOf: url, options: .mappedIfSafe)).flatMap { try? decoder.decode(AICallLog.self, from: $0) }
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        var calls = old?.calls ?? []
+        var calls = old?.calls.filter { $0.at >= since } ?? []
         var seen = Set(calls.map(\.id))
         for file in files where file.pathExtension == "json" {
             guard let data = try? Data(contentsOf: file), let call = try? decoder.decode(AICall.self, from: data),
-                  seen.insert(call.id).inserted else { continue }
+                  call.at >= since, seen.insert(call.id).inserted else { continue }
             calls.append(call)
         }
         return AICallLog(calls: calls.sorted { $0.at < $1.at })

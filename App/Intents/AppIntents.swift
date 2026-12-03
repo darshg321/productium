@@ -9,8 +9,13 @@ struct TellProductiumIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         AppModel.shared.log(.intent, "TellProductiumIntent")
-        await AppModel.shared.submit(text, source: .shortcut)
-        let reply = AppModel.shared.state.conversation.turns.last?.reply ?? "Got it."
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return .result(dialog: "Nothing to send.") }
+        let model = AppModel.shared
+        let sent = await model.submit(t, source: .shortcut)
+        let queued = model.state.outbox.items.contains { $0.text == t && $0.images == nil }
+        let reply = sent ? model.state.conversation.turns.last?.reply ?? "Done."
+            : queued ? AppModel.queuedReply : "Couldn't save your message."
         return .result(dialog: "\(reply)")
     }
 }

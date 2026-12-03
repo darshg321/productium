@@ -43,7 +43,7 @@ final class V175Tests: XCTestCase {
             Entry(title: "Sleep", start: Fx.mon(1), end: Fx.mon(8), category: CategoryTree.sleep, placeId: mall.id, source: .health),
             Entry(title: "Work", start: Fx.mon(9), end: Fx.mon(10), category: CategoryTree.work, placeId: mall.id, source: .you),
         ]
-        XCTAssertEqual(Migrations.upgrade(&s, from: 9, now: now), [9, 10])
+        XCTAssertEqual(Migrations.upgrade(&s, from: 9, now: now), [9, 10, 11])
         XCTAssertEqual(s.entries[0].placeId, home.id)
         XCTAssertNil(s.entries[1].placeId)
 
@@ -96,20 +96,6 @@ final class V175Tests: XCTestCase {
         entries = [sleep]
         TimeLog.insert(trip, now: now, entries: &entries, calendar: cal)
         XCTAssertEqual(entries.filter { $0.category == CategoryTree.sleep }.map(\.end), [trip.start])
-    }
-
-    func testLocalLogAndCurrentRelabel() throws {
-        let now = Fx.mon(12, 38)
-        let current = Entry(title: "English", start: Fx.mon(11), end: nil, category: CategoryTree.school, source: .you, createdAt: Fx.mon(11))
-        let context = QuickContext(now: now, calendar: cal, entries: [current], items: [])
-        let scroll = try XCTUnwrap(QuickParse.parse("log social media from 9 to 9:30", context)?.ops.first)
-        XCTAssertEqual(scroll.fields.title, "Social media")
-        XCTAssertEqual(scroll.fields.category, CategoryTree.scrolling)
-        let q = try XCTUnwrap(QuickParse.parse("change 12 to 12:30 to commute and 12:30 to current to getting starbucks", context))
-        var s = BoxState(entries: [current])
-        _ = BoxApplier.apply(q.ops, to: &s, now: now, calendar: cal)
-        XCTAssertEqual(TimeLog.running(s.entries)?.title, "Getting starbucks")
-        XCTAssertEqual(TimeLog.running(s.entries)?.start, Fx.mon(12, 30))
     }
 
     func testCategoryMoveAndCategoryStartButton() throws {

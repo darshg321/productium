@@ -29,6 +29,7 @@ struct V12Case {
     var referenceReply = ""
     /// A reference that depends on the state (refs made in an earlier turn).
     var referenceFor: ((Int, BoxState) -> [BoxOp])?
+    var revisionTurns: Set<Int> = []
 }
 
 enum World {
@@ -131,7 +132,7 @@ struct Expect {
 enum V12 {
     typealias W = World
 
-    static var cases: [V12Case] { real + V12More.everyday + V12More.exceptions }
+    static var cases: [V12Case] { real + V12More.everyday + V12More.exceptions + boxMessageCases }
 
     static let real: [V12Case] = [
         V12Case(id: "timetable-odd-even",
@@ -492,6 +493,7 @@ enum V12 {
             var convo = Conversation(startedAt: c.now)
             var problems: [String] = [], transcript: [String] = []
             var allOps: [BoxOp] = [], lastReply = reference ? c.referenceReply : ""
+            var lastReceipt: BoxReceipt?
             for (i, text) in c.turns.enumerated() {
                 let at = c.now.addingTimeInterval(Double(i) * 90)
                 let ops: [BoxOp]
@@ -506,7 +508,7 @@ enum V12 {
                     input.trackRecord = c.trackRecord
                     context = BoxContext.make(input)
                     if ProcessInfo.processInfo.environment["V12_CTX"] != nil { print("----- context, turn \(i + 1)\n" + context) }
-                    let (req, userContent) = BoxTurn.request(convo, context: context, text: text)
+                    let (req, userContent) = BoxTurn.request(convo, context: context, text: text, canRevise: lastReceipt != nil)
                     content = userContent
                     do {
                         let res = try await send(req)
@@ -524,9 +526,19 @@ enum V12 {
                     ops = result!.ops
                     if !result!.unreadable.isEmpty { problems.append("turn \(i + 1): unreadable ops \(result!.unreadable)") }
                 }
+                let revise = result?.revisePrevious ?? (reference && c.revisionTurns.contains(i))
+                if revise {
+                    if let previous = lastReceipt { BoxApplier.undo(previous, in: &s) }
+                    else { problems.append("No preceding change to revise") }
+                    if result?.facts.isEmpty == false || ops.contains(where: { $0.noun == .setting }) {
+                        problems.append("Correction was saved as a preference")
+                    }
+                }
+                if c.revisionTurns.contains(i), !revise { problems.append("Expected to revise the previous turn") }
                 allOps += ops
                 s.planned = PlanEntries.from(World.plan(s, now: at), items: s.items, now: at)
                 let r = BoxApplier.apply(BoxSideOps.split(ops).box, to: &s, now: at, calendar: World.cal)
+                lastReceipt = r.lines.isEmpty ? nil : r
                 if let result { lastReply = result.reply }
                 if let result, let response {
                     // What was really applied, so the next turn starts with it.
