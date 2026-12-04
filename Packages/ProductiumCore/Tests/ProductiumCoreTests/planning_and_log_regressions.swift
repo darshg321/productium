@@ -170,6 +170,24 @@ final class V17Tests: XCTestCase {
         XCTAssertFalse(state.quickStarts.live.contains { $0.id == button.id })
     }
 
+    func testSkillsAccrueTodayWithoutClosingTheStreak() {
+        let now = Fx.mon(12)
+        let project = WorkItem(title: "Project", kind: .project, due: Fx.mon(22), estimateMinutes: 60)
+        var state = AppState()
+        state.items = [project]
+        state.entries = [
+            Entry(title: "Studying", start: Fx.mon(8), end: Fx.mon(9), category: CategoryTree.studying,
+                  source: .you, createdAt: Fx.mon(9)),
+            Entry(title: "Project", start: Fx.mon(10), end: Fx.mon(10, 30), category: CategoryTree.work, taskId: project.id,
+                  source: .you, createdAt: Fx.mon(10, 30)),
+            Entry(title: "Class", start: Fx.mon(11), end: Fx.mon(11, 30), category: CategoryTree.school, source: .calendar),
+        ]
+        let progress = TrackingStreak.make(state, now: now, calendar: cal)
+        XCTAssertEqual(progress.skillMinutes, [.studying: 60, .projects: 30])
+        XCTAssertEqual(progress.activeWorkMinutes, 90)
+        XCTAssertEqual(progress.qualifyingDays, 0)
+    }
+
     func testStreakFreezesAndNonpunitiveBreak() {
         var streak = TrackingStreak()
         streak.record(waking: 1_000, tracked: 800, activeWork: 180, inCurrentMonth: true)

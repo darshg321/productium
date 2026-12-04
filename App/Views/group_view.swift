@@ -2,15 +2,14 @@ import SwiftUI
 import ProductiumCore
 
 struct GroupView: View {
+    @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
     @State private var groupId: String?
     @State private var board: (groupId: String, value: GroupActivityBoard)?
     @State private var activityUnavailable = false
     @State private var adding = false
     @State private var confirmLeave = false
-    /// v1.7.6: the day shown (today, or one of the last two weeks), and which way the last change went.
     @State private var day = Calendar.current.startOfDay(for: Date())
-    @State private var forward = true
     static let daysBack = 13
 
     var body: some View {
@@ -18,11 +17,11 @@ struct GroupView: View {
         let group = groups.first { $0.id == groupId } ?? groups.first
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 12) {
                     if let g = group {
                         groupHeader(g, groups: groups)
                         dayBar
-                        VStack(alignment: .leading, spacing: 20) {
+                        VStack(alignment: .leading, spacing: 12) {
                             if let board, board.groupId == g.id {
                                 let members = board.value.members
                                 if members.isEmpty {
@@ -37,9 +36,7 @@ struct GroupView: View {
                                 ProgressView().frame(maxWidth: .infinity)
                             }
                         }
-                        .id(day)
-                        .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading),
-                                                removal: .move(edge: forward ? .leading : .trailing)))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         scores(g)
                     } else {
                         TitledCard("Groups") {
@@ -49,9 +46,9 @@ struct GroupView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 32)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
-            .clipped()
             .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { v in
                 let w = v.translation.width
                 guard abs(w) > 80, abs(w) > abs(v.translation.height) * 2 else { return }
@@ -59,6 +56,12 @@ struct GroupView: View {
             })
             .background(Theme.background)
             .navigationTitle("Group")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
             .refreshable {
                 if let group {
                     await model.refreshLeaderboards(force: true)
@@ -88,7 +91,6 @@ struct GroupView: View {
 
     private var isToday: Bool { Calendar.current.isDateInToday(day) }
 
-    /// Back two weeks, forward to today, a day at a time; the cards slide in from that side.
     private var dayBar: some View {
         let cal = Calendar.current
         let oldest = cal.date(byAdding: .day, value: -Self.daysBack, to: cal.startOfDay(for: Date())) ?? day
@@ -111,8 +113,7 @@ struct GroupView: View {
         let today = cal.startOfDay(for: Date())
         guard let new = cal.date(byAdding: .day, value: days, to: day), new <= today,
               new >= cal.date(byAdding: .day, value: -Self.daysBack, to: today) ?? new else { return }
-        forward = days > 0
-        DispatchQueue.main.async { withAnimation(.snappy) { day = new } }
+        day = new
     }
 
     private func refresh(_ group: BoardGroup) async {
@@ -126,30 +127,32 @@ struct GroupView: View {
     }
 
     private func groupHeader(_ g: BoardGroup, groups: [BoardGroup]) -> some View {
-        HStack(spacing: 14) {
-            if groups.count > 1 {
-                Picker("Group", selection: Binding(get: { g.id }, set: { groupId = $0 })) {
-                    ForEach(groups) { Text($0.name).tag($0.id) }
+        VStack(alignment: .leading, spacing: 4) {
+            Text(g.name).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 12) {
+                if let url = Leaderboard.invite(g, scheme: AppInfo.scheme) {
+                    ShareLink(item: url, message: Text("Join \(g.name) on Productium")) {
+                        Label("Invite", systemImage: "person.badge.plus")
+                    }
                 }
-                .pickerStyle(.menu)
-            } else {
-                Text(g.name).font(.headline)
-            }
-            Spacer()
-            if let url = Leaderboard.invite(g, scheme: AppInfo.scheme) {
-                ShareLink(item: url, message: Text("Join \(g.name) on Productium")) {
-                    Label("Invite", systemImage: "person.badge.plus")
+                Spacer(minLength: 0)
+                Menu {
+                    if groups.count > 1 {
+                        Picker("Switch Group", selection: Binding(get: { g.id }, set: { groupId = $0 })) {
+                            ForEach(groups) { Text($0.name).tag($0.id) }
+                        }
+                    }
+                    Button("Start or Join a Group", systemImage: "plus") { adding = true }
+                    Button("Leave \(g.name)", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirmLeave = true }
+                } label: {
+                    Label("Group options", systemImage: "ellipsis.circle").labelStyle(.iconOnly).font(.title3)
                 }
+                .disabled(model.leavingGroup != nil)
             }
-            Menu {
-                Button("Start or Join a Group", systemImage: "plus") { adding = true }
-                Button("Leave \(g.name)", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirmLeave = true }
-            } label: {
-                Label("Group options", systemImage: "ellipsis.circle").labelStyle(.iconOnly).font(.title3)
-            }
-            .disabled(model.leavingGroup != nil)
+            .font(.subheadline)
         }
-        .confirmationDialog("Leave \(g.name)? Your activity and scores will be removed from the group.",
+        .confirmationDialog("Leave \(g.name)? Your activity and work totals will be removed from the group.",
                             isPresented: $confirmLeave, titleVisibility: .visible) {
             Button("Leave", role: .destructive) { Task { await model.leaveLeaderboard(g.id) } }
         }
@@ -179,14 +182,18 @@ private struct GroupMemberCard: View {
     let isYou: Bool
     /// Today's live card; false for a past day (its last post, nothing running).
     var live = true
+    @State private var showingSchedule = false
 
     var body: some View {
         TitledCard(isYou ? "\(member.name) (you)" : member.name) {
             if let activity = member.activity, !live || time(activity.dayEnd) > Date() {
-                HStack(spacing: 16) {
-                    ActivityRings(rings: activity.rings, lineWidth: 7).frame(width: 72, height: 72)
-                    RingLegendRows(rings: activity.rings)
-                    Spacer(minLength: 0)
+                HStack(spacing: 12) {
+                    ActivityRings(rings: activity.rings, lineWidth: 6).frame(width: 56, height: 56)
+                    VStack(spacing: 3) {
+                        stat("Work", minutesLabel(activity.rings.workMinutes), RingStyle.work)
+                        stat("Tracked", activity.rings.trackedLabel, RingStyle.tracked)
+                        stat("Scrolling", minutesLabel(activity.rings.limitMinutes), RingStyle.limit(activity.rings.limit))
+                    }
                 }
                 if live, let current = activity.current {
                     activityRow(current, label: "Tracking", subtitle: "Since \(time(current.start).formatted(date: .omitted, time: .shortened))")
@@ -199,14 +206,27 @@ private struct GroupMemberCard: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if !activity.schedule.isEmpty || !(activity.planned ?? []).isEmpty {
-                    DisclosureGroup(live ? "Today’s Schedule" : "Schedule") {
-                        GroupDayGrid(activity: activity).padding(.top, 8)
+                    Button { showingSchedule = true } label: {
+                        Label(live ? "View Today’s Schedule" : "View Schedule", systemImage: "calendar")
+                    }
+                    .sheet(isPresented: $showingSchedule) {
+                        GroupScheduleSheet(name: member.name, activity: activity)
                     }
                 }
             } else {
                 Text(live ? "No activity shared today yet." : "Nothing shared that day.").foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func stat(_ label: String, _ value: String, _ color: Color) -> some View {
+        HStack(spacing: 4) {
+            Text(label).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Text(value).monospacedDigit().foregroundStyle(color)
+        }
+        .font(.caption)
+        .accessibilityElement(children: .combine)
     }
 
     private func activityRow(_ block: GroupActivity.Block, label: String?, subtitle: String) -> some View {
@@ -226,11 +246,31 @@ private struct GroupMemberCard: View {
     }
 }
 
-/// A member's day drawn like Schedule: Planned on the left, what happened on the right, to scale.
+private struct GroupScheduleSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let name: String
+    let activity: GroupActivity
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                GroupDayGrid(activity: activity).padding(12)
+            }
+            .background(Theme.background)
+            .navigationTitle("\(name)’s Schedule")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+}
+
 private struct GroupDayGrid: View {
     @Environment(AppModel.self) private var model
     let activity: GroupActivity
-    static let hourHeight: CGFloat = 44, gutter: CGFloat = 44
+    @State private var selected: GroupActivity.Block?
+    static let hourHeight: CGFloat = 56, gutter: CGFloat = 44
 
     var body: some View {
         let now = Int(Date().timeIntervalSince1970)
@@ -257,6 +297,14 @@ private struct GroupDayGrid: View {
                 block(b, actual: true, grid: grid)
             }
         }
+        .alert(selected?.title ?? "Activity", isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
+               presenting: selected) { _ in
+            Button("Done", role: .cancel) {}
+        } message: { block in
+            let start = time(block.start).formatted(date: .omitted, time: .shortened)
+            let end = block.end.map { time($0).formatted(date: .omitted, time: .shortened) }
+            Text("\(block.category) · \(end.map { "\(start)–\($0)" } ?? start)")
+        }
     }
 
     private func time(_ seconds: Int) -> Date { Date(timeIntervalSince1970: Double(seconds)) }
@@ -282,6 +330,9 @@ private struct GroupDayGrid: View {
         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(b.title), \(b.category)")
+        .accessibilityAddTraits(.isButton)
+        .contentShape(Rectangle())
+        .onTapGesture { selected = b }
         .offset(x: grid.x(actual), y: grid.y(start) + 1)
     }
 }

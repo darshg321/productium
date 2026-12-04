@@ -31,7 +31,9 @@ struct OnboardingView: View {
     }
 
     private var pages: [Page] {
-        if updating { return [.welcome, .scrolling] }
+        if updating {
+            return model.setupDone < 4 ? [.welcome, .scrolling, .lifeGoals] : [.welcome, .lifeGoals]
+        }
         return Page.allCases.filter { $0 != .sleep || (studentType == "High school" && hasTimetable) }
     }
 
@@ -60,7 +62,8 @@ struct OnboardingView: View {
                 }
                 Spacer()
                 Button { advance() } label: {
-                    Text(page == pages.last ? "Get Started" : "Continue").frame(minWidth: 120)
+                    Text(page == pages.last ? (updating ? "Back to Productium" : "Get Started") : "Continue")
+                        .frame(minWidth: 120)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -97,7 +100,7 @@ struct OnboardingView: View {
 
     private func advance() {
         if page == pages.last, updating {
-            model.setScrollingApps(scrollApps)
+            if pages.contains(.scrolling) { model.setScrollingApps(scrollApps) }
             model.finishSetup()
         } else if page == pages.last {
             model.seedGrid(skipping: unticked, schoolDefaults: studentType == "High school" && hasTimetable)
@@ -135,8 +138,8 @@ struct OnboardingView: View {
             IconTile(symbol: "sparkles", color: .purple, size: 72)
             Text("New in Productium").font(.largeTitle.weight(.bold))
             VStack(alignment: .leading, spacing: 14) {
-                reason("Screen Time by kind of app", "“Opened an App” couldn't tell apps apart. Delete it and add an open and a close automation for scrolling and messaging apps.", "apps.iphone", .teal)
-                reason("Your sleep, as you say it", "Fix last night's sleep and the plan uses your times, not the phone's guess.", "bed.double.fill", .indigo)
+                reason("Life Goals", "Set goals and milestones to link your tasks to, or continue without adding any.", "flag", .blue)
+                reason("Progress", "See your skill levels, overall progress and tracking streak in Skills.", "chart.line.uptrend.xyaxis", .purple)
             }
         }
     }

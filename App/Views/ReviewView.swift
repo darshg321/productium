@@ -2,10 +2,6 @@ import SwiftUI
 import Charts
 import ProductiumCore
 
-// v1.3 Review: one page to look at every day. Your Week (the recap, any time) on top, then today, the numbers at a
-// glance (tomorrow's plan included), this week against your last 4, where the time went, screen time per app, goals,
-// how you work, mood, Life Metrics, pinned charts and the Weekly Note. No drilling in to see a stat.
-
 struct ReviewView: View {
     @Environment(AppModel.self) private var model
     @Binding var showSettings: Bool
@@ -20,12 +16,7 @@ struct ReviewView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
-                        RecapBanner().id("recap")
                         TodaySummaryCard(day: $day).id("today")
-                        GlanceGrid(day: day).id("stats")
-                        TrackingStreakCard()
-                        ScreenTimeCard().id("screen")
-                        GoalsCard().id("goals")
                         VStack(alignment: .leading, spacing: 12) {
                             SectionHeader("Over Time")
                             Picker("Period", selection: $period) {
@@ -37,6 +28,10 @@ struct ReviewView: View {
                         }
                         .id("time")
                         WhereTimeWentCard(period: period)
+                        GlanceGrid(day: day).id("stats")
+                        ScreenTimeCard().id("screen")
+                        GoalsCard().id("goals")
+                        RecapBanner().id("recap")
                         MetricsSection(period: period).id("metrics")
                         MoodTrendCard().id("mood")
                         HowYouWorkCard().id("work")
@@ -215,15 +210,8 @@ struct WhereTimeWentCard: View {
             }
             let categories = ring.categories.filter { $0.minutes > 0 }.sorted { $0.minutes > $1.minutes }
             if !categories.isEmpty {
-                Chart(categories) { category in
-                    BarMark(x: .value("Minutes", category.minutes), y: .value("Time", "Total"))
-                        .foregroundStyle(Theme.color(category: category.id, tree: model.state.categories))
-                }
-                .chartXAxis(.hidden)
-                .chartYAxis(.hidden)
-                .frame(height: 12)
-                .clipShape(Capsule())
-                .accessibilityHidden(true)
+                TimeUseChart(period: period, range: range, now: now)
+                Divider()
                 ForEach(categories) { category in
                     Button { drill = category.id } label: {
                         HStack(spacing: 10) {
@@ -248,72 +236,6 @@ struct WhereTimeWentCard: View {
         // Before you used Productium there's no log: those days aren't Untracked, they're not counted.
         let start = max(r.start, model.trackingStart)
         return DateInterval(start: min(start, r.end), end: r.end)
-    }
-}
-
-struct TrackingStreakCard: View {
-    @Environment(AppModel.self) private var model
-    @State private var streak: TrackingStreak?
-    let compact: Bool
-
-    init(compact: Bool = false) { self.compact = compact }
-
-    var body: some View {
-        Group {
-            if let streak {
-                if compact {
-                    Card { level(streak) }
-                } else {
-                    TitledCard("Progress", detail: "Work, tracked days and goals") {
-                        level(streak)
-                        Text("Earn 1 XP per 6 minutes of active work, 20 XP for a tracked day, and 40 XP for a completed life goal or milestone.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            if let streak, !compact, !streak.recent.isEmpty {
-                TitledCard("Tracking Streak", detail: "A day counts at 80% of waking time tracked") {
-                    LabeledNumber(label: "Current", value: "\(streak.current) days")
-                    LabeledNumber(label: "Longest", value: "\(streak.longest) days")
-                    LabeledNumber(label: "This Month", value: "\(streak.daysThisMonth) days")
-                    LabeledNumber(label: "Freezes", value: "\(streak.freezes) / \(TrackingStreak.maxFreezes)")
-                    if streak.freezes < TrackingStreak.maxFreezes {
-                        Text("\(minutesLabel(TrackingStreak.minutesPerFreeze - streak.minutesTowardFreeze)) of active work until the next freeze.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    DisclosureGroup("Recent Days") {
-                        ForEach(streak.recent.reversed()) { day in
-                            LabeledContent(day.id, value: "\(day.untracked) min untracked · \(day.status)")
-                                .font(.caption)
-                        }
-                    }
-                }
-            }
-        }
-        .task(id: model.state.entries) {
-            let snapshot = model.state, cal = model.cal, now = Date()
-            let task = Task.detached(priority: .utility) { TrackingStreak.make(snapshot, now: now, calendar: cal) }
-            let result = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
-            if !Task.isCancelled { streak = result }
-        }
-    }
-
-    private func level(_ streak: TrackingStreak) -> some View {
-        let completed = model.state.lifeGoals.filter { $0.completedAt != nil }.count
-        let xp = streak.activeWorkMinutes / 6 + streak.qualifyingDays * 20 + completed * 40
-        let progress = ProductiumLevel(xp: xp)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Label("Level \(progress.level)", systemImage: "chart.line.uptrend.xyaxis")
-                Spacer()
-                Label(streak.current == 1 ? "1-day streak" : "\(streak.current)-day streak", systemImage: "flame")
-                    .foregroundStyle(.secondary)
-            }
-            .font(.subheadline.weight(.semibold))
-            ProgressView(value: Double(progress.earned), total: Double(progress.required))
-            Text("\(progress.required - progress.earned) XP to Level \(progress.level + 1)")
-                .font(.caption).foregroundStyle(.secondary)
-        }
     }
 }
 

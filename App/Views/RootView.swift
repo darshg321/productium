@@ -6,6 +6,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var tab = 0
     @State private var showPause = false
+    @State private var showGroup = false
     @State private var showSettings = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -13,14 +14,14 @@ struct RootView: View {
         Group {
             if model.state.onboarded && !model.needsSetup {
                 TabView(selection: $tab) {
-                    TodayView()
+                    TodayView(showGroup: $showGroup)
                         .tabItem { Label("Today", systemImage: "sun.max.fill") }.tag(0)
                     ScheduleView()
                         .tabItem { Label("Schedule", systemImage: "calendar.day.timeline.left") }.tag(1)
                     TasksView()
                         .tabItem { Label("Tasks", systemImage: "checklist") }.tag(2)
-                    GroupView()
-                        .tabItem { Label("Group", systemImage: "person.2.fill") }.tag(5)
+                    SkillsView()
+                        .tabItem { Label("Skills", systemImage: "chart.bar.xaxis") }.tag(4)
                     ReviewView(showSettings: $showSettings)
                         .tabItem { Label("Review", systemImage: "chart.bar.fill") }.tag(3)
                 }
@@ -62,6 +63,7 @@ struct RootView: View {
         .animation(.spring(duration: 0.35), value: model.toast)
         .animation(.spring(duration: 0.35), value: model.rewardMoment)
         .sheet(isPresented: $showPause) { PauseSheet() }
+        .sheet(isPresented: $showGroup) { GroupView() }
         .onChange(of: model.deepLink) { _, link in open(link) }
         .onAppear { open(model.deepLink) }
         .alert("The server has an updated backup", isPresented: Binding(
@@ -79,18 +81,20 @@ struct RootView: View {
     private func open(_ link: String?) {
         guard let link, model.state.onboarded else { return }
         showPause = false
+        showGroup = link.hasPrefix("productium://group") || link.hasPrefix("productium://join")
         if link.hasPrefix("productium://week") || link.hasPrefix("productium://schedule") { tab = 1 }
         else if link.hasPrefix("productium://tasks") { tab = 2 }
+        else if link == "productium://review/skills" || link.hasPrefix("productium://skills") { tab = 4 }
         else if link.hasPrefix("productium://review") { tab = 3; showSettings = false }
         else if link.hasPrefix("productium://settings") { tab = 3; showSettings = true }
-        else if link.hasPrefix("productium://group") { tab = 5 }
+        else if link.hasPrefix("productium://group") { tab = 0 }
         else if link.hasPrefix("productium://gap") { tab = 0; showPause = true }
         else if link.hasPrefix("productium://question") {
             tab = 0
             model.questionReplyID = model.state.inference.pending.first?.id
         }
         else if link.hasPrefix("productium://join") {
-            tab = 5
+            tab = 0
             model.pendingInvite = link
         }
         else { tab = 0 }

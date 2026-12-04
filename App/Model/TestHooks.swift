@@ -6,7 +6,7 @@ import ProductiumCore
 /// file. It writes `Documents/test/commands.txt`; the app picks it up within a second, runs it line by line, and writes
 /// `Documents/test/results.txt` (ending in `DONE`), screenshots to `shots/` and state dumps to `dumps/`.
 /// Commands (one per line, `#` comments):
-///   scenario <fresh|today|history|evening|alerts|leaderboard>   reset   tab <today|schedule|tasks|group|review|settings>
+///   scenario <fresh|today|history|evening|alerts|leaderboard>   reset   tab <today|schedule|tasks|skills|review|group|settings>
 ///   open <productium://…>   say <text>   start <title>   start-next   stop   mood <1-5>   confirm-today   approve   decline
 ///   answer <yes|no|skipped|sick|no-school>   dismiss   scroll <card>   review [recap]   now <action>   backup
 ///   refresh   replan   learn   leaderboard   server [url]   wait <seconds>   shot <name>   dump <name>
@@ -72,7 +72,7 @@ final class TestHooks {
             await settle(1)
             return "ok"
         case "tab":
-            let tabs = ["today", "schedule", "tasks", "group", "review", "settings"]
+            let tabs = ["today", "schedule", "tasks", "skills", "review", "group", "settings"]
             guard tabs.contains(arg) else { return "error: tabs are " + tabs.joined(separator: ", ") }
             dismissSheets()
             m.deepLink = "productium://\(arg)"
