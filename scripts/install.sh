@@ -72,10 +72,10 @@ fi
 if ! flatpak info "$APP" >/dev/null 2>&1; then
   say "installing Impactor"
   flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-  flatpak install --user -y flathub "$APP"
+  FLATPAK_FANCY_OUTPUT=0 flatpak install --user -y flathub "$APP" </dev/null
 else
   say "updating Impactor"
-  flatpak update -y "$APP" || echo "couldn't update Impactor; carrying on with the installed one"
+  FLATPAK_FANCY_OUTPUT=0 flatpak update -y "$APP" </dev/null || echo "couldn't update Impactor; carrying on with the installed one"
 fi
 flatpak override --user --device=all "$APP"  # let it see the phone over USB
 
