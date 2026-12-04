@@ -224,12 +224,14 @@ struct WhereTimeWentCard: View {
     @Environment(AppModel.self) private var model
     let period: MetricPeriod
     @State private var drill: String?
+    @State private var selected: Date?
 
     var body: some View {
         let cal = Calendar.current
         let now = Date()
         let range = range(now, cal)
-        let ring = RingModel.make(entries: model.state.entries, tree: model.state.categories, range: range, now: now, forecast: [:],
+        let shown = selected.flatMap { cal.dateInterval(of: period == .day ? .hour : .day, for: $0)?.intersection(with: range) } ?? range
+        let ring = RingModel.make(entries: model.state.entries, tree: model.state.categories, range: shown, now: now, forecast: [:],
                                   book: model.state.dayRules, calendar: cal)
         TitledCard("Where Your Time Went") {
             HStack(alignment: .top) {
@@ -237,8 +239,8 @@ struct WhereTimeWentCard: View {
                 LabeledNumber(label: "Untracked", value: minutesLabel(ring.untrackedMinutes))
             }
             let categories = ring.categories.filter { $0.minutes > 0 }.sorted { $0.minutes > $1.minutes }
-            if !categories.isEmpty {
-                TimeUseChart(period: period, range: range, now: now)
+            if !categories.isEmpty || selected != nil {
+                TimeUseChart(period: period, range: range, now: now, selected: $selected)
                 Divider()
                 ForEach(categories) { category in
                     Button { drill = category.id } label: {
@@ -254,8 +256,9 @@ struct WhereTimeWentCard: View {
             }
         }
         .sheet(item: Binding(get: { drill.map(Drill.init) }, set: { drill = $0?.id })) { d in
-            DrillSheet(id: d.id, range: range, title: period.rawValue.capitalized)
+            DrillSheet(id: d.id, range: shown, title: period.rawValue.capitalized)
         }
+        .onChange(of: period) { selected = nil }
     }
 
     private func range(_ now: Date, _ cal: Calendar) -> DateInterval {

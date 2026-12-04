@@ -7,6 +7,7 @@ struct TimeUseChart: View {
     let period: MetricPeriod
     let range: DateInterval
     let now: Date
+    @Binding var selected: Date?
 
     private var unit: Calendar.Component { period == .day ? .hour : .day }
     private var axisStep: Int { period == .day ? 6 : period == .week ? 1 : 7 }
@@ -14,15 +15,29 @@ struct TimeUseChart: View {
     var body: some View {
         let chartBars = bars()
         let groups = Band.allCases.filter { band in chartBars.contains { $0.band == band } }
-        Text(period == .day ? "Time by Hour" : "Time by Day")
+        Text(selected.map { period == .day ? $0.formatted(.dateTime.hour()) : $0.formatted(.dateTime.weekday(.wide).day().month()) }
+             ?? (period == .day ? "Time by Hour" : "Time by Day"))
             .font(.subheadline.weight(.semibold))
         Chart(chartBars) { bar in
             BarMark(x: .value("Time", bar.start, unit: unit), y: .value("Minutes", bar.minutes), stacking: .standard)
-                .foregroundStyle(by: .value("Category", bar.band.rawValue))
+                .foregroundStyle(selected == nil || selected == bar.start ? bar.band.color : Color(.systemGray4))
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: bar.isTop ? 4 : 0, topTrailingRadius: bar.isTop ? 4 : 0,
+                                                  style: .continuous))
         }
         .chartXScale(domain: range.start...range.end)
-        .chartForegroundStyleScale(domain: groups.map(\.rawValue), range: groups.map(\.color))
         .chartLegend(.hidden)
+        .chartOverlay { proxy in
+            GeometryReader { geo in
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .onTapGesture { location in
+                        guard let frame = proxy.plotFrame,
+                              let date = proxy.value(atX: location.x - geo[frame].origin.x, as: Date.self),
+                              let bucket = model.cal.dateInterval(of: unit, for: date)?.start,
+                              chartBars.contains(where: { $0.start == bucket }) else { selected = nil; return }
+                        withAnimation(.snappy) { selected = selected == bucket ? nil : bucket }
+                    }
+            }
+        }
         .chartXAxis {
             AxisMarks(values: .stride(by: unit, count: axisStep)) { value in
                 if value.as(Date.self).map({ $0 < range.end }) == true {
@@ -72,9 +87,14 @@ struct TimeUseChart: View {
             }
         }
         return totals.keys.sorted().flatMap { date in
-            Band.allCases.compactMap { band in
+            let stack = Band.allCases.compactMap { band in
                 let minutes = Int(((totals[date]?[band] ?? 0) / 60).rounded())
                 return minutes > 0 ? Bar(start: date, band: band, minutes: minutes) : nil
+            }
+            return stack.enumerated().map { i, bar in
+                var bar = bar
+                bar.isTop = i == stack.count - 1
+                return bar
             }
         }
     }
@@ -83,6 +103,7 @@ struct TimeUseChart: View {
         let start: Date
         let band: Band
         let minutes: Int
+        var isTop = false
         var id: String { "\(start.timeIntervalSinceReferenceDate)|\(band.rawValue)" }
     }
 
