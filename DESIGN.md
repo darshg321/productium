@@ -57,7 +57,7 @@ Dev builds (`dev` branch → `dev-build` pre-release, "Productium Dev", bundle i
 |---|---|
 | `scenario <name>` | replace all data with a seeded state: `fresh`, `today`, `history`, `evening`, `alerts`, `leaderboard` (`Scenarios.swift`) |
 | `reset` | empty state (onboarding) |
-| `tab <today\|schedule\|tasks\|group\|review\|settings>` | switch tab (closes sheets) |
+| `tab <today\|schedule\|tasks\|skills\|review\|group\|settings>` | switch tab (closes sheets) |
 | `scroll <card>` | Review: `recap today stats week time screen goals work mood metrics pinned note`; Today: `grid gaps assumed ring upnext` |
 | `review [recap]` | the Review tab; `recap` opens Your Week |
 | `now <action>` | a Now Live Activity button: `stop`, `start:<title>`, `answer:<id>:<answer>`, `yes:<ref>`, `no:<ref>`, `task:<id>` |
@@ -94,7 +94,7 @@ App/                       SwiftUI app (iOS 17+, XcodeGen). Thin: views, service
   Services/                ClaudeClient, HealthService, CalendarService, LocationService, MotionService,
                            NotificationService, SystemServices (AlarmScheduler, background refresh), UpdateChecker
   Intents/AppIntents.swift App Intents + `Friction` (Shortcuts-driven scroll sessions, standard defaults)
-  Views/                   Today, Schedule(WeekView), Tasks, Review, Settings, Thinks, PastPrompts, Gap, Focus, Onboarding…
+  Views/                   Today, Schedule(WeekView), Tasks, Skills, Review, Settings, Thinks, PastPrompts, Gap, Focus, Onboarding…
 Shared/                    LocalStore (standard defaults, Application Support, friction keys)
 project.yml                XcodeGen spec: one app target, free Apple ID, HealthKit the only capability
 .github/workflows/ios.yml  CI (see §10)
@@ -609,14 +609,14 @@ Tabs: Today · Schedule · Tasks · Review · Settings; token meter top right.
   after 60 days. Shared: a display name and, per day for 7 days, score, tracked %, work minutes, deadlines met /
   missed, scrolling minutes, plus your usual (median score of the 4 weeks before). Measures: Score, vs Usual, Work,
   Tracked, Least Scrolling. Posts when changed, at most every 15 min, with a daily keepalive.
-- Group tab: membership automatically shares today's rings, current and last activity, and resolved schedule
+- Group (from Today’s toolbar): membership automatically shares today's rings, current and last activity, and resolved schedule
   (titles, categories and times). Calendar and sensor titles are reduced to category names. No raw entries, places,
   notes or task metadata. This snapshot uses a separate, member-authenticated endpoint, expires at the member's
   local midnight, and is deleted on leave. Writes are rate-limited to one every 30 s per member. v1.7.3: it also
   carries the day's Planned column (`GroupActivity.planned`, `DayEntry.showsAsPlanned`), and a member's day is drawn
   like Schedule (Planned | What happened, `GroupDayGrid`). v1.7.6: the server also keeps each member's last post of
   each day for 14 days (`group_activity_days`; `GET …/activity?at=<epoch>` returns each member's day containing it),
-  and the Group tab swipes back through them.
+  and the Group view swipes back through them.
 
 ## 11c. Dev builds and the test runner
 

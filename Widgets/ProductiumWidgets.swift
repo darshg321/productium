@@ -20,12 +20,8 @@ struct ProductiumWidgets: WidgetBundle {
 struct NowLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: NowAttributes.self) { context in
-            // One look in light and dark mode, like the system's own timers: dark glass, white text.
             NowLockScreen(card: shown(context), rings: context.state.rings, busy: context.state.busy)
                 .padding(16)
-                .environment(\.colorScheme, .dark)
-                .activityBackgroundTint(Color.black.opacity(0.55))
-                .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let card = shown(context)
             return DynamicIsland {
@@ -35,9 +31,8 @@ struct NowLiveActivity: Widget {
                         HStack {
                             if let sub = card.subtitle { Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                             Spacer(minLength: 4)
-                            if let since = card.ends ?? card.since {
-                                Text(since, style: .timer).monospacedDigit().font(.caption)
-                                    .multilineTextAlignment(.trailing).frame(maxWidth: 80)
+                            if card.hasTimer {
+                                NowTimer(card: card).font(.caption).frame(maxWidth: 90)
                             } else if card.mood == true {
                                 MoodButtons()
                             } else if let r = context.state.rings {
@@ -53,8 +48,8 @@ struct NowLiveActivity: Widget {
             } compactLeading: {
                 Image(systemName: NowLook.symbol(card.kind)).foregroundStyle(NowLook.tint(card.kind))
             } compactTrailing: {
-                if let since = card.ends ?? card.since {
-                    Text(since, style: .timer).monospacedDigit().frame(maxWidth: 48)
+                if card.hasTimer {
+                    NowTimer(card: card).font(.caption.weight(.semibold)).frame(maxWidth: 62)
                 } else if card.kind == "paused" {
                     Image(systemName: "pause.fill").accessibilityLabel("Paused")
                 } else if let r = context.state.rings {
@@ -70,6 +65,28 @@ struct NowLiveActivity: Widget {
     /// Past its stale date the card that comes next shows (School ended: "What are you doing?").
     private func shown(_ context: ActivityViewContext<NowAttributes>) -> NowAttributes.Card {
         context.isStale ? (context.state.then ?? context.state.card) : context.state.card
+    }
+}
+
+private extension NowAttributes.Card {
+    var hasTimer: Bool { ends != nil || since != nil }
+}
+
+private struct NowTimer: View {
+    let card: NowAttributes.Card
+
+    var body: some View {
+        Group {
+            if let end = card.ends {
+                Text(timerInterval: min(card.since ?? Date(), end)...end, countsDown: true)
+            } else if let start = card.since {
+                Text(timerInterval: start...Date.distantFuture, countsDown: false)
+            }
+        }
+        .monospacedDigit()
+        .multilineTextAlignment(.trailing)
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
     }
 }
 
@@ -106,20 +123,19 @@ private struct NowLockScreen: View {
             if let busy { BusyLine(text: busy) }
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: NowLook.symbol(card.kind))
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(NowLook.tint(card.kind), in: Circle())
+                    .font(.title2)
+                    .foregroundStyle(NowLook.tint(card.kind))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(card.title).font(.headline).foregroundStyle(.white).lineLimit(2)
-                    if let sub = card.subtitle { Text(sub).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1) }
-                    if let d = card.detail { Text(d).font(.caption2).foregroundStyle(.white.opacity(0.6)).lineLimit(1) }
+                    Text(card.title).font(.headline).lineLimit(2)
+                    if let sub = card.subtitle { Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    if let d = card.detail { Text(d).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: 4)
-                if card.kind == "running", let since = card.ends ?? card.since {
-                    Text(since, style: .timer).monospacedDigit().font(.system(.title2, design: .rounded).weight(.semibold))
-                        .foregroundStyle(NowLook.tint(card.kind))
-                        .multilineTextAlignment(.trailing).frame(maxWidth: 92)
+                if card.hasTimer && (card.kind == "running" || card.ends != nil) {
+                    NowTimer(card: card)
+                        .font(.system(.title2, design: .rounded).weight(.semibold))
+                        .frame(maxWidth: 100)
                 } else if card.mood == true {
                     MoodButtons()
                 } else if let rings {
@@ -147,7 +163,7 @@ private struct StartRow: View {
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
                     .controlSize(.small)
-                    .tint(.white)
+                    .tint(.primary)
                     .accessibilityLabel("Start \(b.label)")
                 }
             }
@@ -162,7 +178,7 @@ private struct BusyLine: View {
     let text: String
 
     var body: some View {
-        Label(text, systemImage: "sparkles").font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+        Label(text, systemImage: "sparkles").font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
     }
 }
 
@@ -177,21 +193,20 @@ private struct NowButtons: View {
                         if let s = b.symbol, card.buttons.count >= 4 { Image(systemName: s).accessibilityLabel(b.label) }
                         else if let s = b.symbol { Label(b.label, systemImage: s).lineLimit(1) } else { Text(b.label).lineLimit(1) }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
-                    .tint(b.action == "stop" ? .red : Color.white.opacity(0.2))
+                    .tint(b.action == "stop" ? .red : .primary)
                 }
                 if card.other {
                     Link(destination: AppInfo.url(card.kind == "question" ? "question" : "box")!) {
                         Label("Other", systemImage: "text.bubble").lineLimit(1)
                     }
-                        .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.capsule)
-                        .tint(Color.white.opacity(0.2))
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .tint(.primary)
                 }
             }
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
         }
     }
 }
@@ -202,9 +217,10 @@ private struct MoodButtons: View {
         HStack(spacing: 4) {
             ForEach([(1, "😔", "Rough"), (3, "😐", "Okay"), (5, "😊", "Good")], id: \.0) { m in
                 Button(intent: NowActionIntent(action: "mood:\(m.0)")) { Text(m.1).font(.title3) }
-                    .buttonStyle(.plain)
-                    .frame(width: 34, height: 34)
-                    .background(Color.white.opacity(0.15), in: Circle())
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.small)
+                    .tint(.primary)
                     .accessibilityLabel("Mood: \(m.2)")
             }
         }

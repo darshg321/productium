@@ -2,6 +2,7 @@ import SwiftUI
 import ProductiumCore
 
 struct GroupView: View {
+    @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
     @State private var groupId: String?
     @State private var board: (groupId: String, value: GroupActivityBoard)?
@@ -56,6 +57,11 @@ struct GroupView: View {
             .background(Theme.background)
             .navigationTitle("Group")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
             .refreshable {
                 if let group {
                     await model.refreshLeaderboards(force: true)

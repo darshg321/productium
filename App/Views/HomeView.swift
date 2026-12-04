@@ -8,6 +8,7 @@ import ProductiumCore
 
 struct TodayView: View {
     @Environment(AppModel.self) private var model
+    @Binding var showGroup: Bool
     @State private var now = Date()
     /// The cards below the box recompute the day's log; they refresh every 30 s, but not while you type.
     private let tick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
@@ -33,9 +34,9 @@ struct TodayView: View {
                             }
                             .padding(.horizontal, 4)
                             .animation(.default, value: model.aiWorking)
-                            if let r = model.running { RunningCard(entry: r, now: now) } else if let p = model.state.paused { PausedCard(paused: p, now: now) }
+                            if let r = model.running { RunningCard(entry: r) } else if let p = model.state.paused { PausedCard(paused: p, now: now) }
                             DumpBox()
-                            TrackingStreakCard(compact: true)
+                            SkillsProgressView(compact: true)
                             AlertCard(now: now)
                             PastDueCard(now: now)
                             ForEach(model.approvals.filter { $0.turnId == nil }) { a in Card { ApprovalRow(approval: a) } }
@@ -66,6 +67,11 @@ struct TodayView: View {
             .onReceive(tick) { t in if !model.boxFocused { now = t } }
             .onChange(of: model.state.entries.count) { _, _ in now = Date() }
             .navigationTitle("Today")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Group", systemImage: "person.2") { showGroup = true }
+                }
+            }
             .usageMeter()
             .sheet(isPresented: Bindable(model).showShortcutsGuide) { ShortcutsGuideView(inSheet: true) }
             .fileImporter(isPresented: Bindable(model).pickBackupFolder, allowedContentTypes: [.folder]) { result in
@@ -107,7 +113,6 @@ struct PausedCard: View {
 struct RunningCard: View {
     @Environment(AppModel.self) private var model
     let entry: Entry
-    let now: Date
     @State private var movingStart = false
 
     var body: some View {
@@ -116,11 +121,8 @@ struct RunningCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Image(systemName: Theme.symbol(category: entry.category, tree: tree))
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(color, in: Circle())
-                    .symbolEffect(.pulse, options: .repeating)
+                    .font(.title2)
+                    .foregroundStyle(color)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(entry.title).font(.headline).lineLimit(2)
@@ -130,42 +132,33 @@ struct RunningCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            HStack(spacing: 8) {
-                Button { movingStart = true } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(timerInterval: entry.start...Date.distantFuture, countsDown: false)
-                            .font(.system(.title2, design: .rounded).monospacedDigit().weight(.semibold))
-                            .fixedSize()
-                        Label("Edit start time", systemImage: "pencil")
-                            .font(.caption.weight(.medium))
-                    }
-                }
-                .buttonStyle(.bordered)
-                Spacer(minLength: 4)
-                if let t = entry.taskId, model.state.items.contains(where: { $0.id == t && $0.isOpen }) {
-                    Button { model.complete(t) } label: { circle("checkmark", .green) }
-                        .accessibilityLabel("Done")
-                }
-                Button { model.pauseRunning(source: "home") } label: { circle("pause.fill", .orange) }
-                    .accessibilityLabel("Pause \(entry.title)")
-                Button { model.stopRunning(source: "home") } label: { circle("stop.fill", .red) }
-                    .accessibilityLabel("Stop \(entry.title)")
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Elapsed").font(.caption).foregroundStyle(.secondary)
+                Text(timerInterval: entry.start...Date.distantFuture, countsDown: false)
+                    .font(.system(.title2, design: .rounded).monospacedDigit())
             }
+            .accessibilityElement(children: .combine)
+            HStack(spacing: 8) {
+                Button("Edit start time", systemImage: "pencil") { movingStart = true }
+                Spacer(minLength: 0)
+                if let t = entry.taskId, model.state.items.contains(where: { $0.id == t && $0.isOpen }) {
+                    Button("Done", systemImage: "checkmark") { model.complete(t) }
+                        .labelStyle(.iconOnly)
+                }
+                Button("Pause", systemImage: "pause.fill") { model.pauseRunning(source: "home") }
+                    .labelStyle(.iconOnly)
+                Button("Stop", systemImage: "stop.fill") { model.stopRunning(source: "home") }
+                    .labelStyle(.iconOnly)
+                    .tint(.red)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
         }
-        .buttonStyle(TilePress())
         .padding(14)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .sheet(isPresented: $movingStart) {
             StartTimeSheet(title: "\(entry.title) Started", initial: entry.start) { model.moveRunningStart(to: $0) }
         }
-    }
-
-    private func circle(_ symbol: String, _ color: Color) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14, weight: .bold))
-            .foregroundStyle(.white)
-            .frame(width: 36, height: 36)
-            .background(color, in: Circle())
     }
 }
 
