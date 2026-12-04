@@ -114,18 +114,23 @@ public enum NowActivity {
     /// The state that wins now (nil: nothing to show, e.g. asleep with nothing planned).
     public static func make(_ x: NowInput) -> NowState? {
         guard var state = card(x) else { return nil }
-        state.card.starts = starts(for: state.card, x)
-        if let then = state.then { state.then?.starts = starts(for: then, x) }
-        // v1.7.6: cards without a timer show mood buttons where the rings go when none was logged lately.
-        if !quiet(x.now, x), x.lastMood.map({ x.now.timeIntervalSince($0) >= moodEvery }) ?? true {
-            if ![.running, .question].contains(state.card.kind) { state.card.mood = true }
-            if let k = state.then?.kind, ![.running, .question].contains(k) { state.then?.mood = true }
+        let moodDue = !quiet(x.now, x) && (x.lastMood.map { x.now.timeIntervalSince($0) >= moodEvery } ?? true)
+        controls(&state.card, moodDue: moodDue, x)
+        if var then = state.then {
+            controls(&then, moodDue: moodDue, x)
+            state.then = then
         }
         return state
     }
 
-    /// How many starts fit in the second row.
-    public static let startsShown = 4
+    /// One row of controls at most: the card's own buttons, else mood (none logged lately), else starts.
+    static func controls(_ card: inout NowCard, moodDue: Bool, _ x: NowInput) {
+        guard card.buttons.isEmpty else { return }
+        if moodDue && ![.running, .question].contains(card.kind) { card.mood = true } else { card.starts = starts(for: card, x) }
+    }
+
+    /// How many starts fit in the row.
+    public static let startsShown = 3
 
     /// Productive tiles to start from the card (v1.7.6: only productive things are suggested), other than what's running
     /// and what its own buttons already start.
@@ -168,7 +173,7 @@ public enum NowActivity {
         let untracked = { (since: Date) in
             NowCard(kind: .untracked, title: "What are you doing?", subtitle: "Untracked since \(hm.string(from: since))", since: since,
                     buttons: (urgent.map { [taskButton($0)] } ?? [])
-                        + x.tiles.prefix(QuickStarts.topSize - (urgent == nil ? 0 : 1)).map { NowButton("start:\($0.title)", $0.title, $0.symbol) },
+                        + x.tiles.prefix(startsShown - (urgent == nil ? 0 : 1)).map { NowButton("start:\($0.title)", $0.title, $0.symbol) },
                     other: true)
         }
         let assumed = currentAssumed(x)

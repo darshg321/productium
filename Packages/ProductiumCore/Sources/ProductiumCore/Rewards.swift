@@ -55,6 +55,15 @@ public struct RewardMoment: Codable, Hashable, Sendable {
     public var detail: String?
     public var at: Date
     public var surprise: Bool
+
+    public init(kind: RewardKind, intensity: RewardIntensity, title: String, detail: String? = nil, at: Date, surprise: Bool = false) {
+        self.kind = kind
+        self.intensity = intensity
+        self.title = title
+        self.detail = detail
+        self.at = at
+        self.surprise = surprise
+    }
 }
 
 public enum CelebrationLevel: String, Codable, CaseIterable, Sendable {

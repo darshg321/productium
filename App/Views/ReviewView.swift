@@ -17,6 +17,7 @@ struct ReviewView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         TodaySummaryCard(day: $day).id("today")
+                        GroupRow().id("group")
                         VStack(alignment: .leading, spacing: 12) {
                             SectionHeader("Over Time")
                             Picker("Period", selection: $period) {
@@ -57,9 +58,36 @@ struct ReviewView: View {
             }
             .navigationDestination(isPresented: $showSettings) { SettingsView() }
             .usageMeter()
+            .streakToolbar()
             .fullScreenCover(isPresented: $m.showRecap) { RecapView() }
             .sheet(isPresented: $m.showShortcutsGuide) { ShortcutsGuideView(inSheet: true) }
         }
+    }
+}
+
+// MARK: - Group (also in a sheet from Today)
+
+struct GroupRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let groups = model.state.leaderboard.groups
+        NavigationLink { GroupView(inSheet: false) } label: {
+            HStack(spacing: 12) {
+                IconTile(symbol: "person.2.fill", color: .green, size: 36)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Group").font(.headline)
+                    Text(groups.isEmpty ? "Start or join a group" : groups.map(\.name).joined(separator: ", "))
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -74,7 +102,7 @@ struct RecapBanner: View {
         let start = cal.date(byAdding: .day, value: -6, to: cal.startOfDay(for: end)) ?? end
         Button { model.showRecap = true } label: {
             HStack(spacing: 12) {
-                IconTile(symbol: "sparkles", color: .purple, size: 36)
+                IconTile(symbol: "play.rectangle.fill", color: .purple, size: 36)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Your Week").font(.headline)
                     Text("\(start.formatted(.dateTime.month(.abbreviated).day())) – \(end.formatted(.dateTime.month(.abbreviated).day()))")

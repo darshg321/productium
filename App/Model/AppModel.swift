@@ -618,6 +618,8 @@ final class AppModel {
         Haptics.stop()
         askFocusIfAway()
         // I: a work session that just ended gets its moment (minutes, or a new focus-hour milestone).
+        let xp = workXP(r)
+        if xp > 0 && toast == nil { toast = "Earned \(xp) XP" }
         if r.taskId != nil {
             let before = state.entries.filter { $0.taskId != nil && $0.id != r.id }
                 .reduce(0) { $0 + max(0, Int((($1.end ?? $1.start).timeIntervalSince($1.start)) / 60)) }
@@ -825,6 +827,8 @@ final class AppModel {
     var screenshotOffer: AIImage?
     /// The celebration being shown now (cleared by `RootView` after a few seconds).
     var rewardMoment: RewardMoment?
+    /// The tracking streak, XP and skills (`refreshProgress`, whenever the log changes).
+    var progress: TrackingStreak?
 
     /// A saved region's enter / exit is a visit's arrival / departure (Part E: places are visits, not check-ins).
     private func handleGeofence(_ place: String, entered: Bool) {

@@ -697,6 +697,14 @@ mood repair (Sirois & Pychyl 2013), so respond with easier entry, not pressure. 
   before reporting a shortfall. Home asks to confirm only resolved stretches of at least 15 minutes and does not
   ask about a clipped scrolling entry. Sleep settings batch rapid changes before replanning.
 
+- Next: the Live Activity has one row of controls at most (`NowActivity.controls`: the card's buttons, else mood,
+  else up to 3 starts); running and paused show a large timer with round Pause / Done / Stop, and tapping opens the
+  question or box instead of an Other button. `AppModel.progress` (one `TrackingStreak`, refreshed when entries
+  change) feeds Skills, Today's level card, the streak in the Schedule / Tasks / Review toolbars and the Live
+  Activity; a new level or streak week is a reward moment (`progress.level` / `progress.streak` in defaults), and a
+  work session's XP shows while running and when stopped. Group pages through days by swiping and opens from Review.
+  UI: no capsule buttons or sparkles; system controls and round icon buttons only.
+
 - v1.7.7: all Inbox messages go through Claude; start buttons still work instantly. Immediate corrections can undo and
   replace the previous turn. “Done getting ready” uses the gap after the last finished log, never trims Sleep.
   Live Activity: no overrun prompt; paused has no timer; start retries on a visibility error. Covered inferences are

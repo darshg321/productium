@@ -55,6 +55,7 @@ struct ScheduleView: View {
                 }
             }
             .usageMeter()
+            .streakToolbar()
         }
     }
 
@@ -299,7 +300,7 @@ struct DayEntryList: View {
                             Image(systemName: "line.3.horizontal")
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 6).frame(height: min(28, height))
-                                .background(.regularMaterial, in: Capsule())
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 .contentShape(Rectangle())
                                 .gesture(moveGesture(entry, grid: grid))
                                 .accessibilityLabel("Drag to reschedule")

@@ -104,7 +104,7 @@ enum Theme {
         switch f {
         case .box: return "tray.and.arrow.down.fill"
         case .breakdown: return "list.bullet.indent"
-        case .review: return "sparkles"
+        case .review: return "text.book.closed"
         case .taxonomy: return "square.stack.3d.up"
         }
     }
@@ -324,6 +324,33 @@ struct TitledCard<Content: View>: View {
             .padding(.horizontal, 4)
             Card { content }
         }
+    }
+}
+
+/// A round icon button (Pause, Stop, Done), like the Clock app's timer controls.
+struct RoundControl: View {
+    let label: String
+    let symbol: String
+    let tint: Color
+    let action: () -> Void
+
+    init(_ label: String, _ symbol: String, _ tint: Color, action: @escaping () -> Void) {
+        self.label = label
+        self.symbol = symbol
+        self.tint = tint
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 44, height: 44)
+                .background(tint.opacity(0.18), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }
 

@@ -21,13 +21,14 @@ enum RunningActivity {
     }
 
     /// One activity for whatever's now: updated in place, started when there's none, ended when there's nothing to show.
-    static func sync(_ now: NowState?, rings: DayRings?, busy: String? = nil, foreground: Bool, retryVisibility: Bool) {
+    static func sync(_ now: NowState?, rings: DayRings?, busy: String? = nil, streak: Int? = nil, foreground: Bool, retryVisibility: Bool) {
         var current = Activity<NowAttributes>.activities
         guard enabled, let now else {
             for a in current { Task { await a.end(nil, dismissalPolicy: .immediate) } }
             return
         }
-        let state = NowAttributes.ContentState(card: card(now.card), then: now.then.map(card), rings: rings.map(mirror), busy: busy)
+        let state = NowAttributes.ContentState(card: card(now.card), then: now.then.map(card), rings: rings.map(mirror), busy: busy,
+                                                    streak: streak.flatMap { $0 > 0 ? $0 : nil })
         let content = ActivityContent(state: state, staleDate: now.until)
         var started = LocalStore.defaults.double(forKey: startedKey)
         // An activity from before this was saved (a restore, an older build) counts from now, not from 1970.

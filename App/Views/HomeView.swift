@@ -26,17 +26,19 @@ struct TodayView: View {
                                     .textCase(.uppercase)
                                 Spacer(minLength: 8)
                                 if let w = model.aiWorking {
-                                    Label(w, systemImage: "sparkles")
-                                        .font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
-                                        .symbolEffect(.pulse, options: .repeating)
-                                        .transition(.opacity)
+                                    HStack(spacing: 6) {
+                                        ProgressView().controlSize(.mini)
+                                        Text(w).lineLimit(1)
+                                    }
+                                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                    .transition(.opacity)
                                 }
                             }
                             .padding(.horizontal, 4)
                             .animation(.default, value: model.aiWorking)
                             if let r = model.running { RunningCard(entry: r) } else if let p = model.state.paused { PausedCard(paused: p, now: now) }
                             DumpBox()
-                            SkillsProgressView(compact: true)
+                            ProgressSummaryCard()
                             AlertCard(now: now)
                             PastDueCard(now: now)
                             ForEach(model.approvals.filter { $0.turnId == nil }) { a in Card { ApprovalRow(approval: a) } }
@@ -100,8 +102,8 @@ struct PausedCard: View {
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 6)
-            Button("Resume") { model.resumePaused(source: "home") }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            Button("Stop") { model.clearPause() }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.red)
+            RoundControl("Resume", "play.fill", .orange) { model.resumePaused(source: "home") }
+            RoundControl("Stop", "stop.fill", .red) { model.clearPause() }
         }
         .padding(14)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
@@ -114,6 +116,11 @@ struct RunningCard: View {
     @Environment(AppModel.self) private var model
     let entry: Entry
     @State private var movingStart = false
+
+    private var isWork: Bool {
+        let tree = model.state.categories
+        return (entry.taskId != nil || tree.isUnder(entry.category, CategoryTree.work)) && !tree.isUnder(entry.category, CategoryTree.school)
+    }
 
     var body: some View {
         let tree = model.state.categories
@@ -132,27 +139,30 @@ struct RunningCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Elapsed").font(.caption).foregroundStyle(.secondary)
-                Text(timerInterval: entry.start...Date.distantFuture, countsDown: false)
-                    .font(.system(.title2, design: .rounded).monospacedDigit())
-            }
-            .accessibilityElement(children: .combine)
-            HStack(spacing: 8) {
-                Button("Edit start time", systemImage: "pencil") { movingStart = true }
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(timerInterval: entry.start...Date.distantFuture, countsDown: false)
+                        .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                    Button { movingStart = true } label: {
+                        Text("Started \(entry.start.hm)").font(.subheadline)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityHint("Changes when this started")
+                }
                 Spacer(minLength: 0)
                 if let t = entry.taskId, model.state.items.contains(where: { $0.id == t && $0.isOpen }) {
-                    Button("Done", systemImage: "checkmark") { model.complete(t) }
-                        .labelStyle(.iconOnly)
+                    RoundControl("Done", "checkmark", .green) { model.complete(t) }
                 }
-                Button("Pause", systemImage: "pause.fill") { model.pauseRunning(source: "home") }
-                    .labelStyle(.iconOnly)
-                Button("Stop", systemImage: "stop.fill") { model.stopRunning(source: "home") }
-                    .labelStyle(.iconOnly)
-                    .tint(.red)
+                RoundControl("Pause", "pause.fill", .orange) { model.pauseRunning(source: "home") }
+                RoundControl("Stop", "stop.fill", .red) { model.stopRunning(source: "home") }
             }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
+            if isWork {
+                TimelineView(.everyMinute) { _ in
+                    Label("\(model.workXP(entry)) XP earned so far", systemImage: "chart.line.uptrend.xyaxis")
+                        .font(.footnote).foregroundStyle(.purple)
+                }
+            }
         }
         .padding(14)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
@@ -407,7 +417,7 @@ struct FocusCard: View {
                 HStack(spacing: 8) {
                     ForEach(Self.levels, id: \.0) { f, label in
                         Button(label) { withAnimation { model.rateFocus(e.id, f) } }
-                            .buttonStyle(.bordered).buttonBorderShape(.capsule).frame(maxWidth: .infinity)
+                            .buttonStyle(.bordered).frame(maxWidth: .infinity)
                     }
                 }
                 .font(.subheadline.weight(.medium))
@@ -509,7 +519,7 @@ struct GapsCard: View {
                                         Button { model.logStretch(b.title, DateInterval(start: g.start, end: g.end)) } label: {
                                             Label(b.title, systemImage: b.symbol ?? Theme.symbol(category: b.category, tree: model.state.categories))
                                         }
-                                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(c).font(.caption.weight(.medium))
+                                        .buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 8)).tint(c).font(.caption.weight(.medium))
                                     }
                                 }
                             }
@@ -625,7 +635,7 @@ struct PlaceNameCard: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 6) {
                                 ForEach(suggestions(p), id: \.self) { s in
-                                    Button(s) { save(p, s) }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                                    Button(s) { save(p, s) }.buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 8))
                                 }
                             }
                         }
@@ -735,17 +745,17 @@ struct StartTimeSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
-                HStack {
+            Form {
+                Section {
+                    DatePicker("Started", selection: $time, in: Date().addingTimeInterval(-12 * 3600)...Date(), displayedComponents: .hourAndMinute)
+                        .datePickerStyle(.wheel).labelsHidden().frame(maxWidth: .infinity)
+                }
+                Section {
                     ForEach([5, 10, 15, 30], id: \.self) { m in
-                        Button("\(m) min ago") { time = Date().addingTimeInterval(-Double(m) * 60) }
-                            .buttonStyle(.bordered).buttonBorderShape(.capsule).font(.subheadline)
+                        Button("\(m) Minutes Ago") { time = Date().addingTimeInterval(-Double(m) * 60) }
                     }
                 }
-                DatePicker("Started", selection: $time, in: Date().addingTimeInterval(-12 * 3600)...Date(), displayedComponents: .hourAndMinute)
-                    .datePickerStyle(.wheel).labelsHidden()
             }
-            .padding()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -753,7 +763,7 @@ struct StartTimeSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { onPick(time); dismiss() } }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 }
 
