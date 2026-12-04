@@ -448,6 +448,14 @@ SHA-256("productium-backup:" + the API key), `PUT /v1/backup` (the server keeps 
 API key lives in the Keychain, which survives an uninstall, so a fresh install's onboarding offers "Restore from
 Friday's server backup" when there's no folder backup (`serverBackupToOffer`). A new key can't open older copies.
 When it last worked or failed is in standard defaults (`backup.serverAt`, `backup.serverError`; Settings → Backup).
+Local and server copies are due independently after 12 hours, checked on launch, foreground and background refresh.
+iOS decides when to grant background execution; the next launch or foreground catches a missed check.
+
+An operator can stage a separate encrypted replacement using
+`python -m productium_server.backup_proposal <sha256-of-device-key> <sealed-pbk1>` on the server as its service user.
+`GET /v1/backup/proposal?after=<timestamp>` only returns the calling device's pending proposal. Regular uploads don't
+replace it. The phone shows when it was staged and requires an explicit accept or decline. Accept saves a local
+`Before Server Restore.json` checkpoint before replacing state; decline leaves state unchanged.
 
 One JSON file, `format: productium-export`, `version: 5` (v1.6; older formats and states are refused): full `AppState` (with your
 feedback), `aboutMe`,
@@ -676,7 +684,16 @@ mood repair (Sirois & Pychyl 2013), so respond with easier entry, not pressure. 
   timing earlier and added about 47 min of weeknight sleep, but it was a package with devices, so the nudge only
   suggests ten minutes outside on days with nothing fixed.
 
-## 13. Status and known loose ends (2026-12-02)
+## 13. Status and known loose ends
+
+- Life goals (schema 13) are distinct from recurring tracking targets. Setup and Settings let you create life
+  goals and milestones; Task Detail links tasks to either. The old tracking targets and task history are preserved.
+  Today and Review show cumulative level progress and the tracking streak in place of the daily grade.
+- Schedule uses finger-driven day paging, a category wheel for logging gaps, and five-minute drag handles for
+  moving upcoming task sessions within their day. Equal-time matching Planned/Happened blocks share one block.
+  The planner uses entered estimates, not learned estimate multipliers, with a final pass for smaller usable gaps
+  before reporting a shortfall. Home asks to confirm only resolved stretches of at least 15 minutes and does not
+  ask about a clipped scrolling entry. Sleep settings batch rapid changes before replanning.
 
 - v1.7.7: all Inbox messages go through Claude; start buttons still work instantly. Immediate corrections can undo and
   replace the previous turn. “Done getting ready” uses the gap after the last finished log, never trims Sleep.

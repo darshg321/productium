@@ -64,6 +64,15 @@ struct RootView: View {
         .sheet(isPresented: $showPause) { PauseSheet() }
         .onChange(of: model.deepLink) { _, link in open(link) }
         .onAppear { open(model.deepLink) }
+        .alert("The server has an updated backup", isPresented: Binding(
+            get: { model.backupProposal != nil && !model.restoringBackupProposal },
+            set: { _ in }
+        ), presenting: model.backupProposal) { _ in
+            Button("Decline", role: .cancel) { model.declineBackupProposal() }
+            Button("Accept & Restore") { Task { await model.acceptBackupProposal() } }
+        } message: { proposal in
+            Text("Changed on \(proposal.date.formatted(date: .abbreviated, time: .shortened)). This replaces the current data on this device. A copy of your current data will be saved first.")
+        }
         .task { TestHooks.shared.start(model) }
     }
 

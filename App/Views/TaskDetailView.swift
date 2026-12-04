@@ -6,6 +6,8 @@ struct TaskDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let itemId: UUID
     @State private var clearing: WorkItem?
+    @State private var editingEstimate = false
+    @State private var estimateDraft = ""
 
     init(itemId: UUID) { self.itemId = itemId }
 
@@ -17,7 +19,7 @@ struct TaskDetailView: View {
                 guard b.isStudy, b.end > Date(), let id = b.itemId else { return false }
                 return ids.contains(id)
             }
-            let total = Int(Double(item.estimateMinutes) * model.state.learned.estimateFactor(for: item.kind))
+            let total = item.estimateMinutes
             List {
                 Section {
                     HStack(spacing: 14) {
@@ -33,7 +35,38 @@ struct TaskDetailView: View {
 
                 Section {
                     LabeledContent("Due", value: "\(item.due.dayAndDate), \(item.due.hm)")
-                    LabeledContent("Planned Time", value: durationLabel(total))
+                    Button {
+                        estimateDraft = String(total)
+                        editingEstimate = true
+                    } label: {
+                        HStack {
+                            Text("Estimated Work")
+                            Spacer()
+                            Label(durationLabel(total), systemImage: "pencil")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    let todayEnd = Days.dayInterval(Date(), model.cal).end
+                    let todayMinutes = planned.filter { $0.start < todayEnd }.reduce(0) { $0 + $1.minutes }
+                    if todayMinutes > 0 {
+                        LabeledContent("Scheduled Today", value: durationLabel(todayMinutes))
+                    }
+                    if !model.state.lifeGoals.isEmpty {
+                        Picker("Life Goal", selection: Binding(get: { item.lifeGoalId }, set: { id in
+                            var changed = item
+                            changed.lifeGoalId = id
+                            model.update(changed)
+                        })) {
+                            Text("None").tag(nil as UUID?)
+                            ForEach(model.state.lifeGoals.filter { $0.parentId == nil }) { goal in
+                                Text(goal.title).tag(Optional(goal.id))
+                                ForEach(model.state.lifeGoals.filter { $0.parentId == goal.id }) { step in
+                                    Text("\(goal.title) › \(step.title)").tag(Optional(step.id))
+                                }
+                            }
+                        }
+                    }
                     if item.completedMinutes > 0 {
                         LabeledContent("Done So Far", value: durationLabel(item.completedMinutes))
                     }
@@ -116,6 +149,18 @@ struct TaskDetailView: View {
             .listStyle(.insetGrouped)
             .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $clearing) { ClearSheet(item: $0) }
+            .alert("Estimated Work", isPresented: $editingEstimate) {
+                TextField("Total minutes", text: $estimateDraft).keyboardType(.numberPad)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") {
+                    guard let minutes = Int(estimateDraft), (1...100_000).contains(minutes) else { return }
+                    var changed = item
+                    changed.estimateMinutes = minutes
+                    model.update(changed)
+                }
+            } message: {
+                Text("Enter the total estimate in minutes, including any work already done.")
+            }
         } else {
             ContentUnavailableView("Task Removed", systemImage: "tray")
         }

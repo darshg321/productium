@@ -120,6 +120,7 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
     public var state: TaskState
     public var doneAt: Date?
     public var parentId: UUID?
+    public var lifeGoalId: UUID? = nil
     public var topics: [String]
     public var notes: String?
     public var source: ItemSource

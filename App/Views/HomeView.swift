@@ -35,6 +35,7 @@ struct TodayView: View {
                             .animation(.default, value: model.aiWorking)
                             if let r = model.running { RunningCard(entry: r, now: now) } else if let p = model.state.paused { PausedCard(paused: p, now: now) }
                             DumpBox()
+                            TrackingStreakCard(compact: true)
                             AlertCard(now: now)
                             PastDueCard(now: now)
                             ForEach(model.approvals.filter { $0.turnId == nil }) { a in Card { ApprovalRow(approval: a) } }
@@ -123,31 +124,25 @@ struct RunningCard: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(entry.title).font(.headline).lineLimit(2)
-                    Button { movingStart = true } label: {
-                        Text(model.goalLine(for: entry) ?? "Started \(entry.start.hm)")
-                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    if let goal = model.goalLine(for: entry) {
+                        Text(goal).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Change when it started")
                 }
                 Spacer(minLength: 0)
             }
             HStack(spacing: 8) {
                 Button { movingStart = true } label: {
-                    Text(timerInterval: entry.start...Date.distantFuture, countsDown: false)
-                        .font(.system(.title2, design: .rounded).monospacedDigit().weight(.semibold))
-                        .frame(maxWidth: 104, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(timerInterval: entry.start...Date.distantFuture, countsDown: false)
+                            .font(.system(.title2, design: .rounded).monospacedDigit().weight(.semibold))
+                            .fixedSize()
+                        Label("Edit start time", systemImage: "pencil")
+                            .font(.caption.weight(.medium))
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint("Change when it started")
+                .buttonStyle(.bordered)
                 Spacer(minLength: 4)
                 if let t = entry.taskId, model.state.items.contains(where: { $0.id == t && $0.isOpen }) {
-                    Menu {
-                        Button("15 More Minutes", systemImage: "plus") { model.extend(t, minutes: 15) }
-                        Button("30 More Minutes", systemImage: "plus") { model.extend(t, minutes: 30) }
-                        Button("Finish Tomorrow", systemImage: "arrow.uturn.forward") { model.finishTomorrow(t) }
-                    } label: { circle("plus", .blue) }
-                        .accessibilityLabel("Needs more time")
                     Button { model.complete(t) } label: { circle("checkmark", .green) }
                         .accessibilityLabel("Done")
                 }
@@ -540,20 +535,14 @@ struct AssumedCard: View {
 
     /// A queue, oldest first: answer the front one and the next slides up.
     var body: some View {
-        let cal = Calendar.current
-        let today = Days.dayInterval(now, cal)
-        let slices = model.todaySlices(now)
-        let school = model.isSchoolDay(now)
-        let assumed = TimeLog.assumed(slices).filter {
-            $0.end <= now && !model.state.categories.isUnder($0.category, CategoryTree.sleep)
-                && !TimeLog.isFixed($0, tree: model.state.categories, schoolDay: school)
-        }
+        let assumed = TimeLog.confirmationQueue(model.todaySlices(now), now: now, tree: model.state.categories,
+                                                schoolDay: model.isSchoolDay(now))
         if let d = assumed.first {
             let tree = model.state.categories
             let next = assumed.dropFirst().first
             VStack(alignment: .leading, spacing: 8) {
                 SectionHeader("Did These Happen?", action: assumed.count > 1 ? "Yes to All" : nil) {
-                    model.confirmAll(in: DateInterval(start: today.start, end: now))
+                    model.confirmAll(assumed)
                 }
                 PeekStack(remaining: assumed.count, next: next.map { "\($0.title) \($0.start.hm)" },
                           onLeft: { model.reject(d) }, onRight: { model.confirm(d) }) {
@@ -721,8 +710,6 @@ struct UpNextCard: View {
                                 .accessibilityLabel("Start \(item.title)")
                             Menu {
                                 Button("Done", systemImage: "checkmark") { model.complete(item.id) }
-                                Button("15 More Minutes", systemImage: "plus") { model.extend(item.id, minutes: 15) }
-                                Button("30 More Minutes", systemImage: "plus") { model.extend(item.id, minutes: 30) }
                                 Button("Not Today", systemImage: "arrow.uturn.forward") { model.notToday(blockId: b.id) }
                                 Button("Clear (not doing it)", systemImage: "xmark.circle") { clearing = item }
                                 Button("Delete (made by mistake)", systemImage: "trash", role: .destructive) { model.delete(item.id) }

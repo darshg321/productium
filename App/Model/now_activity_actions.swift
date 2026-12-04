@@ -53,9 +53,6 @@ extension AppModel {
         case "done":
             if let id = UUID(uuidString: arg) { complete(id) }
         case "overrun": return
-        case "extend":
-            let bits = arg.split(separator: ":").map(String.init)
-            if let id = bits.first.flatMap(UUID.init(uuidString:)) { extend(id, minutes: bits.count > 1 ? Int(bits[1]) ?? 15 : 15) }
         default:
             break
         }

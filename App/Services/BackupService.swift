@@ -97,27 +97,42 @@ extension AppModel {
     /// H1: twice a day (background refresh, and on launch if the last is over 12 h old); v1.6.1: also to the server.
     func backupIfDue(force: Bool = false) async {
         // v1.6 G2: one write at a time; taps while it writes are the same backup.
-        guard !backingUp, state.onboarded, force || BackupFiles.isDue(last: state.backup.lastWrite, now: Date()) else { return }
+        guard !backingUp, state.onboarded else { return }
+        let now = Date()
+        let localDue = force || BackupFiles.isDue(last: state.backup.lastWrite, now: now)
+        let serverDue = ClaudeClient.shared.serverConfigured
+            && (force || BackupFiles.isDue(last: ServerBackup.lastAt, now: now))
+        guard localDue || serverDue else { return }
         backingUp = true
         defer { backingUp = false }
-        var data: Data?
+        let data: Data
         do {
-            let encoded = try await backupData()
-            data = encoded
-            let name = try BackupService.write(encoded, now: Date(), calendar: cal)
-            lastBackupBytes = encoded.count
-            state.backup.lastWrite = Date()
-            state.backup.lastFile = name
-            state.backup.lastError = nil
-            log(.storage, "backup_written", ["file": name, "bytes": "\(encoded.count)"])
-            await uploadServerBackup(encoded)
+            data = try await backupData()
         } catch {
-            state.backup.lastError = error.localizedDescription
-            state.backup.lastErrorAt = Date()
-            log(.storage, "backup_failed", level: .error, ["error": "\(error)"])
-            if let d = data { await uploadServerBackup(d) } else if let d = try? await backupData() { await uploadServerBackup(d) }
+            recordBackupError(error)
+            save()
+            return
         }
+        if localDue {
+            do {
+                let name = try BackupService.write(data, now: Date(), calendar: cal)
+                lastBackupBytes = data.count
+                state.backup.lastWrite = Date()
+                state.backup.lastFile = name
+                state.backup.lastError = nil
+                log(.storage, "backup_written", ["file": name, "bytes": "\(data.count)"])
+            } catch {
+                recordBackupError(error)
+            }
+        }
+        if serverDue { await uploadServerBackup(data) }
         save()
+    }
+
+    private func recordBackupError(_ error: Error) {
+        state.backup.lastError = error.localizedDescription
+        state.backup.lastErrorAt = Date()
+        log(.storage, "backup_failed", level: .error, ["error": "\(error)"])
     }
 
     /// Settings → Backup and onboarding: the folder the daily file goes to.

@@ -267,7 +267,7 @@ public enum NowActivity {
         let progress = ahead > 0 ? "\(done) of \(done + ahead) min" : nil
         let subtitle = [progress, block.map { "until \(hm.string(from: $0.end))" }, nextTitle.map { "then \($0)" }].compactMap { $0 }
             .joined(separator: " · ")
-        let buttons = [NowButton("pause", "Pause", "pause.fill"), NowButton("extend:\(task.uuidString):15", "+15", "plus"),
+        let buttons = [NowButton("pause", "Pause", "pause.fill"),
                        NowButton("done:\(task.uuidString)", "Done", "checkmark"), NowButton("stop", "Stop", "stop.fill")]
         var card = NowCard(kind: .running, title: r.title, subtitle: subtitle.isEmpty ? x.goalLine : subtitle,
                            since: r.start, buttons: buttons, ends: block?.end)

@@ -183,6 +183,18 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             return json_response({"error": "invalid or missing API key"}, 401)
         return json_response({"backups": backups.list(owner)})
 
+    @app.get("/v1/backup/proposal")
+    async def backup_proposal(after: int = 0, x_api_key: str | None = Header(default=None)):
+        owner = await device(x_api_key)
+        if not owner:
+            return json_response({"error": "invalid or missing API key"}, 401)
+        proposal = backups.proposal(owner, after)
+        headers = {"cache-control": "no-store"}
+        if not proposal:
+            return Response(status_code=204, headers=headers)
+        at, data = proposal
+        return Response(data, media_type="application/octet-stream", headers={**headers, "x-backup-at": str(at)})
+
     return app
 
 

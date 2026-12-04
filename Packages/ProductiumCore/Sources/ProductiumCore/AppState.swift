@@ -72,7 +72,7 @@ public struct Feedback: Codable, Hashable, Identifiable, Sendable {
 
 public struct AppState: Codable, Sendable {
     /// 8 = v1.6, the first of the new line (`Migrations`); older stored data is refused with `BeforeBaseline`.
-    public static let schema = 12
+    public static let schema = 13
     public var schema = AppState.schema
     public var onboarded = false
     /// v1.2 Part 0: everything timed (classes, events, sessions, sleep, the log, the plan's blocks).
@@ -95,6 +95,7 @@ public struct AppState: Codable, Sendable {
     public var taskHistory = TaskHistory()
     /// v1.2 Part I: your goals and the AI's (the built-in tracking goal is `Goal.trackingGaps`, not stored).
     public var goals: [Goal] = []
+    public var lifeGoals: [LifeGoal] = []
     /// v1.2 D4 / A7: what the tracking prompts asked and when you answered.
     public var prompts = PromptLog()
     /// v1.2 D2: start buttons.
@@ -220,6 +221,7 @@ public struct AppState: Codable, Sendable {
         outbox = v(.outbox, d.outbox)
         prompts = v(.prompts, d.prompts)
         goals = v(.goals, d.goals)
+        lifeGoals = v(.lifeGoals, d.lifeGoals)
         taskHistory = v(.taskHistory, d.taskHistory)
         inference = v(.inference, d.inference)
         taxonomy = v(.taxonomy, d.taxonomy)

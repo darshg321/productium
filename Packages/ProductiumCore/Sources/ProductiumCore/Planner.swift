@@ -362,11 +362,9 @@ public enum Planner {
         }
 
         func remainingMinutes(_ item: WorkItem) -> Int {
-            let corrected = Int((Double(item.estimateMinutes) * input.learned.estimateFactor(for: item.kind)).rounded())
             let lockedMinutes = input.locked.filter { $0.itemId == item.id }
                 .reduce(0) { $0 + Int(max(0, $1.end.timeIntervalSince(input.now)) / 60) } + placedMinutes(item.id)
-            let left = corrected - item.completedMinutes - lockedMinutes
-            return left > 0 ? max(left, 10) : (item.isOpen ? 15 : 0)
+            return max(0, item.estimateMinutes - item.completedMinutes - lockedMinutes)
         }
 
         func dayIndex(of date: Date) -> Int {
@@ -516,7 +514,7 @@ public enum Planner {
             let base = minutes / n
             return (0..<n).map { i in
                 let m = base + (i < minutes - base * n ? 1 : 0)
-                return max(Planner.minChunk, Int((Double(m) / 5).rounded(.up)) * 5)
+                return m
             }
         }
 
@@ -602,14 +600,19 @@ public enum Planner {
 
         mutating func placeWithFallbacks(_ d: Demand, modes: [Mode]) -> Demand? {
             var demand = d
-            if demand.minutes < Planner.minChunk { demand.minutes = Planner.minChunk }
             for mode in modes {
+                if case .crunch = mode, !demand.isReview { demand.latest = max(demand.latest, demand.item.due) }
                 while demand.minutes > 0 {
-                    if demand.minutes < Planner.minChunk { demand.minutes = Planner.minChunk }
                     if place(&demand, length: demand.minutes, mode: mode) { return nil }
                     if demand.item.sessionMinutes != nil { break }
-                    let half = max(Planner.minSession(demand.item.kind), demand.minutes / 2)
-                    if half < demand.minutes, place(&demand, length: half, mode: mode) { continue }
+                    if case .crunch = mode {
+                        let minutes = demand.minutes
+                        if minutes > Planner.minChunk, stride(from: minutes - 1, through: Planner.minChunk, by: -1)
+                            .contains(where: { place(&demand, length: $0, mode: mode) }) { continue }
+                    } else {
+                        let half = max(Planner.minSession(demand.item.kind), demand.minutes / 2)
+                        if half < demand.minutes, place(&demand, length: half, mode: mode) { continue }
+                    }
                     break
                 }
             }
@@ -635,9 +638,7 @@ public enum Planner {
                 let day = days[di]
                 let (cap, minFree): (Int, Int)
                 switch mode {
-                // Due the same day it can start: free time decides, not the usual daily amount.
-                case .crunch: (cap, minFree) = (earliestDay == latestDay ? Int.max : Int(Double(day.studyCap) * 1.35) + 30,
-                                                min(30, day.freeFloor))
+                case .crunch: (cap, minFree) = (Int.max, 0)
                 default: (cap, minFree) = (day.studyCap, day.freeFloor)
                 }
                 if let maxDay = d.item.maxMinutesPerDay, (day.itemMinutes[d.item.id] ?? 0) + length > maxDay { continue }
@@ -827,7 +828,7 @@ public enum Planner {
                 let advice = item.kind.isMemoryBased
                     ? "Focus on practice questions for the highest-weight topics."
                     : "Aim for a complete, solid version rather than a perfect one, or ask for an extension now, not the night before."
-                let mins = Planner.shownMinutes(mins, for: item, learned: input.learned)
+                let mins = Planner.shownMinutes(mins, for: item)
                 warnings.append(PlanWarning(level: item.importance >= 4 ? .critical : .caution,
                                             message: "≈\(mins) min of “\(item.title)” doesn't fit before it's due. \(advice)", itemId: id,
                                             shortfall: mins))
@@ -898,11 +899,8 @@ public enum Planner {
         return out
     }
 
-    /// The planner works in corrected, chunk-rounded minutes; the warning speaks in yours.
-    static func shownMinutes(_ planned: Int, for item: WorkItem, learned: LearnedModel) -> Int {
-        let factor = max(0.5, learned.estimateFactor(for: item.kind))
-        let left = max(5, item.estimateMinutes - item.completedMinutes)
-        return max(5, min(left, Int((Double(planned) / factor).rounded())))
+    static func shownMinutes(_ planned: Int, for item: WorkItem) -> Int {
+        max(1, min(item.estimateMinutes - item.completedMinutes, planned))
     }
 
     /// Fixed blocks with the freed ranges taken out (a block split in two keeps its id on the first part).

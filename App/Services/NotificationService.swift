@@ -43,7 +43,7 @@ enum NotificationService {
         ], intentIdentifiers: [], options: [])
         let running = cat(.running, [a("run.stop", "Done", "stop.fill"), a("run.pause", "Pause", "pause.fill"),
                                      text("run.switch", "Switch", "What are you doing now?")])
-        let end = cat(.sessionEnd, [a("end.15", "+15 Min", "plus"), a("run.pause", "Pause", "pause.fill"),
+        let end = cat(.sessionEnd, [a("run.pause", "Pause", "pause.fill"),
                                     a("end.tomorrow", "Finish Tomorrow", "arrow.uturn.forward"), a("item.done", "It's Done", "checkmark")])
         let rate = cat(.focusRating, [a("rate.1", "Unfocused"), a("rate.2", "Focused")])
         UNUserNotificationCenter.current().setNotificationCategories([start, lead, checkIn, scroll, deadline, untracked, sleep,

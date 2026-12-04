@@ -44,7 +44,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        BackgroundRefresh.register { await AppModel.shared.refresh(full: false) }
+        BackgroundRefresh.register {
+            await AppModel.shared.backupIfDue()
+            await AppModel.shared.refresh(full: false)
+        }
         BackgroundRefresh.schedule()
         Task { @MainActor in AppModel.shared.launch() }
         return true
@@ -85,8 +88,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             case "scroll.stop": Friction.answered(stillScrolling: false)
             case "item.done":
                 if let id = itemId { model.complete(id) }
-            case "end.15", "end.30":
-                if let id = itemId { model.extend(id, minutes: action == "end.15" ? 15 : 30) }
             case "end.tomorrow":
                 if let id = itemId { model.finishTomorrow(id) }
             case "item.focus":

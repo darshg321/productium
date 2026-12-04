@@ -9,6 +9,18 @@ final class TimeLogTests: XCTestCase {
         Entry(title: title, start: s, end: e, category: cat, taskId: task, source: .you, createdAt: e ?? s)
     }
 
+    func testConfirmationQueueSkipsShortSpansAndScrollingClippedByClass() {
+        let now = Fx.mon(19)
+        let entries = [
+            Entry(title: "Class", start: Fx.mon(13, 30), end: Fx.mon(14, 45), category: CategoryTree.school, source: .calendar),
+            Entry(title: "Scrolling", start: Fx.mon(14, 15), end: Fx.mon(15, 5), category: CategoryTree.scrolling, source: .sensor),
+            Entry(title: "Quick message", start: Fx.mon(16), end: Fx.mon(16, 10), category: CategoryTree.messaging, source: .sensor),
+            Entry(title: "Rest", start: Fx.mon(17), end: Fx.mon(17, 15), category: CategoryTree.free, source: .sensor),
+        ]
+        let slices = TimeLog.past(entries, in: Days.dayInterval(now, cal), now: now, calendar: cal)
+        XCTAssertEqual(TimeLog.confirmationQueue(slices, now: now, tree: CategoryTree(), schoolDay: true).map(\.title), ["Rest"])
+    }
+
     func testStartClosesTheRunningEntry() {
         var log: [Entry] = []
         TimeLog.start(told("Shower", Fx.mon(21), nil), at: Fx.mon(21), entries: &log, calendar: cal)

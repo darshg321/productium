@@ -233,6 +233,18 @@ public enum TimeLog {
         slices.filter { $0.entry == nil && $0.minutes >= minutes }
     }
 
+    public static func confirmationQueue(_ slices: [LogSlice], now: Date, tree: CategoryTree, schoolDay: Bool) -> [DayEntry] {
+        let eligible = slices.filter { slice in
+            guard let entry = slice.entry, entry.end <= now,
+                  slice.end.timeIntervalSince(slice.start) >= Double(transitionMinutes) * 60,
+                  !tree.isUnder(entry.category, CategoryTree.sleep),
+                  !isFixed(entry, tree: tree, schoolDay: schoolDay) else { return false }
+            return !tree.isUnder(entry.category, CategoryTree.scrolling)
+                || (slice.start == entry.start && slice.end == entry.end)
+        }
+        return assumed(eligible)
+    }
+
     /// Assumed time to confirm with a quick yes / no (or in the end-of-day review).
     public static func assumed(_ slices: [LogSlice]) -> [DayEntry] {
         var seen = Set<String>()

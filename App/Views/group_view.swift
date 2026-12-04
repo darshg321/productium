@@ -157,9 +157,9 @@ struct GroupView: View {
 
     private func scores(_ group: BoardGroup) -> some View {
         let rows = model.state.leaderboard.boards[group.id].map {
-            Leaderboard.rows($0, metric: .score, you: group.memberId, today: Date(), calendar: .current)
+            Leaderboard.rows($0, metric: .work, you: group.memberId, today: Date(), calendar: .current)
         } ?? []
-        return TitledCard("Leaderboard", detail: "7-day average") {
+        return TitledCard("Group Work", detail: "Total work in the last 7 days") {
             ForEach(rows) { row in
                 HStack(spacing: 12) {
                     Text(row.rank > 0 ? "\(row.rank)" : "–").monospacedDigit().frame(width: 22)
@@ -169,7 +169,7 @@ struct GroupView: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            if rows.isEmpty { Text("No scores yet.").foregroundStyle(.secondary) }
+            if rows.isEmpty { Text("No work logged yet.").foregroundStyle(.secondary) }
         }
     }
 }
@@ -300,7 +300,7 @@ struct JoinLeaderboardSheet: View {
                 Section {
                     TextField("Your name", text: $name).textContentType(.nickname)
                 } header: { Text("Shown to your friends") } footer: {
-                    Text("Group membership automatically shares your name, scores, rings, and today’s activity titles, categories and times. Leave the group to stop sharing.")
+                    Text("Group membership automatically shares your name, work totals, rings, and today’s activity titles, categories and times. Leave the group to stop sharing.")
                 }
                 if model.pendingInvite == nil {
                     Section {
