@@ -12,80 +12,104 @@ struct GroupView: View {
     @State private var day = Calendar.current.startOfDay(for: Date())
     static let daysBack = 13
 
+    /// In a sheet (from Today) it has its own navigation and Done; pushed from Review it has neither.
+    var inSheet = true
+
     var body: some View {
+        if inSheet {
+            NavigationStack {
+                content.toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            }
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         let groups = model.state.leaderboard.groups
         let group = groups.first { $0.id == groupId } ?? groups.first
-        NavigationStack {
-            ScrollView {
+        return VStack(spacing: 0) {
+            if let g = group {
                 VStack(alignment: .leading, spacing: 12) {
-                    if let g = group {
-                        groupHeader(g, groups: groups)
-                        dayBar
-                        VStack(alignment: .leading, spacing: 12) {
-                            if let board, board.groupId == g.id {
-                                let members = board.value.members
-                                if members.isEmpty {
-                                    Text("No members yet.").foregroundStyle(.secondary)
-                                }
-                                ForEach(members.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { member in
-                                    GroupMemberCard(member: member, isYou: member.id == g.memberId, live: isToday)
-                                }
-                            } else if activityUnavailable {
-                                Text("Group activity is unavailable. Pull to refresh or try again later.").foregroundStyle(.secondary)
-                            } else {
-                                ProgressView().frame(maxWidth: .infinity)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        scores(g)
-                    } else {
-                        TitledCard("Groups") {
-                            Text("See your friends’ rings, current activity and schedules in one place.")
-                            Button("Start or Join a Group") { adding = true }.buttonStyle(.borderedProminent)
-                        }
-                    }
+                    groupHeader(g, groups: groups)
+                    dayBar
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
-                .padding(.bottom, 24)
-            }
-            .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { v in
-                let w = v.translation.width
-                guard abs(w) > 80, abs(w) > abs(v.translation.height) * 2 else { return }
-                step(w < 0 ? 1 : -1)
-            })
-            .background(Theme.background)
-            .navigationTitle("Group")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                .padding(.bottom, 4)
+                TabView(selection: $day) {
+                    ForEach(days, id: \.self) { d in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 12) {
+                                members(g, on: d)
+                                scores(g)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                            .padding(.bottom, 24)
+                        }
+                        .refreshable {
+                            await model.refreshLeaderboards(force: true)
+                            await refresh(g)
+                        }
+                        .tag(d)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+            } else {
+                ScrollView {
+                    TitledCard("Groups") {
+                        Text("See your friends’ rings, current activity and schedules in one place.")
+                        Button("Start or Join a Group") { adding = true }.buttonStyle(.borderedProminent)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
                 }
             }
-            .refreshable {
-                if let group {
-                    await model.refreshLeaderboards(force: true)
-                    await refresh(group)
-                }
-            }
-            .task(id: "\(group?.id ?? "")|\(day.timeIntervalSince1970)") {
-                board = nil
-                activityUnavailable = false
-                guard let group else { return }
+        }
+        .background(Theme.background)
+        .navigationTitle("Group")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: "\(group?.id ?? "")|\(day.timeIntervalSince1970)") {
+            board = nil
+            activityUnavailable = false
+            guard let group else { return }
+            model.queueGroupActivity()
+            await model.refreshLeaderboards()
+            guard isToday else { await refresh(group); return }
+            while !Task.isCancelled {
+                await refresh(group)
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled else { return }
                 model.queueGroupActivity()
-                await model.refreshLeaderboards()
-                guard isToday else { await refresh(group); return }
-                while !Task.isCancelled {
-                    await refresh(group)
-                    try? await Task.sleep(for: .seconds(60))
-                    guard !Task.isCancelled else { return }
-                    model.queueGroupActivity()
-                }
             }
-            .onChange(of: model.pendingInvite, initial: true) { _, invite in
-                if invite != nil { adding = true }
+        }
+        .onChange(of: model.pendingInvite, initial: true) { _, invite in
+            if invite != nil { adding = true }
+        }
+        .sheet(isPresented: $adding, onDismiss: { model.pendingInvite = nil }) { JoinLeaderboardSheet() }
+    }
+
+    /// The days you can swipe through, oldest first.
+    private var days: [Date] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        return (0...Self.daysBack).reversed().compactMap { cal.date(byAdding: .day, value: -$0, to: today) }
+    }
+
+    @ViewBuilder private func members(_ g: BoardGroup, on d: Date) -> some View {
+        if d == day, let board, board.groupId == g.id {
+            let members = board.value.members
+            if members.isEmpty {
+                Text("No members yet.").foregroundStyle(.secondary)
             }
-            .sheet(isPresented: $adding, onDismiss: { model.pendingInvite = nil }) { JoinLeaderboardSheet() }
+            ForEach(members.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { member in
+                GroupMemberCard(member: member, isYou: member.id == g.memberId, live: isToday)
+            }
+        } else if d == day && activityUnavailable {
+            Text("Group activity is unavailable. Pull to refresh or try again later.").foregroundStyle(.secondary)
+        } else {
+            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
         }
     }
 

@@ -12,7 +12,7 @@ struct SettingsView: View {
             Section {
                 NavigationLink { ClaudeSettings() } label: {
                     HStack(spacing: 14) {
-                        IconTile(symbol: "sparkles", color: .teal, size: 56)
+                        IconTile(symbol: "bubble.left.and.bubble.right.fill", color: .teal, size: 56)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Claude").font(.title3.weight(.semibold))
                             Text(claudeStatus).font(.subheadline).foregroundStyle(.secondary)
@@ -1143,7 +1143,7 @@ struct CelebrationSettings: View {
                 .labelsHidden()
                 Toggle("Sound", isOn: $m.state.rewardSettings.sound)
             } footer: {
-                Text("Full: a banner when you finish focus, a task or the day's plan, and a bigger one for milestones and personal bests. Subtle: a light tap only. Off: nothing. There are never points or streaks that can break, and nothing for just opening the app.")
+                Text("Full: a banner when you finish focus, a task or the day's plan, reach a new level or a streak week, and a bigger one for milestones and personal bests. Subtle: a light tap only. Off: nothing. Nothing is earned for just opening the app.")
             }
             let recent = model.state.rewards.moments.suffix(8).reversed()
             if !recent.isEmpty {

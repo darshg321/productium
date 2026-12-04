@@ -135,7 +135,7 @@ struct OnboardingView: View {
 
     private var whatsNew: some View {
         VStack(alignment: .leading, spacing: 20) {
-            IconTile(symbol: "sparkles", color: .purple, size: 72)
+            IconTile(symbol: "app.badge", color: .purple, size: 72)
             Text("New in Productium").font(.largeTitle.weight(.bold))
             VStack(alignment: .leading, spacing: 14) {
                 reason("Life Goals", "Set goals and milestones to link your tasks to, or continue without adding any.", "flag", .blue)
@@ -207,7 +207,7 @@ struct OnboardingView: View {
 
     private var claude: some View {
         VStack(alignment: .leading, spacing: 18) {
-            IconTile(symbol: "sparkles", color: .teal, size: 56)
+            IconTile(symbol: "bubble.left.and.bubble.right.fill", color: .teal, size: 56)
             Text("Connect Claude").font(.largeTitle.weight(.bold))
             Text("Productium talks to Claude through the Productium server (\(ProductiumServer.host)). Add the API key you were given (it starts with cs_).")
                 .lineSpacing(3)

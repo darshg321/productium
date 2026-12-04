@@ -76,6 +76,7 @@ struct RootView: View {
             Text("Changed on \(proposal.date.formatted(date: .abbreviated, time: .shortened)). This replaces the current data on this device. A copy of your current data will be saved first.")
         }
         .task { TestHooks.shared.start(model) }
+        .task(id: model.state.entries) { await model.refreshProgress() }
     }
 
     private func open(_ link: String?) {

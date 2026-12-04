@@ -36,3 +36,17 @@ public struct ProductiumLevel: Equatable, Sendable {
         required = threshold
     }
 }
+
+extension TrackingStreak {
+    public static let minutesPerXP = 6
+    public static let xpPerTrackedDay = 20
+    public static let xpPerGoal = 40
+
+    public func xp(goalsCompleted: Int) -> Int {
+        activeWorkMinutes / Self.minutesPerXP + qualifyingDays * Self.xpPerTrackedDay + goalsCompleted * Self.xpPerGoal
+    }
+
+    public func skillLevel(_ skill: WorkSkill) -> ProductiumLevel {
+        ProductiumLevel(xp: skillMinutes[skill, default: 0] / Self.minutesPerXP)
+    }
+}

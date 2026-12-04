@@ -54,6 +54,7 @@ struct TasksView: View {
                     }
                 }
             }
+            .streakToolbar()
             .sheet(item: $clearing) { ClearSheet(item: $0) }
         }
     }
