@@ -27,7 +27,7 @@ struct OnboardingView: View {
     enum ServerState { case untested, testing, ok, badKey, failed }
 
     enum Page: Int, CaseIterable {
-        case welcome, claude, week, activities, sleep, permissions, scrolling, backup, keepAlive
+        case welcome, claude, week, lifeGoals, activities, sleep, permissions, scrolling, backup, keepAlive
     }
 
     private var pages: [Page] {
@@ -116,6 +116,7 @@ struct OnboardingView: View {
         case .welcome: welcome
         case .claude: claude
         case .week: week
+        case .lifeGoals: LifeGoalsEditor()
         case .activities: activities
         case .sleep: sleep
         case .permissions: permissions

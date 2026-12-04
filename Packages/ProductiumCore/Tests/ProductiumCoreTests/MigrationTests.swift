@@ -13,6 +13,20 @@ final class MigrationTests: XCTestCase {
     func encoder() -> JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = .sortedKeys; return e }
     func object(_ d: Data) throws -> [String: Any] { try XCTUnwrap(JSONSerialization.jsonObject(with: d) as? [String: Any]) }
 
+    func testLifeGoalsRoundTripWithoutReplacingTrackingTargets() throws {
+        var state = try decoder().decode(AppState.self, from: Self.fixture())
+        XCTAssertTrue(state.lifeGoals.isEmpty)
+        let recurring = state.goals
+        let goal = LifeGoal(title: "Prepare for university")
+        let milestone = LifeGoal(title: "Complete applications", parentId: goal.id)
+        state.lifeGoals = [goal, milestone]
+        state.items[0].lifeGoalId = milestone.id
+        let restored = try decoder().decode(AppState.self, from: encoder().encode(state))
+        XCTAssertEqual(restored.goals, recurring)
+        XCTAssertEqual(restored.lifeGoals, [goal, milestone])
+        XCTAssertEqual(restored.items.first?.lifeGoalId, milestone.id)
+    }
+
     /// `WRITE_FIXTURE=<path> swift test --filter MigrationTests/testWriteFixture` saves a new fixture (only at a schema bump).
     func testWriteFixture() throws {
         guard let path = ProcessInfo.processInfo.environment["WRITE_FIXTURE"] else { return }

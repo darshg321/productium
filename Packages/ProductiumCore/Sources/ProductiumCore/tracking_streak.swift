@@ -8,6 +8,8 @@ public struct TrackingStreak: Hashable, Sendable {
     public private(set) var freezes = 0
     public private(set) var daysThisMonth = 0
     public private(set) var minutesTowardFreeze = 0
+    public private(set) var qualifyingDays = 0
+    public private(set) var activeWorkMinutes = 0
 
     public struct Day: Hashable, Identifiable, Sendable {
         public var id: DayKey
@@ -28,10 +30,12 @@ public struct TrackingStreak: Hashable, Sendable {
     public init() {}
 
     public mutating func record(waking: Int, tracked: Int, activeWork: Int, inCurrentMonth: Bool) {
+        activeWorkMinutes += activeWork
         let earned = minutesTowardFreeze + activeWork
         freezes = min(Self.maxFreezes, freezes + earned / Self.minutesPerFreeze)
         minutesTowardFreeze = earned % Self.minutesPerFreeze
         if waking > 0 && tracked * 5 >= waking * 4 {
+            qualifyingDays += 1
             current += 1
             longest = max(longest, current)
             if inCurrentMonth { daysThisMonth += 1 }

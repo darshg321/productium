@@ -1,3 +1,4 @@
+import hashlib
 import sys
 import time
 from pathlib import Path
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from productium_server.app import Settings, create_app  # noqa: E402
+from productium_server.backups import BackupStore  # noqa: E402
 
 GOOD = "cs_good-key"
 
@@ -29,6 +31,20 @@ def client(tmp_path):
 G, M, K = "group-abcdefgh", "member-abcdefgh", "memberkey-abcdefgh"
 POST = {"name": " Sam ", "usual": 70, "days": [{"d": "2026-11-27", "score": 140, "tracked": 88, "work": 200,
                                                  "met": 1, "missed": 0, "scroll": 30}]}
+
+
+def test_backup_proposal_is_separate_from_automatic_uploads(client, tmp_path):
+    url = "/v1/backup/proposal"
+    headers = {"x-api-key": GOOD}
+    owner = hashlib.sha256(GOOD.encode()).hexdigest()
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers=headers).status_code == 204
+    BackupStore(tmp_path / "backups").stage_proposal(owner, b"sealed proposal")
+    assert client.put("/v1/backup", headers=headers, content=b"automatic backup").status_code == 200
+    assert client.get("/v1/backup", headers=headers).content == b"automatic backup"
+    response = client.get(url, headers=headers)
+    assert response.content == b"sealed proposal"
+    assert client.get(url, params={"after": response.headers["x-backup-at"]}, headers=headers).status_code == 204
 
 
 def test_leaderboard_rows(client):

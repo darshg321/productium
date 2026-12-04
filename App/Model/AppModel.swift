@@ -42,6 +42,9 @@ final class AppModel {
     var serverReset: Date? = LocalStore.defaults.object(forKey: "box.serverReset") as? Date
     /// v1.6 G2: a backup is being written (Back Up Now waits), and the size of the last one.
     var backingUp = false
+    var backupProposal: ServerBackupProposal?
+    var checkingBackupProposal = false
+    var restoringBackupProposal = false
     var lastBackupBytes: Int?
     /// v1.6 C1: a resumed session's countdown end (the time left when it was paused).
     var resumedEnds: Date?
@@ -225,7 +228,10 @@ final class AppModel {
         if state.onboarded { Task { await checkPermissions() } }
         log(.lifecycle, "launch", ["onboarded": "\(state.onboarded)", "entries": "\(state.entries.count)"])
         Task { await UpdateChecker.shared.checkIfDue() }
-        if state.onboarded { Task { await refresh() } }
+        if state.onboarded {
+            Task { await backupIfDue() }
+            Task { await refresh() }
+        }
     }
 
     func foreground() {
@@ -238,6 +244,8 @@ final class AppModel {
         log(.lifecycle, "foreground")
         syncNowActivity()
         foregroundFix()
+        Task { await backupIfDue() }
+        Task { await checkBackupProposal() }
         Task { await checkNotificationsDenied() }
         if let link = LocalStore.defaults.string(forKey: LocalStore.Key.pendingDeepLink) {
             deepLink = link
@@ -618,9 +626,9 @@ final class AppModel {
     }
 
     /// "What were you doing 3:10–4:30?" answered with a button: that stretch becomes a told entry.
-    func logStretch(_ title: String, _ window: DateInterval) {
+    func logStretch(_ title: String, _ window: DateInterval, category: CategoryID? = nil) {
         let f = BoxFields(title: title, start: QuickParse.stamp(window.start, cal), end: QuickParse.stamp(min(window.end, Date()), cal),
-                          category: state.quickStarts.button(for: title)?.category
+                          category: category ?? state.quickStarts.button(for: title)?.category
                               ?? state.categoryRules.category(for: title, tree: state.categories, scrollingApps: state.scrollingApps))
         applyUI([BoxOp(.entry, .add, f)], what: "stretch \(title)")
     }
@@ -780,15 +788,6 @@ final class AppModel {
     func update(_ item: WorkItem) {
         guard let i = state.items.firstIndex(where: { $0.id == item.id }) else { return }
         state.items[i] = item
-        replan()
-    }
-
-    /// B4: it needs more time than planned (+15 / +30 min), or the rest waits until tomorrow.
-    func extend(_ id: UUID, minutes: Int) {
-        guard let i = state.items.firstIndex(where: { $0.id == id }) else { return }
-        state.items[i].estimateMinutes += minutes
-        log(.log, "task_extended", ["task": state.items[i].title, "minutes": "\(minutes)"])
-        toast = "\(state.items[i].title): \(minutes) more minutes planned"
         replan()
     }
 

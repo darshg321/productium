@@ -6,6 +6,15 @@ import ProductiumCore
 /// without an iCloud folder. Compressed, then sealed with AES-GCM under a key made from the claude-server API key
 /// (kept in the Keychain, which survives an uninstall): the server only stores bytes it can't read. A new API key
 /// can't open backups sealed with the old one.
+struct ServerBackupProposal {
+    let at: Int
+    let account: String
+    let restore: RestorePreview
+
+    var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
+    var receiptKey: String { "backup.proposal.\(account)" }
+}
+
 @MainActor
 enum ServerBackup {
     static let magic = Data("PBK1".utf8)
@@ -70,6 +79,30 @@ enum ServerBackup {
         return body.count
     }
 
+    private static func account(_ apiKey: String) -> String {
+        SHA256.hash(data: Data("backup-proposal:\(apiKey)".utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func matches(_ proposal: ServerBackupProposal) -> Bool {
+        apiKey.map { account($0) == proposal.account } == true
+    }
+
+    static func proposal() async throws -> ServerBackupProposal? {
+        guard let apiKey, var request = try? Self.request("GET", apiKey: apiKey), let url = request.url,
+              var parts = URLComponents(url: url.appendingPathComponent("proposal"), resolvingAgainstBaseURL: false) else { return nil }
+        let owner = account(apiKey)
+        parts.queryItems = [URLQueryItem(name: "after", value: String(UserDefaults.standard.integer(forKey: "backup.proposal.\(owner)")))]
+        request.url = parts.url
+        request.timeoutInterval = 30
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode != 204, http.statusCode != 404 else { return nil }
+        guard http.statusCode == 200, let raw = http.value(forHTTPHeaderField: "x-backup-at"), let at = Int(raw) else {
+            throw Failure.status(http.statusCode)
+        }
+        let b = try ExportBundle.read(open(data, apiKey: apiKey))
+        return ServerBackupProposal(at: at, account: owner, restore: RestorePreview(exportedAt: b.exportedAt, summary: b.summary, bundle: b))
+    }
+
     /// The newest backup on the server, or nil when there's none (or no key yet).
     static func newest() async -> ExportBundle? {
         guard let apiKey = Self.apiKey, var r = try? request("GET", apiKey: apiKey) else { return nil }
@@ -92,6 +125,43 @@ extension AppModel {
         } catch {
             ServerBackup.lastError = error.localizedDescription
             log(.storage, "server_backup_failed", level: .warn, ["error": "\(error)"])
+        }
+    }
+
+    func checkBackupProposal() async {
+        guard state.onboarded, backupProposal == nil, !checkingBackupProposal, !restoringBackupProposal else { return }
+        checkingBackupProposal = true
+        defer { checkingBackupProposal = false }
+        do {
+            if let proposal = try await ServerBackup.proposal(), ServerBackup.matches(proposal) {
+                backupProposal = proposal
+            }
+        } catch {
+            log(.storage, "backup_proposal_failed", level: .warn)
+        }
+    }
+
+    func declineBackupProposal() {
+        guard let proposal = backupProposal else { return }
+        UserDefaults.standard.set(proposal.at, forKey: proposal.receiptKey)
+        backupProposal = nil
+    }
+
+    func acceptBackupProposal() async {
+        guard let proposal = backupProposal, !restoringBackupProposal else { return }
+        restoringBackupProposal = true
+        defer { restoringBackupProposal = false }
+        backupProposal = nil
+        guard ServerBackup.matches(proposal) else { return }
+        do {
+            let data = try await backupData()
+            guard ServerBackup.matches(proposal) else { return }
+            let url = BackupService.defaultFolder.appendingPathComponent("Before Server Restore.json")
+            try data.write(to: url, options: .atomic)
+            applyRestore(proposal.restore)
+            UserDefaults.standard.set(proposal.at, forKey: proposal.receiptKey)
+        } catch {
+            toast = "Couldn’t save your current data. Nothing was restored."
         }
     }
 

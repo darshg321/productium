@@ -38,11 +38,10 @@ final class PlannerTests: XCTestCase {
         XCTAssertTrue(plan.shortfalls.isEmpty, "\(plan.shortfalls)")
     }
 
-    func testAllWorkScheduledBeforeDueWithPlanningFallacyBuffer() {
+    func testAllWorkScheduledBeforeDueWithBuffer() {
         let essay = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(23, 59, plusDays: 6), estimateMinutes: 200, importance: 4)
         let plan = Planner.plan(Fx.input(now: Fx.mon(7, 0), items: [essay]))
-        let corrected = Int((200 * LearnedModel.priorRatio).rounded())
-        XCTAssertGreaterThanOrEqual(plan.minutes(for: essay.id), corrected)
+        XCTAssertEqual(plan.minutes(for: essay.id), essay.estimateMinutes)
         let last = plan.study(for: essay.id).map(\.end).max()!
         XCTAssertLessThanOrEqual(last, cal.date(byAdding: .day, value: -2, to: essay.due)!)
     }
@@ -187,7 +186,7 @@ final class AtSchoolTests: XCTestCase {
 
     func testWarningMinutesAreInTheStudentsTerms() {
         let t = WorkItem(title: "Quick thing", kind: .chore, due: Fx.mon(15), estimateMinutes: 10)
-        XCTAssertEqual(Planner.shownMinutes(15, for: t, learned: LearnedModel()), 10)
+        XCTAssertEqual(Planner.shownMinutes(15, for: t), 10)
     }
 
     func testWorkDueTodayUsesFreeTimeBeyondTheUsualDailyAmount() {

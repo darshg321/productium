@@ -102,8 +102,7 @@ public enum Accountability {
         let byId = Dictionary(state.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let earlier = (state.dayPlans[key] ?? [:]).reduce(into: [UUID: Int]()) { out, kv in
             guard let item = byId[kv.key] else { out[kv.key] = kv.value; return }
-            let whole = Int((Double(item.estimateMinutes) * state.learned.estimateFactor(for: item.kind)).rounded(.up))
-            out[kv.key] = min(kv.value, whole)
+            out[kv.key] = min(kv.value, item.estimateMinutes)
         }
         return earlier.merging(asked(by: blocks, on: day, calendar: cal), uniquingKeysWith: max)
     }

@@ -4,9 +4,20 @@ import ProductiumCore
 /// One screen, no modes (v1.1 Part I): a week strip on top and the selected day on an hour grid below (design S1).
 struct ScheduleView: View {
     @Environment(AppModel.self) private var model
-    @State private var day = Calendar.current.startOfDay(for: Date())
+    @State private var page: Date? = Calendar.current.startOfDay(for: Date())
     @State private var weekStart = ScheduleView.week(of: Date())
-    @State private var forward = true
+    private let today = Calendar.current.startOfDay(for: Date())
+
+    private var day: Date { page ?? today }
+
+    private var pages: [Date] {
+        let cal = Calendar.current
+        let first = min(model.trackingStart, day, today)
+        let start = cal.startOfDay(for: first)
+        let end = max(day, today)
+        let count = (cal.dateComponents([.day], from: start, to: end).day ?? 0) + 90
+        return (-7...count).compactMap { cal.date(byAdding: .day, value: $0, to: start) }
+    }
 
     static func week(of d: Date) -> Date {
         let cal = Calendar.current
@@ -18,18 +29,20 @@ struct ScheduleView: View {
             VStack(spacing: 0) {
                 WeekStrip(selected: selected, weekStart: $weekStart)
                 Divider()
-                ZStack {
-                    DayEntryList(day: day)
-                        .id(day)
-                        .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading),
-                                                removal: .move(edge: forward ? .leading : .trailing)))
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 0) {
+                        ForEach(pages, id: \.self) { date in
+                            DayEntryList(day: date).containerRelativeFrame(.horizontal)
+                        }
+                    }
+                    .scrollTargetLayout()
                 }
-                .clipped()
-                .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { v in
-                    let w = v.translation.width
-                    guard abs(w) > 80, abs(w) > abs(v.translation.height) * 2 else { return }
-                    step(w < 0 ? 1 : -1)
-                })
+                .scrollIndicators(.hidden)
+                .scrollTargetBehavior(.paging)
+                .scrollPosition(id: $page)
+                .onChange(of: page) { _, date in
+                    if let date { weekStart = ScheduleView.week(of: date) }
+                }
             }
             .background(Theme.background)
             .navigationTitle(title)
@@ -47,23 +60,10 @@ struct ScheduleView: View {
 
     private var selected: Binding<Date> { Binding(get: { day }, set: { go(to: $0) }) }
 
-    /// Slides the grid in from the side the new day is on. The direction is set a frame before the day changes so
-    /// the outgoing grid leaves the right way too.
     private func go(to date: Date) {
         let new = Calendar.current.startOfDay(for: date)
-        guard new != day || ScheduleView.week(of: new) != weekStart else { return }
-        forward = new > day
-        DispatchQueue.main.async {
-            withAnimation(.snappy) {
-                day = new
-                weekStart = ScheduleView.week(of: new)
-            }
-        }
-    }
-
-    /// Swiping the day grid moves a day, and the week strip follows.
-    private func step(_ days: Int) {
-        go(to: Calendar.current.date(byAdding: .day, value: days, to: day) ?? day)
+        weekStart = ScheduleView.week(of: new)
+        withAnimation(.snappy) { page = new }
     }
 
     private var title: String {
@@ -187,6 +187,7 @@ struct DayEntryList: View {
     @State private var sleepSettings = false
     @AppStorage("schedule.zoom") private var zoom: Double = 1
     @State private var pinch: CGFloat = 1
+    @State private var moving: (id: String, minutes: Int)?
 
     static let hourHeight: CGFloat = 64
     static let gutter: CGFloat = 52
@@ -231,23 +232,10 @@ struct DayEntryList: View {
                     SleepSettings().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sleepSettings = false } } }
                 }
             }
-            .confirmationDialog(filling.map { "\($0.start.hm) – \($0.end.hm)" } ?? "", isPresented: Binding(
-                get: { filling != nil }, set: { if !$0 { filling = nil } }), titleVisibility: .visible) {
-                if let g = filling {
-                    ForEach(openTasks) { t in
-                        Button(t.title) { model.logStretch(t, DateInterval(start: g.start, end: g.end)) }
-                    }
-                    ForEach(model.startButtons(now: now).row.prefix(6)) { b in
-                        Button(b.title) { model.logStretch(b.title, DateInterval(start: g.start, end: g.end)) }
-                    }
-                }
+            .sheet(isPresented: Binding(get: { filling != nil }, set: { if !$0 { filling = nil } })) {
+                if let g = filling { GapActivityPicker(window: DateInterval(start: g.start, end: g.end)) }
             }
         }
-    }
-
-    /// Any open task can fill an untracked stretch, soonest due first.
-    private var openTasks: [WorkItem] {
-        model.state.items.filter { $0.isOpen && $0.parentId == nil }.sorted { $0.due < $1.due }
     }
 
     private func scrollToStart(_ proxy: ScrollViewProxy, rows: [DayEntry], span: DateInterval, now: Date) {
@@ -261,6 +249,17 @@ struct DayEntryList: View {
                       span: DateInterval, now: Date) -> some View {
         let planned = rows.filter { $0.end > span.start && $0.start < span.end && $0.end > $0.start }
         let lanes = DayGridLayout.lanes(planned, start: \.start, end: \.end)
+        let merged = Dictionary(uniqueKeysWithValues: actual.compactMap { slice -> (Date, String)? in
+            guard let happened = slice.entry,
+                  let match = planned.first(where: {
+                      lanes[$0.id]?.of == 1 && max($0.start, span.start) == slice.start && min($0.end, span.end) == slice.end
+                          && ($0.id == happened.id
+                              || ($0.taskId != nil && $0.taskId == happened.taskId)
+                              || ($0.category == happened.category && $0.title.plainKey == happened.title.plainKey))
+                  }) else { return nil }
+            return (slice.start, match.id)
+        })
+        let mergedIDs = Set(merged.values)
         return DayGrid(span: span, now: now, hourHeight: hourHeight, gutter: Self.gutter) { grid in
             ForEach(gaps, id: \.start) { g in
                 Button { filling = g } label: {
@@ -268,6 +267,7 @@ struct DayEntryList: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .padding(.horizontal, 8).padding(.vertical, 3)
                         .frame(width: grid.width, height: grid.height(g.start, g.end), alignment: .topLeading)
+                        .contentShape(Rectangle())
                         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .strokeBorder(Color(.systemGray3), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
                 }
@@ -278,21 +278,35 @@ struct DayEntryList: View {
             }
             ForEach(actual, id: \.start) { slice in
                 if let entry = slice.entry {
-                    EntryBlock(entry: entry, now: now, height: grid.height(slice.start, slice.end))
-                        .frame(width: max(0, grid.width - 2))
-                        .offset(x: grid.x(true), y: grid.y(slice.start) + 1)
+                    let joined = merged[slice.start] != nil
+                    EntryBlock(entry: entry, now: now, height: grid.height(slice.start, slice.end), worked: joined)
+                        .frame(width: max(0, grid.width * (joined ? 2 : 1) - 2))
+                        .offset(x: grid.x(!joined), y: grid.y(slice.start) + 1)
                         .onTapGesture { editing = entry }
                         .contextMenu { menu(entry, span: span, now: now) }
                 }
             }
-            ForEach(planned, id: \.id) { entry in
-                let top = grid.y(entry.start)
+            ForEach(planned.filter { !mergedIDs.contains($0.id) }, id: \.id) { entry in
+                let minutes = moving?.id == entry.id ? moving?.minutes ?? 0 : 0
+                let top = grid.y(entry.start.addingTimeInterval(Double(minutes) * 60))
                 let lane = lanes[entry.id] ?? (lane: 0, of: 1)
                 let laneWidth = grid.width / CGFloat(max(1, lane.of))
-                EntryBlock(entry: entry, now: now, height: grid.height(entry.start, entry.end),
-                           worked: worked.contains(entry.id))
+                let height = grid.height(entry.start, entry.end)
+                EntryBlock(entry: entry, now: now, height: height, worked: worked.contains(entry.id))
                     .frame(width: max(0, laneWidth - 2))
+                    .overlay(alignment: .topTrailing) {
+                        if entry.isPlannedSession, entry.start > now, height >= 18 {
+                            Image(systemName: "line.3.horizontal")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6).frame(height: min(28, height))
+                                .background(.regularMaterial, in: Capsule())
+                                .contentShape(Rectangle())
+                                .gesture(moveGesture(entry, grid: grid))
+                                .accessibilityLabel("Drag to reschedule")
+                        }
+                    }
                     .offset(x: grid.x(false) + laneWidth * CGFloat(lane.lane), y: top + 1)
+                    .zIndex(minutes == 0 ? 0 : 1)
                     .onTapGesture {
                         if entry.source == .plan && model.state.categories.isUnder(entry.category, CategoryTree.sleep) {
                             sleepSettings = true
@@ -303,6 +317,20 @@ struct DayEntryList: View {
                     .contextMenu { menu(entry, span: span, now: now) }
             }
         }
+    }
+
+    private func moveGesture(_ entry: DayEntry, grid: DayGridLayout) -> some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .global)
+            .onChanged { value in
+                let minutes = Int((value.translation.height / grid.hourHeight * 12).rounded()) * 5
+                moving = (entry.id, minutes)
+            }
+            .onEnded { _ in
+                guard let move = moving, move.id == entry.id else { return }
+                moving = nil
+                guard move.minutes != 0 else { return }
+                model.movePlannedSession(entry, by: move.minutes, within: grid.span)
+            }
     }
 
     @ViewBuilder

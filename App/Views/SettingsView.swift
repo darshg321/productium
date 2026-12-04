@@ -39,7 +39,11 @@ struct SettingsView: View {
             }
 
             Section {
-                row("Goals", "target", .orange, "\(model.goalsAll.count)") { GoalsSettings() }
+                row("Life Goals", "flag", .blue, "\(model.state.lifeGoals.filter { $0.parentId == nil }.count)") {
+                    ScrollView { LifeGoalsEditor().padding(16) }
+                        .navigationTitle("Life Goals")
+                }
+                row("Tracking Targets", "target", .orange, "\(model.goalsAll.count)") { GoalsSettings() }
                 row("Categories", "square.grid.2x2.fill", .blue, "\(model.state.categories.nodes.count)") { CategoriesSettings() }
                 row("Celebrations", "party.popper.fill", .pink, model.state.rewardSettings.level.title) { CelebrationSettings() }
             }
@@ -394,6 +398,7 @@ struct ProviderSection: View {
 
 struct SleepSettings: View {
     @Environment(AppModel.self) private var model
+    @State private var pendingReplan: Task<Void, Never>?
 
     var body: some View {
         @Bindable var m = model
@@ -429,7 +434,6 @@ struct SleepSettings: View {
                     Button("Use \(w.wake.hm) on School Days") {
                         m.state.prefs.schoolDayWake = TimeOfDay(c.hour ?? 7, c.minute ?? 0)
                         m.state.prefs.autoWake = false
-                        m.replan()
                     }
                 }
                 TimePicker(label: "Free-Day Wake", time: $m.state.prefs.freeDayWake)
@@ -457,7 +461,20 @@ struct SleepSettings: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Sleep")
-        .onChange(of: model.state.prefs) { _, _ in model.replan() }
+        .onChange(of: model.state.prefs) { _, _ in
+            pendingReplan?.cancel()
+            pendingReplan = Task { @MainActor in
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                pendingReplan = nil
+                model.replan()
+            }
+        }
+        .onDisappear {
+            guard let pendingReplan else { return }
+            pendingReplan.cancel()
+            self.pendingReplan = nil
+            model.replan()
+        }
     }
 }
 

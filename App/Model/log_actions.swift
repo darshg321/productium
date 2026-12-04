@@ -37,15 +37,39 @@ extension AppModel {
         Haptics.tap()
     }
 
-    /// One long swipe: everything assumed from the start of `range` to its end is confirmed ("school as usual").
     func confirmAll(in range: DateInterval) {
-        var es = state.entries
-        let refs = Days.confirm(in: range, entries: &es, now: Date(), book: state.dayRules, calendar: cal)
-        state.entries = es
-        log(.log, "confirm_range", ["count": "\(refs.count)"])
-        toast = refs.isEmpty ? "Nothing to confirm there" : "Confirmed \(refs.count)"
+        let now = Date()
+        let slices = TimeLog.past(state.entries, in: range, now: now, book: state.dayRules, calendar: cal)
+        confirmAll(TimeLog.confirmationQueue(slices, now: now, tree: state.categories, schoolDay: isSchoolDay(range.start)))
+    }
+
+    func confirmAll(_ entries: [DayEntry]) {
+        guard !entries.isEmpty else { return }
+        applyUI(entries.map { BoxOp(.entry, .confirm, ref: $0.ref) }, what: "confirm all", quiet: true)
+        toast = "Confirmed \(entries.count)"
         Haptics.success()
-        replan()
+    }
+
+    func movePlannedSession(_ entry: DayEntry, by minutes: Int, within day: DateInterval) {
+        guard entry.isPlannedSession, entry.start > Date(),
+              let item = state.items.first(where: { $0.id == entry.taskId && $0.isOpen }) else { return }
+        let start = entry.start.addingTimeInterval(Double(minutes) * 60)
+        let end = entry.end.addingTimeInterval(Double(minutes) * 60)
+        guard start >= max(day.start, Date().addingTimeInterval(60), item.notBefore ?? day.start),
+              end <= min(day.end, item.due) else {
+            toast = "Choose a future time on this day before the deadline"
+            return
+        }
+        let occupied = dayEntries(day.start).contains {
+            $0.id != entry.id && !$0.entry.open && ($0.busy || state.categories.isUnder($0.category, CategoryTree.sleep))
+                && $0.start < end && $0.end > start
+        }
+        guard !occupied else {
+            toast = "That time is already booked"
+            return
+        }
+        let fields = BoxFields(start: QuickParse.stamp(start, cal), end: QuickParse.stamp(end, cal))
+        applyUI([BoxOp(.entry, .change, ref: entry.ref, fields)], what: "reschedule session")
     }
 
     /// The entry sheet's Save: one change, as the box would make it. A new category is a correction (C4).
@@ -140,7 +164,7 @@ extension AppModel {
                 celebrate(.goalClosed(title: g.title, weekly: g.period == .week, daysThisMonth: n))
             }
         }
-        // At bedtime: limits kept, the tracking goal, and the day vs your usual (G1b).
+        // At bedtime: limits kept and the tracking goal.
         guard let bed = state.plan.blocks.first(where: { $0.kind == .sleep && cal.isDate($0.start, inSameDayAs: now) })?.start,
               now >= bed.addingTimeInterval(-20 * 60), now < bed.addingTimeInterval(3 * 3600) else { return }
         for g in state.goals where g.active && g.direction == .atMost && g.period == .day {
@@ -151,9 +175,6 @@ extension AppModel {
             let n = Goals.daysMet(Goal.trackingGaps, days: days, entries: state.entries, tree: state.categories, items: state.items,
                                   now: now, book: state.dayRules, calendar: cal)
             celebrate(.trackedDay(daysThisMonth: max(1, n)))
-        }
-        if let (score, usual, label, diffs) = scoreVsUsual(now) {
-            celebrate(.beatUsual(score: score, usual: usual, label: label, differences: diffs))
         }
     }
 

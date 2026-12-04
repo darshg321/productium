@@ -25,7 +25,6 @@ struct ReviewView: View {
                         GlanceGrid(day: day).id("stats")
                         TrackingStreakCard()
                         ScreenTimeCard().id("screen")
-                        ScoreWeekCard().id("week")
                         GoalsCard().id("goals")
                         VStack(alignment: .leading, spacing: 12) {
                             SectionHeader("Over Time")
@@ -39,7 +38,7 @@ struct ReviewView: View {
                         .id("time")
                         WhereTimeWentCard(period: period)
                         MetricsSection(period: period).id("metrics")
-                        MoodMapCard().id("mood")
+                        MoodTrendCard().id("mood")
                         HowYouWorkCard().id("work")
                         PinnedList().id("pinned")
                         WeeklyNoteCard().id("note")
@@ -119,7 +118,7 @@ struct LabeledNumber: View {
     }
 }
 
-// MARK: - Today: the rings, and the day score beside your usual
+// MARK: - Today
 
 struct TodaySummaryCard: View {
     @Environment(AppModel.self) private var model
@@ -127,8 +126,6 @@ struct TodaySummaryCard: View {
     @State private var showingDay = false
 
     var body: some View {
-        let score = model.dayScore(day)
-        let vs = model.scoreVsUsual(day)
         TitledCard(dayTitle(day, now: Date(), today: "Today")) {
             RingPager(day: $day) { d in
                 let r = model.rings(d)
@@ -141,12 +138,6 @@ struct TodaySummaryCard: View {
             .frame(height: 140)
             .contentShape(Rectangle())
             .onTapGesture { showingDay = true }
-            Divider()
-            HStack(alignment: .top) {
-                LabeledNumber(label: "Day Score", value: "\(score.score)")
-                if let vs { LabeledNumber(label: vs.2.capitalizedFirst, value: "\(vs.1)") }
-                if score.onPlan >= 0.5 { LabeledNumber(label: "On Plan", value: "+\(Int(score.onPlan.rounded()))") }
-            }
         }
         .sheet(isPresented: $showingDay) { RingDaySheet(day: day) }
     }
@@ -222,7 +213,29 @@ struct WhereTimeWentCard: View {
                 LabeledNumber(label: "Tracked", value: minutesLabel(ring.trackedMinutes))
                 LabeledNumber(label: "Untracked", value: minutesLabel(ring.untrackedMinutes))
             }
-            TimeBreakdown(ring: ring, tree: model.state.categories) { drill = $0 }
+            let categories = ring.categories.filter { $0.minutes > 0 }.sorted { $0.minutes > $1.minutes }
+            if !categories.isEmpty {
+                Chart(categories) { category in
+                    BarMark(x: .value("Minutes", category.minutes), y: .value("Time", "Total"))
+                        .foregroundStyle(Theme.color(category: category.id, tree: model.state.categories))
+                }
+                .chartXAxis(.hidden)
+                .chartYAxis(.hidden)
+                .frame(height: 12)
+                .clipShape(Capsule())
+                .accessibilityHidden(true)
+                ForEach(categories) { category in
+                    Button { drill = category.id } label: {
+                        HStack(spacing: 10) {
+                            IconTile(symbol: category.symbol, color: Theme.color(category: category.id, tree: model.state.categories))
+                            Text(category.name)
+                            Spacer()
+                            Text(minutesLabel(category.minutes)).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
         .sheet(item: Binding(get: { drill.map(Drill.init) }, set: { drill = $0?.id })) { d in
             DrillSheet(id: d.id, range: range, title: period.rawValue.capitalized)
@@ -241,10 +254,24 @@ struct WhereTimeWentCard: View {
 struct TrackingStreakCard: View {
     @Environment(AppModel.self) private var model
     @State private var streak: TrackingStreak?
+    let compact: Bool
+
+    init(compact: Bool = false) { self.compact = compact }
 
     var body: some View {
         Group {
-            if let streak, !streak.recent.isEmpty {
+            if let streak {
+                if compact {
+                    Card { level(streak) }
+                } else {
+                    TitledCard("Progress", detail: "Work, tracked days and goals") {
+                        level(streak)
+                        Text("Earn 1 XP per 6 minutes of active work, 20 XP for a tracked day, and 40 XP for a completed life goal or milestone.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if let streak, !compact, !streak.recent.isEmpty {
                 TitledCard("Tracking Streak", detail: "A day counts at 80% of waking time tracked") {
                     LabeledNumber(label: "Current", value: "\(streak.current) days")
                     LabeledNumber(label: "Longest", value: "\(streak.longest) days")
@@ -268,6 +295,24 @@ struct TrackingStreakCard: View {
             let task = Task.detached(priority: .utility) { TrackingStreak.make(snapshot, now: now, calendar: cal) }
             let result = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
             if !Task.isCancelled { streak = result }
+        }
+    }
+
+    private func level(_ streak: TrackingStreak) -> some View {
+        let completed = model.state.lifeGoals.filter { $0.completedAt != nil }.count
+        let xp = streak.activeWorkMinutes / 6 + streak.qualifyingDays * 20 + completed * 40
+        let progress = ProductiumLevel(xp: xp)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Level \(progress.level)", systemImage: "chart.line.uptrend.xyaxis")
+                Spacer()
+                Label(streak.current == 1 ? "1-day streak" : "\(streak.current)-day streak", systemImage: "flame")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.subheadline.weight(.semibold))
+            ProgressView(value: Double(progress.earned), total: Double(progress.required))
+            Text("\(progress.required - progress.earned) XP to Level \(progress.level + 1)")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -455,96 +500,31 @@ struct GoalsCard: View {
     }
 }
 
-// MARK: - G8 / C2: the week against your last 4
-
-struct ScoreWeekCard: View {
+struct MoodTrendCard: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
-        let days = (0..<7).reversed().compactMap { cal.date(byAdding: .day, value: -$0, to: today) }
-        // Days before you used Productium have no bar: there's no log to score.
-        let scores = days.compactMap { d in model.trackedScore(d).map { (d, $0) } }
-        let week = scores.map(\.1)
-        TitledCard("This Week") {
-            Text("Day Score").font(.subheadline).foregroundStyle(.secondary)
-            Chart(scores, id: \.0) { d, s in
-                BarMark(x: .value("Day", d, unit: .day), y: .value("Score", s.score), width: .ratio(0.6))
-                    .foregroundStyle(cal.isDate(d, inSameDayAs: today) ? Color.blue : Color.blue.opacity(0.55))
-                    .cornerRadius(3)
-            }
-            .chartYScale(domain: 0...100)
-            .chartXScale(domain: days[0]...(cal.date(byAdding: .day, value: 1, to: today) ?? today))
-            .chartYAxis {
-                AxisMarks(position: .trailing, values: [0, 50, 100]) { _ in
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 3]))
-                    AxisValueLabel()
+        let from = cal.date(byAdding: .day, value: -29, to: today) ?? today
+        let grouped = Dictionary(grouping: model.state.moods.filter { $0.at >= from }) { cal.startOfDay(for: $0.at) }
+        let days = grouped.sorted { $0.key < $1.key }
+        if !days.isEmpty {
+            TitledCard("Mood", detail: "Daily average · last 30 days") {
+                Chart(days, id: \.key) { day, ratings in
+                    let average = Double(ratings.reduce(0) { $0 + $1.mood }) / Double(ratings.count)
+                    LineMark(x: .value("Day", day), y: .value("Mood", average))
+                    PointMark(x: .value("Day", day), y: .value("Mood", average))
                 }
-            }
-            .chartXAxis {
-                AxisMarks(values: .stride(by: .day)) { _ in
-                    AxisValueLabel(format: .dateTime.weekday(.narrow), centered: true)
-                }
-            }
-            .frame(height: 140)
-            Divider()
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
-                GridRow {
-                    LabeledNumber(label: "Tracked", value: minutesLabel(week.reduce(0) { $0 + $1.wakingMinutes - $1.untrackedMinutes }))
-                    LabeledNumber(label: "Work", value: minutesLabel(week.reduce(0) { $0 + $1.workMinutes }))
-                }
-                GridRow {
-                    LabeledNumber(label: "Scrolling", value: minutesLabel(week.reduce(0) { $0 + $1.scrollingMinutes }))
-                    let due = week.reduce(0) { $0 + $1.deadlinesDue }
-                    LabeledNumber(label: "Deadlines Met", value: due == 0 ? "–" : "\(week.reduce(0) { $0 + $1.deadlinesMet })",
-                                  unit: due == 0 ? nil : "/ \(due)")
-                }
+                .foregroundStyle(Color.purple)
+                .chartYScale(domain: 1.0...5.0)
+                .chartXScale(domain: from...(cal.date(byAdding: .day, value: 1, to: today) ?? today))
+                .chartYAxis { AxisMarks(position: .leading, values: [1, 2, 3, 4, 5]) }
+                .frame(height: 150)
+                Text("1 = low mood · 5 = high mood").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
-}
-
-// MARK: - G6: mood by time of day
-
-struct MoodMapCard: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let cal = Calendar.current
-        let map = MoodMap.make(model.state.moods, since: Date().addingTimeInterval(-30 * 86400), isSchoolDay: model.isSchoolDay, calendar: cal)
-        if model.state.moods.filter({ $0.at > Date().addingTimeInterval(-30 * 86400) }).count >= 7 {
-            TitledCard("Mood by Time of Day", detail: "Last 30 days") {
-                let cells = map.cells.flatMap { wd, hs in hs.map { MoodCell(weekday: wd, hour: $0.key, mood: $0.value) } }
-                // Each cell spans its hour explicitly: with an automatic width, two cells at the same hour (any two days)
-                // make Charts divide by a zero spacing and crash.
-                // Rows in the calendar's week order, top to bottom; every cell spans its hour and its whole row.
-                let order = (0..<7).map { cal.shortWeekdaySymbols[(cal.firstWeekday - 1 + $0) % 7] }
-                let row: (Int) -> Double = { wd in Double(6 - (wd - cal.firstWeekday + 7) % 7) }
-                Chart(cells.filter { (6...23).contains($0.hour) }) { c in
-                    RectangleMark(xStart: .value("Hour", c.hour), xEnd: .value("Hour", c.hour + 1),
-                                  yStart: .value("Day", row(c.weekday) + 0.06), yEnd: .value("Day", row(c.weekday) + 0.94))
-                        .foregroundStyle(by: .value("Mood", c.mood))
-                }
-                .chartForegroundStyleScale(domain: 1.0...5.0, range: Gradient(colors: [Color.red.opacity(0.6), Color.yellow, Color.green]))
-                .chartXScale(domain: 6...24)
-                .chartYScale(domain: 0.0...7.0)
-                .chartLegend(.hidden)
-                .chartYAxis {
-                    AxisMarks(position: .leading, values: (0..<7).map { Double($0) + 0.5 }) { v in
-                        AxisValueLabel { Text(order[6 - Int(v.as(Double.self) ?? 0)]) }
-                    }
-                }
-                .frame(height: 170)
-                if let n = map.noticed { Text(n).font(.subheadline) }
-            }
-        }
-    }
-}
-
-struct MoodCell: Identifiable {
-    let weekday: Int, hour: Int, mood: Double
-    var id: Int { weekday * 100 + hour }
 }
 
 // MARK: - How you work: follow-through and good hours, learned from each finished day's log

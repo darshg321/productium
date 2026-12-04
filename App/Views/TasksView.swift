@@ -80,7 +80,7 @@ struct TaskSummaryCard: View {
 
     var body: some View {
         let s = TaskBoard.summary(items: model.state.items, plan: model.state.plan,
-                                  factor: { model.state.learned.estimateFactor(for: $0) }, now: now, calendar: model.cal)
+                                  factor: { _ in 1 }, now: now, calendar: model.cal)
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 10) {
                 stat("Open", "\(s.open)", Theme.focus)
@@ -124,9 +124,8 @@ struct TaskRow: View {
 
     var body: some View {
         let steps = model.state.items.filter { $0.parentId == item.id }
-        let factor = model.state.learned.estimateFactor(for: item.kind)
-        let left = TaskBoard.minutesLeft(item, steps: steps, factor: factor)
-        let total = max(1, Int(Double(item.estimateMinutes) * factor))
+        let left = TaskBoard.minutesLeft(item, steps: steps, factor: 1)
+        let total = max(1, item.estimateMinutes)
         let next = TaskBoard.nextSession(for: item, steps: steps, plan: model.state.plan, now: now)
         let short = (model.state.plan.shortfalls[item.id] ?? 0) > 0
         NavigationLink { TaskDetailView(itemId: item.id) } label: {

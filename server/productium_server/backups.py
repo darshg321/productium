@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -50,3 +51,23 @@ class BackupStore:
 
     def list(self, owner: str) -> list[dict]:
         return [{"at": at, "bytes": p.stat().st_size} for at, p in self._files(owner)]
+
+    def stage_proposal(self, owner: str, data: bytes) -> None:
+        directory = self._dir(owner)
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as tmp:
+            path = Path(tmp.name)
+            try:
+                tmp.write(data)
+                tmp.close()
+                path.replace(directory / "proposal.bin")
+            finally:
+                path.unlink(missing_ok=True)
+
+    def proposal(self, owner: str, after: int) -> tuple[int, bytes] | None:
+        try:
+            with (self._dir(owner) / "proposal.bin").open("rb") as file:
+                at = os.fstat(file.fileno()).st_mtime_ns // 1_000_000
+                return (at, file.read()) if at > after else None
+        except FileNotFoundError:
+            return None
