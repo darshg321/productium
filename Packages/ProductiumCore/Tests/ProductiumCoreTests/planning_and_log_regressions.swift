@@ -128,7 +128,7 @@ final class V17Tests: XCTestCase {
         state.items = [item]
         state.dayPlans[DayKeys.key(day, cal)] = [item.id: 165]
         state.planHistory[DayKeys.key(day, cal)] = []
-        XCTAssertEqual(Accountability.asked(on: day, state: state, calendar: cal)[item.id], 78)
+        XCTAssertEqual(Accountability.asked(on: day, state: state, calendar: cal)[item.id], item.estimateMinutes)
     }
 
     func testReleasedCapacityPullsNextWorkForwardWithinDailyCap() {
