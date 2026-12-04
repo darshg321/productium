@@ -10,6 +10,7 @@ public struct TrackingStreak: Hashable, Sendable {
     public private(set) var minutesTowardFreeze = 0
     public private(set) var qualifyingDays = 0
     public private(set) var activeWorkMinutes = 0
+    public private(set) var skillMinutes: [WorkSkill: Int] = [:]
 
     public struct Day: Hashable, Identifiable, Sendable {
         public var id: DayKey
@@ -52,12 +53,13 @@ public struct TrackingStreak: Hashable, Sendable {
         let monthStart = cal.dateInterval(of: .month, for: now)?.start ?? today
         let tree = state.categories
         let recentStart = cal.date(byAdding: .day, value: -30, to: today) ?? today
+        let kinds = state.items.reduce(into: [UUID: TaskKind]()) { $0[$1.id] = $1.kind }
         let series = state.entries.filter { $0.repeats != nil }
         let timeline = state.entries.filter { $0.repeats == nil && !$0.isRunning }.sorted { $0.start < $1.start }
         var index = 0
         var active: [Entry] = []
         var result = Self()
-        while day < today && !Task.isCancelled {
+        while day <= today && !Task.isCancelled {
             let range = Days.dayInterval(day, cal)
             let from = day.addingTimeInterval(-16 * 3600)
             let to = range.end.addingTimeInterval(16 * 3600)
@@ -76,7 +78,13 @@ public struct TrackingStreak: Hashable, Sendable {
                     && (entry.source == .you || entry.mark == .confirmed)
                     && (entry.taskId != nil || tree.isUnder(entry.category, CategoryTree.work)) {
                     work += slice.minutes
+                    let skill = WorkSkill(category: entry.category, kind: entry.taskId.flatMap { kinds[$0] }, tree: tree)
+                    result.skillMinutes[skill, default: 0] += slice.minutes
                 }
+            }
+            if day == today {
+                result.activeWorkMinutes += work
+                break
             }
             let previous = result.current
             result.record(waking: waking, tracked: tracked, activeWork: work, inCurrentMonth: day >= monthStart)

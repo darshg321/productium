@@ -689,6 +689,8 @@ mood repair (Sirois & Pychyl 2013), so respond with easier entry, not pressure. 
 - Life goals (schema 13) are distinct from recurring tracking targets. Setup and Settings let you create life
   goals and milestones; Task Detail links tasks to either. The old tracking targets and task history are preserved.
   Today and Review show cumulative level progress and the tracking streak in place of the daily grade.
+  Review shows separate skills for studying, projects, practice and other work. Setup reopens once per release
+  for existing users, with an optional Life Goals step that never creates goals on its own.
 - Schedule uses finger-driven day paging, a category wheel for logging gaps, and five-minute drag handles for
   moving upcoming task sessions within their day. Equal-time matching Planned/Happened blocks share one block.
   The planner uses entered estimates, not learned estimate multipliers, with a final pass for smaller usable gaps

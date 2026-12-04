@@ -24,15 +24,16 @@ final class AppModel {
     var leavingGroup: String?
     /// Dev test runner: the card id a screen should scroll to (`scroll <card>`).
     var scrollTarget: String?
-    /// Bumped when an update brings setup steps (v1.7.4: open / close automations per kind of app): onboarding shows
-    /// just those once.
-    static let setupVersion = 4
+    static let setupVersion = 5
     var setupDone = LocalStore.defaults.integer(forKey: "setup.version")
-    var needsSetup: Bool { setupDone < Self.setupVersion }
+    var setupRelease = LocalStore.defaults.string(forKey: "setup.release")
+    var needsSetup: Bool { setupDone < Self.setupVersion || setupRelease != UpdateChecker.installed }
 
     func finishSetup() {
         setupDone = Self.setupVersion
-        LocalStore.defaults.set(Self.setupVersion, forKey: "setup.version")
+        setupRelease = UpdateChecker.installed
+        LocalStore.defaults.set(setupDone, forKey: "setup.version")
+        LocalStore.defaults.set(setupRelease, forKey: "setup.release")
     }
 
     /// v1.6 F1: iOS said no to notifications (checked at launch and in front).

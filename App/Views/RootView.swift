@@ -81,7 +81,11 @@ struct RootView: View {
         showPause = false
         if link.hasPrefix("productium://week") || link.hasPrefix("productium://schedule") { tab = 1 }
         else if link.hasPrefix("productium://tasks") { tab = 2 }
-        else if link.hasPrefix("productium://review") { tab = 3; showSettings = false }
+        else if link.hasPrefix("productium://review") {
+            tab = 3
+            showSettings = false
+            if link.hasSuffix("/skills") { model.scrollTarget = "skills" }
+        }
         else if link.hasPrefix("productium://settings") { tab = 3; showSettings = true }
         else if link.hasPrefix("productium://group") { tab = 5 }
         else if link.hasPrefix("productium://gap") { tab = 0; showPause = true }

@@ -2,10 +2,6 @@ import SwiftUI
 import Charts
 import ProductiumCore
 
-// v1.3 Review: one page to look at every day. Your Week (the recap, any time) on top, then today, the numbers at a
-// glance (tomorrow's plan included), this week against your last 4, where the time went, screen time per app, goals,
-// how you work, mood, Life Metrics, pinned charts and the Weekly Note. No drilling in to see a stat.
-
 struct ReviewView: View {
     @Environment(AppModel.self) private var model
     @Binding var showSettings: Bool
@@ -20,12 +16,8 @@ struct ReviewView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
-                        RecapBanner().id("recap")
+                        TrackingStreakCard().id("skills")
                         TodaySummaryCard(day: $day).id("today")
-                        GlanceGrid(day: day).id("stats")
-                        TrackingStreakCard()
-                        ScreenTimeCard().id("screen")
-                        GoalsCard().id("goals")
                         VStack(alignment: .leading, spacing: 12) {
                             SectionHeader("Over Time")
                             Picker("Period", selection: $period) {
@@ -37,6 +29,10 @@ struct ReviewView: View {
                         }
                         .id("time")
                         WhereTimeWentCard(period: period)
+                        GlanceGrid(day: day).id("stats")
+                        ScreenTimeCard().id("screen")
+                        GoalsCard().id("goals")
+                        RecapBanner().id("recap")
                         MetricsSection(period: period).id("metrics")
                         MoodTrendCard().id("mood")
                         HowYouWorkCard().id("work")
@@ -215,15 +211,8 @@ struct WhereTimeWentCard: View {
             }
             let categories = ring.categories.filter { $0.minutes > 0 }.sorted { $0.minutes > $1.minutes }
             if !categories.isEmpty {
-                Chart(categories) { category in
-                    BarMark(x: .value("Minutes", category.minutes), y: .value("Time", "Total"))
-                        .foregroundStyle(Theme.color(category: category.id, tree: model.state.categories))
-                }
-                .chartXAxis(.hidden)
-                .chartYAxis(.hidden)
-                .frame(height: 12)
-                .clipShape(Capsule())
-                .accessibilityHidden(true)
+                TimeUseChart(period: period, range: range, now: now)
+                Divider()
                 ForEach(categories) { category in
                     Button { drill = category.id } label: {
                         HStack(spacing: 10) {
@@ -262,12 +251,25 @@ struct TrackingStreakCard: View {
         Group {
             if let streak {
                 if compact {
-                    Card { level(streak) }
+                    Card {
+                        level(streak)
+                        Button("View Skills in Review", systemImage: "chart.bar.xaxis") {
+                            model.deepLink = "productium://review/skills"
+                        }
+                        .font(.caption.weight(.medium)).buttonStyle(.borderless)
+                    }
                 } else {
                     TitledCard("Progress", detail: "Work, tracked days and goals") {
                         level(streak)
                         Text("Earn 1 XP per 6 minutes of active work, 20 XP for a tracked day, and 40 XP for a completed life goal or milestone.")
                             .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if let streak, !compact {
+                TitledCard("Skills", detail: "Levels from tracked work · 1 XP per 6 minutes") {
+                    ForEach(WorkSkill.allCases, id: \.self) { skill in
+                        skillRow(skill, minutes: streak.skillMinutes[skill, default: 0])
                     }
                 }
             }
@@ -296,6 +298,21 @@ struct TrackingStreakCard: View {
             let result = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
             if !Task.isCancelled { streak = result }
         }
+    }
+
+    private func skillRow(_ skill: WorkSkill, minutes: Int) -> some View {
+        let progress = ProductiumLevel(xp: minutes / 6)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(skill.rawValue).font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("Level \(progress.level)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            ProgressView(value: Double(progress.earned), total: Double(progress.required))
+            Text("\(minutesLabel(minutes)) tracked · \(progress.required - progress.earned) XP to next level")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func level(_ streak: TrackingStreak) -> some View {
