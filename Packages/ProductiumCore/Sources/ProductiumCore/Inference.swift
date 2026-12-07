@@ -388,7 +388,7 @@ public enum InferenceEngine {
                                 now: x.now, book: x.dayRules, calendar: cal)
             .filter { x.tree.isUnder($0.category, CategoryTree.sleep) && $0.end > from && $0.source != .health }
             .max { $0.minutes < $1.minutes }
-        guard let n = night, abs(n.end.timeIntervalSince(first.0)) >= 5 * 60 else { return [] }
+        guard let n = night, first.0 > n.start, abs(n.end.timeIntervalSince(first.0)) >= 5 * 60 else { return [] }
         let conf = candidates.filter { abs($0.0.timeIntervalSince(first.0)) < 15 * 60 }.map(\.2).max() ?? first.2
         let op: BoxOp = n.source == .plan
             ? BoxOp(.entry, .add, BoxFields(title: "Sleep", start: stamp(n.start, cal), end: stamp(first.0, cal), category: CategoryTree.sleep))
