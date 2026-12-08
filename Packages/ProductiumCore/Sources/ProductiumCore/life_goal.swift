@@ -11,4 +11,10 @@ public struct LifeGoal: Codable, Identifiable, Hashable, Sendable {
         self.title = title
         self.parentId = parentId
     }
+
+    /// Each goal's top-level goal (a milestone's parent, a goal itself).
+    public static func roots(_ goals: [LifeGoal]) -> [UUID: UUID] {
+        let ids = Set(goals.map(\.id))
+        return goals.reduce(into: [:]) { m, g in m[g.id] = g.parentId.flatMap { ids.contains($0) ? $0 : nil } ?? g.id }
+    }
 }

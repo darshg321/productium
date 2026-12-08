@@ -137,7 +137,8 @@ extension AppModel {
                 backupProposal = proposal
             }
         } catch {
-            log(.storage, "backup_proposal_failed", level: .warn)
+            let offline = (error as? URLError).map { [.notConnectedToInternet, .networkConnectionLost, .timedOut].contains($0.code) } ?? false
+            log(.storage, "backup_proposal_failed", level: offline ? .info : .warn, ["error": "\(error)"])
         }
     }
 

@@ -52,6 +52,23 @@ final class PlaceBookTests: XCTestCase {
         XCTAssertTrue(book.places.isEmpty)
     }
 
+    func testSameNamedPlacesNearbyMergeIntoYours() {
+        var book = PlaceBook()
+        var mall = Place(name: "Erin Mills Town Centre", latitude: gym.0, longitude: gym.1, named: .map, createdAt: Fx.mon(8))
+        mall.visits = 4
+        var yours = Place(name: "erin mills town centre", latitude: gym.0 + 0.002, longitude: gym.1, named: .you, createdAt: Fx.mon(9))
+        yours.visits = 2
+        let far = Place(name: "Erin Mills Town Centre", latitude: gym.0 + 0.1, longitude: gym.1, named: .map, createdAt: Fx.mon(9))
+        let unnamed = [Place(latitude: home.0, longitude: home.1, createdAt: Fx.mon(8)), Place(latitude: home.0, longitude: home.1 + 0.001, createdAt: Fx.mon(8))]
+        book.places = [mall, yours, far] + unnamed
+        var es = [Entry(title: "Shopping", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.other, placeId: mall.id, source: .you)]
+        XCTAssertEqual(book.mergeSameNames(entries: &es), [mall.id])
+        XCTAssertEqual(es[0].placeId, yours.id, "the one you named keeps its id")
+        XCTAssertEqual(book.places.first { $0.id == yours.id }?.visits, 6)
+        XCTAssertEqual(book.places.count, 4, "11 km away and unnamed places stay apart")
+        XCTAssertEqual(book.mergeSameNames(entries: &es), [])
+    }
+
     func testTraceKeepsOnePointPerFiveMinutesAnd180Days() {
         var t = LocationTrace()
         XCTAssertTrue(t.add(TracePoint(at: Fx.mon(8), latitude: 1, longitude: 1, accuracy: 20)))

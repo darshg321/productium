@@ -10,7 +10,12 @@ public struct TrackingStreak: Hashable, Sendable {
     public private(set) var minutesTowardFreeze = 0
     public private(set) var qualifyingDays = 0
     public private(set) var activeWorkMinutes = 0
-    public private(set) var skillMinutes: [WorkSkill: Int] = [:]
+    /// Tracked minutes toward each top-level life goal: its linked tasks, its milestones' tasks and its targets' categories.
+    public private(set) var goalMinutes: [UUID: Int] = [:]
+    /// Goal time that isn't work (exercise toward a fitness goal), so it still earns XP.
+    public private(set) var goalOnlyMinutes = 0
+    /// Finished days (and weeks) a target was met.
+    public private(set) var targetsMet = 0
 
     public struct Day: Hashable, Identifiable, Sendable {
         public var id: DayKey
@@ -53,7 +58,14 @@ public struct TrackingStreak: Hashable, Sendable {
         let monthStart = cal.dateInterval(of: .month, for: now)?.start ?? today
         let tree = state.categories
         let recentStart = cal.date(byAdding: .day, value: -30, to: today) ?? today
-        let kinds = state.items.reduce(into: [UUID: TaskKind]()) { $0[$1.id] = $1.kind }
+        let rootGoal = LifeGoal.roots(state.lifeGoals)
+        let taskGoal = state.items.reduce(into: [UUID: UUID]()) { m, item in
+            if let g = item.lifeGoalId.flatMap({ rootGoal[$0] }) { m[item.id] = g }
+        }
+        let targets = state.goals.filter { $0.active && $0.measure != .trackingGaps }
+        let linked = targets.compactMap { g in g.lifeGoalId.flatMap { rootGoal[$0] }.map { (g, $0) } }
+        var weekValues: [UUID: Int] = [:]
+        var fullWeek: Date?
         let series = state.entries.filter { $0.repeats != nil }
         let timeline = state.entries.filter { $0.repeats == nil && !$0.isRunning }.sorted { $0.start < $1.start }
         var index = 0
@@ -73,14 +85,14 @@ public struct TrackingStreak: Hashable, Sendable {
             for slice in slices where !tree.isUnder(slice.category, CategoryTree.sleep) {
                 waking += slice.minutes
                 if !TimeLog.countsAsUntracked(slice) { tracked += slice.minutes }
-                guard let entry = slice.entry else { continue }
-                if !entry.assumed && !TimeLog.isFixed(entry, tree: tree) && !tree.isUnder(entry.category, CategoryTree.school)
-                    && (entry.source == .you || entry.mark == .confirmed)
-                    && (entry.taskId != nil || tree.isUnder(entry.category, CategoryTree.work)) {
-                    work += slice.minutes
-                    let skill = WorkSkill(category: entry.category, kind: entry.taskId.flatMap { kinds[$0] }, tree: tree)
-                    result.skillMinutes[skill, default: 0] += slice.minutes
-                }
+                guard let entry = slice.entry, !entry.assumed, entry.source == .you || entry.mark == .confirmed else { continue }
+                let isWork = !TimeLog.isFixed(entry, tree: tree) && !tree.isUnder(entry.category, CategoryTree.school)
+                    && (entry.taskId != nil || tree.isUnder(entry.category, CategoryTree.work))
+                if isWork { work += slice.minutes }
+                var hit = Set(entry.taskId.flatMap { taskGoal[$0] }.map { [$0] } ?? [])
+                for (target, root) in linked where target.counts(entry.category, tree: tree) { hit.insert(root) }
+                for root in hit { result.goalMinutes[root, default: 0] += slice.minutes }
+                if !hit.isEmpty && !isWork { result.goalOnlyMinutes += slice.minutes }
             }
             if day == today {
                 result.activeWorkMinutes += work
@@ -88,6 +100,24 @@ public struct TrackingStreak: Hashable, Sendable {
             }
             let previous = result.current
             result.record(waking: waking, tracked: tracked, activeWork: work, inCurrentMonth: day >= monthStart)
+            let qualified = result.current > previous
+            let dayWeek = cal.dateInterval(of: .weekOfYear, for: day)?.start
+            if day == dayWeek {
+                fullWeek = dayWeek
+                weekValues = [:]
+            }
+            for target in targets where cal.startOfDay(for: target.createdAt) <= day {
+                let value = target.value(slices, items: state.items, tree: tree, in: range)
+                if target.period == .day {
+                    if target.isMet(value) && (target.direction == .atLeast || qualified) { result.targetsMet += 1 }
+                } else {
+                    weekValues[target.id, default: 0] += value
+                }
+            }
+            if cal.dateInterval(of: .weekOfYear, for: range.end)?.start != dayWeek, fullWeek == dayWeek {
+                result.targetsMet += targets.filter { $0.period == .week && weekValues[$0.id].map($0.isMet) == true }.count
+                fullWeek = nil
+            }
             if day >= recentStart {
                 let qualifies = waking > 0 && tracked * 5 >= waking * 4
                 result.recent.append(Day(id: DayKeys.key(day, cal), untracked: waking - tracked,

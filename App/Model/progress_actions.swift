@@ -34,11 +34,11 @@ extension AppModel {
         LocalStore.defaults.set(p.current, forKey: "progress.streak")
         guard state.rewardSettings.level != .off else { return }
         if seenLevel > 0 && level > seenLevel {
-            rewardMoment = RewardMoment(kind: .milestone, intensity: .big, title: "Level \(level)",
-                                        detail: "\(progress.required - progress.earned) XP to Level \(level + 1)", at: Date())
+            present(RewardMoment(kind: .milestone, intensity: .big, title: "Level \(level)",
+                                 detail: "\(progress.required - progress.earned) XP to Level \(level + 1)", at: Date()))
         } else if p.current > seenStreak && p.current > 0 && p.current % 7 == 0 {
-            rewardMoment = RewardMoment(kind: .milestone, intensity: .medium, title: "\(p.current)-day streak",
-                                        detail: "\(p.longest == p.current ? "Your longest yet" : "Longest: \(p.longest) days")", at: Date())
+            present(RewardMoment(kind: .milestone, intensity: .medium, title: "\(p.current)-day streak",
+                                 detail: "\(p.longest == p.current ? "Your longest yet" : "Longest: \(p.longest) days")", at: Date()))
         }
     }
 }

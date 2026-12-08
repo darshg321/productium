@@ -119,7 +119,7 @@ struct OnboardingView: View {
         case .welcome: welcome
         case .claude: claude
         case .week: week
-        case .lifeGoals: LifeGoalsEditor()
+        case .lifeGoals: GoalsEditor()
         case .activities: activities
         case .sleep: sleep
         case .permissions: permissions

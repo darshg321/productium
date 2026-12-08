@@ -74,6 +74,11 @@ final class NowActivityTests: XCTestCase {
         let s = NowActivity.make(input(Fx.mon(16, 40), entries: es, question: question))!
         XCTAssertEqual(s.card.kind, .question)
         XCTAssertEqual(s.card.buttons.map(\.action), ["answer:walk@t:Yes, a walk", "answer:walk@t:No"])
+        var yesOnly = question
+        yesOnly.answers = ["Yes", "Something else"]
+        XCTAssertEqual(NowActivity.make(input(Fx.mon(16, 40), entries: es, question: yesOnly))!.card.buttons.map(\.label), ["Yes", "No"],
+                       "never a lone Yes")
+        XCTAssertTrue(InferenceAnswers.ops(for: "No", yesOnly, calendar: cal).isEmpty)
     }
 
     func testUntrackedAsksWithTheTopTiles() {

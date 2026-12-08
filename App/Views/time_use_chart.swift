@@ -21,7 +21,8 @@ struct TimeUseChart: View {
         Chart(chartBars) { bar in
             BarMark(x: .value("Time", bar.start, unit: unit), y: .value("Minutes", bar.minutes), stacking: .standard)
                 .foregroundStyle(selected == nil || selected == bar.start ? bar.band.color : Color(.systemGray4))
-                .clipShape(UnevenRoundedRectangle(topLeadingRadius: bar.isTop ? 4 : 0, topTrailingRadius: bar.isTop ? 4 : 0,
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: bar.isTop ? 8 : 0, bottomLeadingRadius: bar.isBottom ? 3 : 0,
+                                                  bottomTrailingRadius: bar.isBottom ? 3 : 0, topTrailingRadius: bar.isTop ? 8 : 0,
                                                   style: .continuous))
         }
         .chartXScale(domain: range.start...range.end)
@@ -34,7 +35,9 @@ struct TimeUseChart: View {
                               let date = proxy.value(atX: location.x - geo[frame].origin.x, as: Date.self),
                               let bucket = model.cal.dateInterval(of: unit, for: date)?.start,
                               chartBars.contains(where: { $0.start == bucket }) else { selected = nil; return }
-                        withAnimation(.snappy) { selected = selected == bucket ? nil : bucket }
+                        var instant = Transaction()
+                        instant.disablesAnimations = true
+                        withTransaction(instant) { selected = selected == bucket ? nil : bucket }
                     }
             }
         }
@@ -94,6 +97,7 @@ struct TimeUseChart: View {
             return stack.enumerated().map { i, bar in
                 var bar = bar
                 bar.isTop = i == stack.count - 1
+                bar.isBottom = i == 0
                 return bar
             }
         }
@@ -104,6 +108,7 @@ struct TimeUseChart: View {
         let band: Band
         let minutes: Int
         var isTop = false
+        var isBottom = false
         var id: String { "\(start.timeIntervalSinceReferenceDate)|\(band.rawValue)" }
     }
 

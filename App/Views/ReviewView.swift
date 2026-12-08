@@ -249,6 +249,8 @@ struct WhereTimeWentCard: View {
                             Text(category.name)
                             Spacer()
                             Text(minutesLabel(category.minutes)).monospacedDigit().foregroundStyle(.secondary)
+                            Text(share(category.minutes, of: ring.trackedMinutes + ring.untrackedMinutes))
+                                .monospacedDigit().foregroundStyle(.tertiary).frame(minWidth: 38, alignment: .trailing)
                         }
                     }
                     .buttonStyle(.plain)
@@ -259,6 +261,12 @@ struct WhereTimeWentCard: View {
             DrillSheet(id: d.id, range: shown, title: period.rawValue.capitalized)
         }
         .onChange(of: period) { selected = nil }
+    }
+
+    private func share(_ minutes: Int, of total: Int) -> String {
+        guard total > 0 else { return "" }
+        let percent = Double(minutes) * 100 / Double(total)
+        return percent < 1 ? "<1%" : "\(Int(percent.rounded()))%"
     }
 
     private func range(_ now: Date, _ cal: Calendar) -> DateInterval {
@@ -430,6 +438,9 @@ struct GoalsCard: View {
                                                   items: model.state.items, now: Date(), book: model.state.dayRules, calendar: cal)
                             Text("\(n) of \(week.count) days").font(.subheadline).foregroundStyle(.secondary)
                         }
+                    }
+                    if let goal = g.lifeGoalId.flatMap({ id in model.state.lifeGoals.first { $0.id == id } }) {
+                        Label(goal.title, systemImage: "flag").font(.caption).foregroundStyle(.secondary)
                     }
                     if g.measure != .trackingGaps {
                         ProgressView(value: p.fraction).tint(g.direction == .atMost ? (p.met ? .green : .orange) : (p.met ? .green : .blue))

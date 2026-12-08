@@ -37,7 +37,17 @@ extension AppModel {
            }) {
             mergePlace(p.id, into: same.id)
         }
+        mergeSameNamedPlaces()
         save()
+    }
+
+    /// Places with the same name close together are one place (time there moves with it).
+    func mergeSameNamedPlaces() {
+        var es = state.entries
+        let gone = state.placeBook.mergeSameNames(entries: &es)
+        guard !gone.isEmpty else { return }
+        state.entries = es
+        log(.sensor, "places_merged", ["count": "\(gone.count)"])
     }
 
     private static var lookingUp = false
@@ -110,7 +120,11 @@ extension AppModel {
         save()
     }
 
-    func renamePlace(_ id: UUID, _ name: String) { state.placeBook.name(id, name); save() }
+    func renamePlace(_ id: UUID, _ name: String) {
+        state.placeBook.name(id, name)
+        mergeSameNamedPlaces()
+        save()
+    }
 
     /// H2: two places that are the same spot become one (the first keeps its name; time there moves with it).
     func mergePlace(_ gone: UUID, into keep: UUID) {

@@ -27,6 +27,18 @@ final class MigrationTests: XCTestCase {
         XCTAssertEqual(restored.items.first?.lifeGoalId, milestone.id)
     }
 
+    func testTargetsKeepTheirLifeGoal() throws {
+        var state = try decoder().decode(AppState.self, from: Self.fixture())
+        XCTAssertTrue(state.goals.allSatisfy { $0.lifeGoalId == nil }, "schema 13 targets are everyday targets")
+        let goal = LifeGoal(title: "Get fit")
+        state.lifeGoals = [goal]
+        var target = Goal(title: "Exercise", measure: .category(CategoryTree.free), period: .week, target: 180, createdAt: Fx.mon(8))
+        target.lifeGoalId = goal.id
+        state.goals.append(target)
+        let restored = try decoder().decode(AppState.self, from: encoder().encode(state))
+        XCTAssertEqual(restored.goals.last?.lifeGoalId, goal.id)
+    }
+
     /// `WRITE_FIXTURE=<path> swift test --filter MigrationTests/testWriteFixture` saves a new fixture (only at a schema bump).
     func testWriteFixture() throws {
         guard let path = ProcessInfo.processInfo.environment["WRITE_FIXTURE"] else { return }

@@ -440,7 +440,7 @@ public enum InferenceAnswers {
         let a = answer.lowercased()
         switch i.kind {
         case .contradiction:
-            if a.contains("something") { return [] }
+            if a.contains("something") || a == "no" { return [] }
             var ops = i.proposal
             if a.contains("sick") {
                 ops.append(BoxOp(.entry, .add, BoxFields(title: "Sick", start: QuickParse.stamp(i.interval.start, cal),

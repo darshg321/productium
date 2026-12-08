@@ -39,11 +39,11 @@ struct SettingsView: View {
             }
 
             Section {
-                row("Life Goals", "flag", .blue, "\(model.state.lifeGoals.filter { $0.parentId == nil }.count)") {
-                    ScrollView { LifeGoalsEditor().padding(16) }
-                        .navigationTitle("Life Goals")
+                row("Goals", "flag", .blue, "\(model.state.lifeGoals.filter { $0.parentId == nil }.count)") {
+                    ScrollView { GoalsEditor().padding(16) }
+                        .background(Theme.background)
+                        .navigationTitle("Goals")
                 }
-                row("Tracking Targets", "target", .orange, "\(model.goalsAll.count)") { GoalsSettings() }
                 row("Categories", "square.grid.2x2.fill", .blue, "\(model.state.categories.nodes.count)") { CategoriesSettings() }
                 row("Celebrations", "party.popper.fill", .pink, model.state.rewardSettings.level.title) { CelebrationSettings() }
             }
