@@ -1,22 +1,3 @@
-public enum WorkSkill: String, CaseIterable, Hashable, Sendable {
-    case studying = "Studying"
-    case projects = "Projects"
-    case practice = "Practice"
-    case otherWork = "Other Work"
-
-    init(category: CategoryID, kind: TaskKind?, tree: CategoryTree) {
-        switch kind {
-        case .project, .essay, .application: self = .projects
-        case .practice: self = .practice
-        case .assignment, .quiz, .test, .reading: self = .studying
-        default:
-            if tree.isUnder(category, CategoryTree.studying) { self = .studying }
-            else if tree.isUnder(category, CategoryTree.extracurricular) { self = .practice }
-            else { self = .otherWork }
-        }
-    }
-}
-
 public struct ProductiumLevel: Equatable, Sendable {
     public let level: Int
     public let earned: Int
@@ -41,12 +22,16 @@ extension TrackingStreak {
     public static let minutesPerXP = 6
     public static let xpPerTrackedDay = 20
     public static let xpPerGoal = 40
+    public static let xpPerTarget = 10
 
     public func xp(goalsCompleted: Int) -> Int {
-        activeWorkMinutes / Self.minutesPerXP + qualifyingDays * Self.xpPerTrackedDay + goalsCompleted * Self.xpPerGoal
+        (activeWorkMinutes + goalOnlyMinutes) / Self.minutesPerXP + qualifyingDays * Self.xpPerTrackedDay
+            + goalsCompleted * Self.xpPerGoal + targetsMet * Self.xpPerTarget
     }
 
-    public func skillLevel(_ skill: WorkSkill) -> ProductiumLevel {
-        ProductiumLevel(xp: skillMinutes[skill, default: 0] / Self.minutesPerXP)
+    /// A top-level life goal as a skill: its tracked time, plus the goal and its milestones completed.
+    public func skillLevel(_ goal: LifeGoal, in goals: [LifeGoal]) -> ProductiumLevel {
+        let done = goals.filter { ($0.id == goal.id || $0.parentId == goal.id) && $0.completedAt != nil }.count
+        return ProductiumLevel(xp: goalMinutes[goal.id, default: 0] / Self.minutesPerXP + done * Self.xpPerGoal)
     }
 }

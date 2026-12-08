@@ -26,6 +26,8 @@ public struct Goal: Codable, Hashable, Identifiable, Sendable {
     public var origin: Origin
     public var createdAt: Date
     public var active: Bool
+    /// The life goal this target works toward (nil: an everyday target).
+    public var lifeGoalId: UUID?
 
     public init(id: UUID = UUID(), title: String, measure: Measure, period: Period, target: Int, direction: Direction = .atLeast,
                 origin: Origin = .you, createdAt: Date, active: Bool = true) {
@@ -50,6 +52,28 @@ public struct Goal: Codable, Hashable, Identifiable, Sendable {
     }
 
     public var ref: String { "g" + Ref.short(id.uuidString) }
+
+    /// Time in this category counts toward the target.
+    public func counts(_ category: CategoryID, tree: CategoryTree) -> Bool {
+        switch measure {
+        case .category(let c): return tree.isUnder(category, c)
+        case .group(let g): return tree.group(category) == g
+        case .tasksDone, .trackingGaps: return false
+        }
+    }
+
+    /// The target's value from a period's log: minutes, or tasks finished in it.
+    public func value(_ slices: [LogSlice], items: [WorkItem], tree: CategoryTree, in range: DateInterval) -> Int {
+        switch measure {
+        case .trackingGaps: return Goals.gaps(slices).count
+        case .tasksDone: return items.filter { $0.isDone && ($0.doneAt.map { range.contains($0) } ?? false) }.count
+        case .category, .group:
+            return slices.reduce(0) { sum, slice in sum + (slice.entry.map { counts($0.category, tree: tree) } == true ? slice.minutes : 0) }
+        }
+    }
+
+    /// An at-least target with something to reach, or an at-most one kept.
+    public func isMet(_ value: Int) -> Bool { direction == .atLeast ? target > 0 && value >= target : value <= target }
 }
 
 public struct GoalProgress: Hashable, Sendable {
@@ -101,19 +125,8 @@ public enum Goals {
                                 book: DayRuleBook = DayRuleBook(), calendar cal: Calendar, at day: Date? = nil) -> GoalProgress {
         let r = range(g.period, now: day ?? now, calendar: cal)
         let over = now >= r.end
-        let value: Int
-        switch g.measure {
-        case .trackingGaps:
-            value = gaps(TimeLog.past(entries, in: r, now: now, book: book, calendar: cal)).count
-        case .tasksDone:
-            value = items.filter { $0.isDone && ($0.doneAt.map { r.contains($0) } ?? false) }.count
-        case .category(let c):
-            value = TimeLog.past(entries, in: r, now: now, book: book, calendar: cal)
-                .filter { $0.entry.map { tree.isUnder($0.category, c) } ?? false }.reduce(0) { $0 + $1.minutes }
-        case .group(let grp):
-            value = TimeLog.past(entries, in: r, now: now, book: book, calendar: cal)
-                .filter { $0.entry.map { tree.group($0.category) == grp } ?? false }.reduce(0) { $0 + $1.minutes }
-        }
+        let slices = g.measure == .tasksDone ? [] : TimeLog.past(entries, in: r, now: now, book: book, calendar: cal)
+        let value = g.value(slices, items: items, tree: tree, in: r)
         let met = g.direction == .atLeast ? value >= g.target : value <= g.target
         let fraction = g.target == 0 ? (met ? 1 : 0) : min(1, Double(value) / Double(g.target))
         return GoalProgress(goal: g, value: value, range: r, met: met, periodOver: over, fraction: fraction)

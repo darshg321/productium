@@ -51,8 +51,11 @@ enum RunningActivity {
             LocalStore.defaults.set(Date().timeIntervalSince1970, forKey: startedKey)
             AppModel.shared.log(.notification, "live_activity_started", ["kind": now.card.kind.rawValue])
         } catch {
-            AppModel.shared.log(.notification, "live_activity_failed", level: .error, ["error": "\(error)", "foreground": "\(foreground)"])
-            if retryVisibility, visibilityRetry == nil, case .visibility? = error as? ActivityAuthorizationError {
+            var retrying = false
+            if retryVisibility, visibilityRetry == nil, case .visibility? = error as? ActivityAuthorizationError { retrying = true }
+            AppModel.shared.log(.notification, "live_activity_failed", level: retrying ? .debug : .error,
+                                ["error": "\(error)", "foreground": "\(foreground)", "retrying": "\(retrying)"])
+            if retrying {
                 visibilityRetry = Task {
                     defer { visibilityRetry = nil }
                     try? await Task.sleep(for: .milliseconds(250))

@@ -131,6 +131,7 @@ extension AppModel {
                                          home: state.places.first { $0.id == "home" }, tree: state.categories, calendar: cal)
         Task { await fillAddresses() }
         let named = state.placeBook.nameFromEntries(state.entries, tree: state.categories)
+        mergeSameNamedPlaces()
         let expired = state.taskHistory.expire(state.items, entries: state.entries, now: now, calendar: cal)
         log(.log, "rebuild", level: .debug,
             ["scroll": "\(scrolled.count)", "placed": "\(placed)", "named": "\(named.count)", "expired": "\(expired.count)"])

@@ -96,45 +96,6 @@ struct TaxonomyRunsView: View {
     }
 }
 
-// MARK: - I: Settings → Goals
-
-struct GoalsSettings: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(model.goalsAll) { g in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(model.progress(g).line)
-                        Text(g.origin == .builtIn ? "Built in" : g.origin == .ai ? "Suggested by Productium (it may move it ±10%)" : "Yours")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    .swipeActions {
-                        if g.origin != .builtIn { Button("Remove", role: .destructive) { model.removeGoal(g.id) } }
-                    }
-                }
-            } footer: {
-                Text("Add or change one in the box: “my goal is 10 hours of studying a week”, “scrolling under an hour a day”, “finish 3 tasks a day”.")
-            }
-            let s = model.suggestedGoals
-            if !s.isEmpty {
-                Section("Suggested") {
-                    ForEach(s) { g in
-                        HStack {
-                            Text("\(g.title) \(g.direction == .atMost ? "under" : "at least") \(durationLabel(g.target)) a \(g.period.rawValue)")
-                            Spacer()
-                            Button("Add") { model.addGoal(g) }.buttonStyle(.bordered)
-                        }
-                    }
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .navigationTitle("Goals")
-    }
-}
-
 // MARK: - v1.3 G: Settings → Places (from Review's Where; the Privacy screen is gone)
 
 struct PlacesSettings: View {

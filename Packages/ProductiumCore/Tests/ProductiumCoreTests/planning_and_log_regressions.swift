@@ -170,22 +170,37 @@ final class V17Tests: XCTestCase {
         XCTAssertFalse(state.quickStarts.live.contains { $0.id == button.id })
     }
 
-    func testSkillsAccrueTodayWithoutClosingTheStreak() {
+    func testGoalSkillsAccrueTodayWithoutClosingTheStreak() {
         let now = Fx.mon(12)
-        let project = WorkItem(title: "Project", kind: .project, due: Fx.mon(22), estimateMinutes: 60)
+        let uni = LifeGoal(title: "Get into university")
+        let essays = LifeGoal(title: "Essays", parentId: uni.id)
+        let fit = LifeGoal(title: "Get fit")
+        var project = WorkItem(title: "Project", kind: .project, due: Fx.mon(22), estimateMinutes: 60)
+        project.lifeGoalId = essays.id
+        var free = Goal(title: "Free", measure: .category(CategoryTree.free), period: .day, target: 30, createdAt: Fx.mon(0))
+        free.lifeGoalId = fit.id
         var state = AppState()
+        state.lifeGoals = [uni, essays, fit]
+        state.goals = [free]
         state.items = [project]
         state.entries = [
             Entry(title: "Studying", start: Fx.mon(8), end: Fx.mon(9), category: CategoryTree.studying,
                   source: .you, createdAt: Fx.mon(9)),
             Entry(title: "Project", start: Fx.mon(10), end: Fx.mon(10, 30), category: CategoryTree.work, taskId: project.id,
                   source: .you, createdAt: Fx.mon(10, 30)),
+            Entry(title: "Run", start: Fx.mon(9), end: Fx.mon(9, 45), category: CategoryTree.free, source: .you, createdAt: Fx.mon(9, 45)),
             Entry(title: "Class", start: Fx.mon(11), end: Fx.mon(11, 30), category: CategoryTree.school, source: .calendar),
         ]
         let progress = TrackingStreak.make(state, now: now, calendar: cal)
-        XCTAssertEqual(progress.skillMinutes, [.studying: 60, .projects: 30])
+        XCTAssertEqual(progress.goalMinutes, [uni.id: 30, fit.id: 45], "a milestone's task counts toward its goal")
+        XCTAssertEqual(progress.goalOnlyMinutes, 45)
         XCTAssertEqual(progress.activeWorkMinutes, 90)
         XCTAssertEqual(progress.qualifyingDays, 0)
+        XCTAssertEqual(progress.xp(goalsCompleted: 0), 135 / TrackingStreak.minutesPerXP)
+        XCTAssertEqual(progress.skillLevel(fit, in: state.lifeGoals).earned, 45 / TrackingStreak.minutesPerXP)
+        state.lifeGoals[1].completedAt = now
+        XCTAssertEqual(progress.skillLevel(uni, in: state.lifeGoals).earned, 30 / TrackingStreak.minutesPerXP + TrackingStreak.xpPerGoal)
+        XCTAssertEqual(TrackingStreak.make(state, now: Fx.mon(12, plusDays: 1), calendar: cal).targetsMet, 1, "a finished day met the target")
     }
 
     func testStreakFreezesAndNonpunitiveBreak() {

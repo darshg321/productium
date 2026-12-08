@@ -232,6 +232,28 @@ public struct PlaceBook: Codable, Hashable, Sendable {
         for k in entries.indices where entries[k].placeId == b { entries[k].placeId = a }
     }
 
+    /// Places with the same name within this distance are one place.
+    public static let sameNameMeters = 1500.0
+
+    /// Places with the same name and close together become one: the one you named (else the most visited) keeps its id.
+    /// Returns the ids merged away.
+    @discardableResult
+    public mutating func mergeSameNames(entries: inout [Entry]) -> [UUID] {
+        var gone: [UUID] = []
+        let ranked = places.sorted { ($0.confirmed ? 1 : 0, $0.visits, $1.createdAt) > ($1.confirmed ? 1 : 0, $1.visits, $0.createdAt) }
+        for keep in ranked where !gone.contains(keep.id) {
+            guard let key = keep.name?.plainKey, !key.isEmpty else { continue }
+            for other in ranked where other.id != keep.id && !gone.contains(other.id) && other.name?.plainKey == key
+                && PlaceSuggester.meters(keep.latitude, keep.longitude, other.latitude, other.longitude) <= Self.sameNameMeters {
+                let visits = other.visits
+                merge(keep.id, other.id, entries: &entries)
+                if let i = places.firstIndex(where: { $0.id == keep.id }) { places[i].visits += visits }
+                gone.append(other.id)
+            }
+        }
+        return gone
+    }
+
     public mutating func forget(_ id: UUID, entries: inout [Entry]) {
         places.removeAll { $0.id == id }
         for k in entries.indices where entries[k].placeId == id { entries[k].placeId = nil }

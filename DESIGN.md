@@ -112,7 +112,7 @@ every exhaustive `switch` in `App/Views/Theme.swift` and core.
 
 ## 2. Data model (`AppState`, one Codable struct, persisted as `state.json` in Application Support)
 
-`AppState.schema = 12` (v1.7.7; 8 is the v1.6 baseline). `AppState.init(from:)` decodes leniently, then
+`AppState.schema = 14` (v1.7.13; 8 is the v1.6 baseline). `AppState.init(from:)` decodes leniently, then
 `Migrations.upgrade` runs one step per bump. State, restores and backups all go through it. Below 8 throws `BeforeBaseline`:
 a restore says "This backup is from before 1.6", and a 1.5 state.json is moved to `state-pre-1.6.json` at launch
 (onboarding says so). `MigrationTests` decode `Tests/…/Fixtures/state-1.6.json` (the `history` scenario; rewrite it
@@ -686,16 +686,25 @@ mood repair (Sirois & Pychyl 2013), so respond with easier entry, not pressure. 
 
 ## 13. Status and known loose ends
 
-- Life goals (schema 13) are distinct from recurring tracking targets. Setup and Settings let you create life
-  goals and milestones; Task Detail links tasks to either. The old tracking targets and task history are preserved.
-  Today and Review show cumulative level progress and the tracking streak in place of the daily grade.
-  Review shows separate skills for studying, projects, practice and other work. Setup reopens once per release
-  for existing users, with an optional Life Goals step that never creates goals on its own.
-- Schedule uses finger-driven day paging, a category wheel for logging gaps, and five-minute drag handles for
+- Goals (schema 14): one Goals screen (`GoalsEditor`, Settings, setup and Skills) holds life goals with their
+  milestones, linked tasks and targets (`Goal.lifeGoalId`; a target with none is an everyday target). Each top-level
+  goal is a skill (`TrackingStreak.goalMinutes`: time on its or its milestones' tasks and in its targets' categories,
+  `skillLevel(_:in:)` adds 40 XP per goal or milestone done). XP is work and goal time (1 per 6 min), tracked days,
+  targets met per finished day or full week (`targetsMet`, 10 XP) and goals completed. Today and Review show
+  cumulative level progress and the tracking streak in place of the daily grade. Setup reopens once per release for
+  existing users, with an optional Goals step that never creates goals on its own.
+- Schedule uses finger-driven day paging, a searchable list by category for logging gaps, and five-minute drag handles for
   moving upcoming task sessions within their day. Equal-time matching Planned/Happened blocks share one block.
   The planner uses entered estimates, not learned estimate multipliers, with a final pass for smaller usable gaps
   before reporting a shortfall. Home asks to confirm only resolved stretches of at least 15 minutes and does not
   ask about a clipped scrolling entry. Sleep settings batch rapid changes before replanning.
+
+- v1.7.13 (from the 1.7.11 notes in the `darsh` backup): places with the same name within 1.5 km merge
+  (`PlaceBook.mergeSameNames`, at refresh and on rename). A Live Activity question always has a second answer (No when
+  only Yes is left). Celebrations show every moment (small ones for 2 s) and one from the Lock Screen or background
+  shows at the next open (`AppModel.present`, within 3 h). Where Your Time Went: no animation on selecting a bar,
+  rounder bars, each category's share. Telemetry: Health isn't read while the phone is locked, the backup-proposal
+  check logs its error (offline is info), a Live Activity visibility failure that will be retried is debug.
 
 - Next: the Live Activity has one row of controls at most (`NowActivity.controls`: the card's buttons, else mood,
   else up to 3 starts); running and paused show a large timer with round Pause / Done / Stop, and tapping opens the

@@ -42,7 +42,7 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .top) {
-            if let m = model.rewardMoment, m.intensity >= .medium {
+            if let m = model.rewardMoment {
                 RewardBanner(moment: m)
                     .overlay(alignment: .top) {
                         if m.intensity == .big && !reduceMotion { ConfettiView().frame(height: 420).offset(y: -40) }
@@ -51,7 +51,7 @@ struct RootView: View {
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     .onTapGesture { model.rewardMoment = nil }
                     .task(id: m.at) {
-                        try? await Task.sleep(nanoseconds: (m.intensity == .big ? 5 : 3) * 1_000_000_000)
+                        try? await Task.sleep(nanoseconds: UInt64(m.intensity == .big ? 5 : m.intensity == .medium ? 3 : 2) * 1_000_000_000)
                         withAnimation { model.rewardMoment = nil }
                     }
             }
@@ -76,7 +76,15 @@ struct RootView: View {
             Text("Changed on \(proposal.date.formatted(date: .abbreviated, time: .shortened)). This replaces the current data on this device. A copy of your current data will be saved first.")
         }
         .task { TestHooks.shared.start(model) }
-        .task(id: model.state.entries) { await model.refreshProgress() }
+        .task(id: ProgressInputs(entries: model.state.entries, goals: model.state.goals, lifeGoals: model.state.lifeGoals,
+                                 items: model.state.items)) { await model.refreshProgress() }
+    }
+
+    private struct ProgressInputs: Equatable {
+        let entries: [Entry]
+        let goals: [Goal]
+        let lifeGoals: [LifeGoal]
+        let items: [WorkItem]
     }
 
     private func open(_ link: String?) {

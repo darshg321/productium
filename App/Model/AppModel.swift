@@ -243,6 +243,7 @@ final class AppModel {
         rebuildAppEntries()
         state.appOpens.append(Date())
         log(.lifecycle, "foreground")
+        showPendingReward()
         syncNowActivity()
         foregroundFix()
         Task { await backupIfDue() }
@@ -775,8 +776,20 @@ final class AppModel {
     /// decides whether there is one, how big, and keeps the budget. Shown by `RootView`, and Off means nothing.
     func celebrate(_ event: RewardEvent) {
         guard let m = Rewards.respond(to: event, log: &state.rewards, settings: state.rewardSettings, now: Date(), calendar: cal) else { return }
-        rewardMoment = m
+        present(m)
         save()
+    }
+
+    /// Shows a moment now, or when the app is next opened if it happened from the Lock Screen or in the background.
+    func present(_ m: RewardMoment) {
+        if UIApplication.shared.applicationState == .active { rewardMoment = m } else { pendingReward = m }
+    }
+
+    /// A moment from the last 3 hours that wasn't seen yet.
+    private func showPendingReward() {
+        guard let m = pendingReward else { return }
+        pendingReward = nil
+        if Date().timeIntervalSince(m.at) < 3 * 3600 { rewardMoment = m }
     }
 
     func add(_ item: WorkItem) {
@@ -827,6 +840,7 @@ final class AppModel {
     var screenshotOffer: AIImage?
     /// The celebration being shown now (cleared by `RootView` after a few seconds).
     var rewardMoment: RewardMoment?
+    private var pendingReward: RewardMoment?
     /// The tracking streak, XP and skills (`refreshProgress`, whenever the log changes).
     var progress: TrackingStreak?
 
@@ -887,7 +901,8 @@ final class AppModel {
     var todayMood: MoodEntry? { state.moods.filter { cal.isDateInToday($0.at) }.max { $0.at < $1.at } }
 
     private func syncHealth() async {
-        guard state.integrations.health else { return }
+        // Health data is locked while the phone is; a read then fails and is retried at the next unlock.
+        guard state.integrations.health, UIApplication.shared.isProtectedDataAvailable else { return }
         state.integrations.healthNeedsRequest = await HealthService.shared.requestNeeded()
         let (days, report) = await HealthService.shared.days(back: 21, calendar: cal)
         let now = Date()

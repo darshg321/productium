@@ -12,25 +12,39 @@ struct SkillsView: View {
 
 struct SkillsProgressView: View {
     @Environment(AppModel.self) private var model
+    @State private var editingGoals = false
 
     var body: some View {
         ScrollView {
             if let streak = model.progress, let level = model.level {
+                let goals = model.state.lifeGoals.filter { $0.parentId == nil }
                 VStack(alignment: .leading, spacing: 22) {
                     LevelHero(level: level)
                     StreakCard(streak: streak)
                     VStack(alignment: .leading, spacing: 8) {
-                        SectionHeader("Skills")
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                            ForEach(WorkSkill.allCases, id: \.self) { skill in
-                                SkillTile(skill: skill, minutes: streak.skillMinutes[skill, default: 0], level: streak.skillLevel(skill))
+                        SectionHeader("Skills", action: goals.isEmpty ? nil : "Goals") { editingGoals = true }
+                        if goals.isEmpty {
+                            Card {
+                                Text("Each goal you set is a skill. Time on its tasks, milestones and targets levels it up.")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                Button("Add a Goal", systemImage: "flag") { editingGoals = true }
+                                    .buttonStyle(.bordered)
+                            }
+                        } else {
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                                ForEach(Array(goals.enumerated()), id: \.element.id) { i, goal in
+                                    SkillTile(goal: goal, minutes: streak.goalMinutes[goal.id, default: 0],
+                                              level: streak.skillLevel(goal, in: model.state.lifeGoals),
+                                              color: SkillTile.palette[i % SkillTile.palette.count])
+                                }
                             }
                         }
                     }
                     TitledCard("Earning XP") {
-                        earn("1 XP", "for every 6 minutes of tracked work", "timer")
+                        earn("1 XP", "for every 6 minutes of tracked work or time toward a goal", "timer")
                         earn("\(TrackingStreak.xpPerTrackedDay) XP", "for a day with 80% of waking time tracked", "checkmark.circle")
-                        earn("\(TrackingStreak.xpPerGoal) XP", "for a life goal or milestone you complete", "flag")
+                        earn("\(TrackingStreak.xpPerTarget) XP", "for each day or week a target is met", "target")
+                        earn("\(TrackingStreak.xpPerGoal) XP", "for a goal or milestone you complete", "flag")
                     }
                 }
                 .padding(.horizontal, 16)
@@ -40,6 +54,15 @@ struct SkillsProgressView: View {
             }
         }
         .background(Theme.background)
+        .sheet(isPresented: $editingGoals) {
+            NavigationStack {
+                ScrollView { GoalsEditor().padding(16) }
+                    .background(Theme.background)
+                    .navigationTitle("Goals")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { editingGoals = false } } }
+            }
+        }
     }
 
     private func earn(_ xp: String, _ text: String, _ symbol: String) -> some View {
@@ -172,29 +195,32 @@ private struct StreakCalendar: View {
 }
 
 private struct SkillTile: View {
-    let skill: WorkSkill
+    static let palette: [Color] = [.blue, .orange, .green, .teal, .pink, .indigo]
+    let goal: LifeGoal
     let minutes: Int
     let level: ProductiumLevel
+    let color: Color
 
     var body: some View {
         let fraction = Double(level.earned) / Double(max(1, level.required))
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 ZStack {
-                    Circle().stroke(skill.color.opacity(0.2), lineWidth: 5)
+                    Circle().stroke(color.opacity(0.2), lineWidth: 5)
                     Circle().trim(from: 0, to: max(0.001, fraction))
-                        .stroke(skill.color, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .stroke(color, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                    Image(systemName: skill.symbol).font(.subheadline.weight(.semibold)).foregroundStyle(skill.color)
+                    Image(systemName: goal.completedAt == nil ? "flag.fill" : "checkmark.seal.fill")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(color)
                 }
                 .frame(width: 42, height: 42)
                 Spacer()
                 Text("\(level.level)")
                     .font(.system(.title, design: .rounded).weight(.bold))
-                    .foregroundStyle(skill.color)
+                    .foregroundStyle(color)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(skill.rawValue).font(.headline)
+                Text(goal.title).font(.headline).lineLimit(2)
                 Text(minutes == 0 ? "Not started" : minutesLabel(minutes)).font(.subheadline).foregroundStyle(.secondary)
                 Text("\(level.required - level.earned) XP to Level \(level.level + 1)").font(.caption).foregroundStyle(.secondary)
             }
@@ -203,27 +229,7 @@ private struct SkillTile: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(skill.rawValue), level \(level.level), \(minutesLabel(minutes)) tracked")
-    }
-}
-
-extension WorkSkill {
-    var symbol: String {
-        switch self {
-        case .studying: return "book.fill"
-        case .projects: return "hammer.fill"
-        case .practice: return "figure.run"
-        case .otherWork: return "briefcase.fill"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .studying: return .blue
-        case .projects: return .orange
-        case .practice: return .green
-        case .otherWork: return .teal
-        }
+        .accessibilityLabel("\(goal.title), level \(level.level), \(minutesLabel(minutes)) tracked")
     }
 }
 

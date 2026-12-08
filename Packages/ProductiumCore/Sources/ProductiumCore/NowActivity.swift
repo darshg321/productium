@@ -164,8 +164,9 @@ public enum NowActivity {
                                                                        NowButton("stop", "Stop", "stop.fill")]))
         }
         if on(.questions), let q = x.question, q.isToday(x.now, x.calendar), let text = q.question {
-            let buttons = q.answers.filter { $0.plainKey != "somethingelse" }.prefix(3).map { NowButton("answer:\(q.id):\($0)", $0) }
-            let question = NowCard(kind: .question, title: text, subtitle: q.evidence.first, buttons: Array(buttons), other: true)
+            var buttons = q.answers.filter { $0.plainKey != "somethingelse" }.prefix(3).map { NowButton("answer:\(q.id):\($0)", $0) }
+            if buttons.count < 2 { buttons.append(NowButton("answer:\(q.id):No", "No")) }
+            let question = NowCard(kind: .question, title: text, subtitle: q.evidence.first, buttons: buttons, other: true)
             return NowState(card: question, then: NowCard(kind: .upNext, title: "Productium", buttons: []),
                             until: Days.dayInterval(x.now, x.calendar).end)
         }
