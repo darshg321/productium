@@ -47,10 +47,10 @@ final class CommuteTests: XCTestCase {
                          createdAt: Fx.mon(15, 30))
         let scroll = Entry(title: "Instagram", start: Fx.mon(15, 15), end: Fx.mon(15, 25), category: CategoryTree.scrolling, source: .sensor,
                            createdAt: Fx.mon(15, 40))
-        let log = TimeLog.past([walk, scroll], in: DateInterval(start: Fx.mon(15), end: Fx.mon(16)), now: Fx.mon(16), calendar: cal)
+        let log = TimeLog.past(.plain([walk, scroll]), in: DateInterval(start: Fx.mon(15), end: Fx.mon(16)), now: Fx.mon(16), calendar: cal)
         XCTAssertFalse(log.contains { $0.entry?.entry.id == scroll.id })
         XCTAssertEqual(log.filter { $0.entry?.entry.id == walk.id }.reduce(0) { $0 + $1.minutes }, 20)
-        let alone = TimeLog.past([scroll], in: DateInterval(start: Fx.mon(15), end: Fx.mon(16)), now: Fx.mon(16), calendar: cal)
+        let alone = TimeLog.past(.plain([scroll]), in: DateInterval(start: Fx.mon(15), end: Fx.mon(16)), now: Fx.mon(16), calendar: cal)
         XCTAssertTrue(alone.contains { $0.entry?.entry.id == scroll.id }, "phone use alone is still logged, no walk invented")
     }
 }

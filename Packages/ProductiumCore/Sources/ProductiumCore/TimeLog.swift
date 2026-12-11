@@ -6,7 +6,7 @@ import Foundation
 //   what was cut. (One thing is active at a time; what runs on the side, like music, is a note.)
 // - Everything else (series, calendar, health, sensors, planned routines) is stored as it came and settled when
 //   the log is read (`resolve`), by `DayEntry.rank`. So rebuilding sensor entries never has to undo a cut.
-// - `TimeLog.past` is the one function every screen, total, goal and query uses for "what happened".
+// - `TimeLog.past(_: Input, ...)` is the one entry point every screen, total, goal and query uses for "what happened".
 
 public struct LogReceipt: Hashable, Sendable {
     public var lines: [String] = []
@@ -56,7 +56,7 @@ public enum TimeLog {
         e.repeats = nil
         var r = stop(at: at, entries: &entries, calendar: cal)
         r.merge(insert(e, now: max(at, now ?? at), entries: &entries, calendar: cal))
-        r.lines.append("Started \(e.title) at \(clock(at, cal))")
+        r.lines.append("Started \(e.title) at \(TimeText.clock(at, cal))")
         return r
     }
 
@@ -81,7 +81,7 @@ public enum TimeLog {
             } else {
                 entries[i].end = at
                 r.changed.append(entries[i].id)
-                r.lines.append("Stopped \(entries[i].title) at \(clock(at, cal)) (\(minutesLabel(entries[i].minutes())))")
+                r.lines.append("Stopped \(entries[i].title) at \(TimeText.clock(at, cal)) (\(minutesLabel(entries[i].minutes())))")
             }
         }
         return r
@@ -171,10 +171,29 @@ public enum TimeLog {
         return out
     }
 
+    /// What the log reads. Day rules and home arrivals are required, so every reader sees a day's minutes the same
+    /// way (`AppState.logInput(in:)` builds one).
+    public struct Input: Sendable {
+        public var entries: [Entry]
+        public var book: DayRuleBook
+        /// Getting home, from location (`AppState.homeArrivals`), for Mixed Home Time.
+        public var homeArrivals: [Date]
+
+        public init(entries: [Entry], book: DayRuleBook, homeArrivals: [Date]) {
+            self.entries = entries
+            self.book = book
+            self.homeArrivals = homeArrivals
+        }
+    }
+
     /// What happened over `range` (clipped to `now`): every entry except planned task sessions (they only count
     /// once you start them, say you did them, or confirm them), resolved by rank, with Untracked gaps.
-    public static func past(_ entries: [Entry], in range: DateInterval, now: Date, book: DayRuleBook = DayRuleBook(),
-                            homeArrivals: [Date] = [], calendar cal: Calendar) -> [LogSlice] {
+    public static func past(_ x: Input, in range: DateInterval, now: Date, calendar cal: Calendar) -> [LogSlice] {
+        resolvedPast(x.entries, in: range, now: now, book: x.book, homeArrivals: x.homeArrivals, calendar: cal)
+    }
+
+    private static func resolvedPast(_ entries: [Entry], in range: DateInterval, now: Date, book: DayRuleBook,
+                                     homeArrivals: [Date], calendar cal: Calendar) -> [LogSlice] {
         let end = min(range.end, now)
         guard end > range.start else { return [] }
         let r = DateInterval(start: range.start, end: end)
@@ -241,8 +260,8 @@ public enum TimeLog {
 
     /// v1.7.4: only moving from one productive or essential thing to another is a transition, never scrolling or free time.
     static func movesBetween(_ e: DayEntry?) -> Bool {
-        guard let c = e?.category, let root = c.split(separator: ".").first else { return false }
-        return movingRoots.contains(String(root))
+        guard let c = e?.category else { return false }
+        return movingRoots.contains(CategoryTree.rootId(c))
     }
 
     /// Untracked slices of at most `transitionMinutes` between two productive or essential things become Transition
@@ -259,7 +278,7 @@ public enum TimeLog {
         return out
     }
 
-    /// Untracked stretches at least `minutes` long (the 30-minute goal, the "what are you up to?" prompts).
+    /// Untracked stretches at least `minutes` long (what the "what was it?" prompts ask about).
     public static func untracked(_ slices: [LogSlice], atLeast minutes: Int) -> [LogSlice] {
         slices.filter { $0.entry == nil && $0.minutes >= minutes }
     }
@@ -293,7 +312,7 @@ public enum TimeLog {
     }
 
     /// v1.8: a walk, drive or commute: on a supported trip, scrolling on the way doesn't take its time.
-    static func isTrip(_ e: Entry) -> Bool { e.category == CategoryTree.travel || e.category.hasPrefix(CategoryTree.travel + ".") }
+    static func isTrip(_ e: Entry) -> Bool { CategoryTree.idIsUnder(e.category, CategoryTree.travel) }
 
     /// v1.6 D2: unfocused work counts half in the Work ring and the score; Tracked time stays as it was.
     public static func focusWeight(_ focus: Int?) -> Double { focus == 1 ? 0.5 : 1 }
@@ -352,7 +371,6 @@ public enum TimeLog {
         return FocusStats(focused: f.reduce(0, +), total: t.reduce(0, +), parts: (0..<3).map { (names[$0], f[$0], t[$0]) })
     }
 
-    /// Minutes per category in the resolved slices (Untracked included).
     /// v1.8: minutes by how they're known: told (you or a confirmed assumption), measured (Health, sensors),
     /// assumed (a class, an event or a planned routine nobody confirmed) and unknown.
     public struct Coverage: Hashable, Sendable {
@@ -371,22 +389,22 @@ public enum TimeLog {
         return c
     }
 
+    /// Minutes per category in the resolved slices (Untracked included).
     public static func totals(_ slices: [LogSlice]) -> [CategoryID: Int] {
         slices.reduce(into: [:]) { $0[$1.category, default: 0] += $1.minutes }
     }
 
-    static func clock(_ d: Date, _ cal: Calendar) -> String { DateFormatter.local("H:mm", cal).string(from: d) }
     static func span(_ e: Entry, _ cal: Calendar) -> String {
-        "\(clock(e.start, cal))–" + (e.end.map { clock($0, cal) } ?? "now")
+        "\(TimeText.clock(e.start, cal))–" + (e.end.map { TimeText.clock($0, cal) } ?? "now")
     }
 }
 
 public extension LocationTrace {
     /// v1.8: when you got home: a visit at home after being elsewhere (one stay that iOS split in two counts once).
     func homeArrivals(home: SavedPlace?, book: PlaceBook, in range: DateInterval) -> [Date] {
-        let homePlace = home.flatMap { book.place(at: $0.latitude, $0.longitude) } ?? book.places.first { $0.title.plainKey == "home" }
+        let homePlace = book.home(home)
         func atHome(_ v: PlaceVisit) -> Bool {
-            if let h = home, PlaceSuggester.meters(h.latitude, h.longitude, v.latitude, v.longitude) <= h.radius { return true }
+            if let h = home, PlaceTime.distance(h.latitude, h.longitude, v.latitude, v.longitude) <= h.radius { return true }
             return homePlace != nil && book.place(for: v)?.id == homePlace?.id
         }
         let sorted = visits.sorted { $0.arrival < $1.arrival }
@@ -404,11 +422,16 @@ public extension AppState {
     /// Getting home, from location visits: evidence for Mixed Home Time. Every reader of the log passes these
     /// (`homeArrivals:`), so a day's numbers are the same in the log, the score, goals and prompts.
     func homeArrivals(in range: DateInterval) -> [Date] {
-        trace.homeArrivals(home: places.first { $0.id == "home" }, book: placeBook, in: range)
+        trace.homeArrivals(home: savedHome, book: placeBook, in: range)
+    }
+
+    /// The log's inputs for `range`: entries, day rules and home arrivals.
+    func logInput(in range: DateInterval) -> TimeLog.Input {
+        TimeLog.Input(entries: entries, book: dayRules, homeArrivals: homeArrivals(in: range))
     }
 
     /// `TimeLog.past` with this state's day rules and home arrivals.
     func past(in range: DateInterval, now: Date, calendar cal: Calendar) -> [LogSlice] {
-        TimeLog.past(entries, in: range, now: now, book: dayRules, homeArrivals: homeArrivals(in: range), calendar: cal)
+        TimeLog.past(logInput(in: range), in: range, now: now, calendar: cal)
     }
 }

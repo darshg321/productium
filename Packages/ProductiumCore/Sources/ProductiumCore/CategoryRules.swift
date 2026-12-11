@@ -71,7 +71,7 @@ public struct CategoryRules: Codable, Hashable, Sendable {
         if corrections.count > 30 { corrections.removeFirst(corrections.count - 30) }
     }
 
-    /// Drops rules whose category no longer exists (after a merge the taxonomy pass remaps them first).
+    /// Files rules that pointed at `from` under `to` (a merged or removed category).
     public mutating func remap(_ from: CategoryID, to: CategoryID) {
         for (k, r) in learned where r.category == from { learned[k]?.category = to }
     }

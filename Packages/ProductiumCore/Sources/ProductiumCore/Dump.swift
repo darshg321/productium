@@ -2,6 +2,7 @@ import Foundation
 
 // What the insight pass and settings work on: a slice of `AppState` (`AppState.dumpState`). The box's ops are `BoxOps.swift`.
 
+/// Settings and the insight pass work on this slice of `AppState`; the Box's entries and tasks are `BoxState`.
 public struct DumpState: Sendable {
     public var items: [WorkItem]
     public var moods: [MoodEntry]

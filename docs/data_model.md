@@ -4,18 +4,18 @@
 
 ## 2. Data model (`AppState`, one Codable struct, persisted as `state.json` in Application Support)
 
-The current schema is `AppState.schema` (8 is the v1.6 baseline; `Migrations.oldest`). `AppState.init(from:)` decodes leniently, then
+The current schema is `AppState.schema`; the oldest readable one is `Migrations.oldest`. `AppState.init(from:)` decodes leniently, then
 `Migrations.upgrade` runs one named step per bump (`MigrationTests` checks the chain is unbroken). A schema newer than this
 build's throws `NewerSchema` (a restore is refused, not emptied); fields that fail to decode are reported (`DecodeReport`) and
 state.json is kept as `state-unread-<time>.json`. An unreadable state.json is moved aside, and one that can't be read yet
 (before first unlock) blocks saving until it can (`Persistence.blocked`). Fields a migration stopped storing are listed in
-`Migrations.retired`. State, restores and backups all go through it. Below 8 throws `BeforeBaseline`:
+`Migrations.retired`. State, restores and backups all go through it. Below `Migrations.oldest` throws `BeforeBaseline`:
 a restore says "This backup is from before 1.6", and a 1.5 state.json is moved to `state-pre-1.6.json` at launch
 (onboarding says so). `MigrationTests` decode `Tests/…/Fixtures/state-1.6.json` (the `history` scenario; rewrite it
 with `WRITE_FIXTURE=<path> swift test --filter MigrationTests/testWriteFixture` only at a schema bump) and check every
 field survives. Main parts:
 
-- **Time (Part 0 / B):** `entries: [Entry]` is everything timed: classes (repeating, `School › class`, spares and lunch
+- **Time:** `entries: [Entry]` is everything timed: classes (repeating, `School › class`, spares and lunch
   `open`), calendar events (`source calendar`, id from the EventKit id), the planner's future blocks (`source plan`,
   renewed each replan, past ones kept), what you said live or afterwards (`source you`), Health sleep and workouts
   (`health`), and what the phone inferred (`sensor`: scroll sessions, walks, drives, estimated nights, phone use after
@@ -25,35 +25,38 @@ field survives. Main parts:
 - **Tasks:** `items: [WorkItem]` (`state` open / done / dropped, `notBefore`, `maxMinutesPerDay`, `firstStep`,
   `category`), `taskHistory` (every ending: done / dropped / partly, kept after delete), `dayPlans` (what each day's
   first plan asked per task, for `Accountability`), `plan`, `planHistory`.
-- **Categories (C):** `categories: CategoryTree` (stable ids, ≤3 levels, `group`, `yours`), `categoryRules` (learned
+- **Categories:** `categories: CategoryTree` (stable ids, ≤3 levels, `group`, `yours`), `categoryRules` (learned
   title → category, your corrections win), `taxonomy: TaxonomyLog` (the tidy-up runs, revertible).
-- **Places (E):** `trace: LocationTrace` (visits + coarse points, 180 days), `placeBook` (clustered places, names from
+- **Places:** `trace: LocationTrace` (visits + coarse points, 180 days), `placeBook` (clustered places, names from
   you / entries / the map), entries' `placeId`. `places` / `visits` remain for the home geofence.
-- **Sensing (N, A):** `inference: InferenceState` (learner, what was asked / applied, answers, alarm stops, the pending
+- **Sensing:** `inference: InferenceState` (learner, what was asked / applied, answers, alarm stops, the pending
   question), `health` (nights from `SleepNights`, merged field by field), `healthReads`, `motion`, `screen`,
   `screenAverages`, `scrollingApps`.
-- **Doing (D, I):** `quickStarts` (the activity grid: templates, yours, the AI's; pins, aliases), `goals` (the tracking goal is built in), `prompts: PromptLog`, `outbox`, `approvals`.
-- **Learning:** `learned`, `beliefs`, `policy`, `taper`, `changes: ChangeLog`, `patterns`.
-- **Backup (v1.3 H):** `backup` (folder name, last write, last error); the folder's bookmark is in the Keychain.
+- **Doing:** `quickStarts` (the activity grid: templates, yours, the AI's; pins, aliases), `goals` (targets; the
+  tracking goal is built in), `lifeGoals` (long-term goals and milestones), `prompts: PromptLog`, `outbox`,
+  `approvals`, `paused`, `moods`.
+- **Learning:** `learned`, `beliefs`, `policy`, `taper`, `changes: ChangeLog`, `patterns`, `experiment`.
+- **Backup:** `backup` (folder name, last write and file, last error); the folder's bookmark is in the Keychain.
 - **Feedback:** `feedback` (notes typed in Settings → Backup & Restore; they travel in every export and backup).
-  v1.7.4: All Feedback lists them by app version; tap to edit the text, swipe to delete.
-- **AI / misc:** `conversation`, `archive`, `usage`, `draft`, `review`, `pinnedCharts`, `telemetry`, `prefs`,
-  `integrations` (health, calendar, location, motion, alarms, notifications, reminders, photos), `rewards`.
+  All Feedback lists them by app version; tap to edit the text, swipe to delete.
+- **AI / misc:** `conversation`, `archive`, `usage`, `draft`, `review` (the Weekly Note, `WeeklyReview`), `telemetry`,
+  `prefs`, `integrations` (health, calendar import / export, location, motion, alarms, notifications, reminders),
+  `rewards`, `leaderboard`.
 - **Before you used it:** `AppState.trackingSince` (the first entry you told or the planner made, message, app open or
   task). Days before it keep Health and Screen Time (sleep and screenshots compare fine) but have no log: day scores,
-  usuals, the week chart, the recap, goals' days met, the leaderboard and Where Your Time Went skip them
-  (`AppModel.isTracked`, `trackedScore`).
-- v1.7.6: `archive.conversations` is saved to `archive.json` (only when it changes) and left out of `state.json`, so
+  usuals, the week chart, goals' days met, the leaderboard and Where Your Time Went skip them
+  (`AppModel.isTracked`).
+- `archive.conversations` is saved to `archive.json` (only when it changes) and left out of `state.json`, so
   the frequent saves stay small; `Persistence.load` puts it back (an older state.json with it inside still loads).
 - Outside state: `about-me.md`, `ai-calls.json` (older AI diagnostics) and `ai-calls/` (one file per new request).
   Requests load only for the diagnostic UI or an export. Ring and Review memo keys keep revisions, not old copies of
   the log; memory warnings release transient UI caches. Also outside state: `UserDefaults` (scroll log, alarms, etc.),
   `drafts/` images and Keychain (API key, never exported).
-- Gone in v1.2 (do not reintroduce): commitments, one-offs, events, exceptions, situations, markers, outcomes, the
-  focus session, gap notes and `GapLog`, stored routines (read from the log by `Routine.fromLog`), `AlarmRule`,
-  flashcards, reads.
+- Not stored, on purpose (do not reintroduce): commitments, one-offs, events, exceptions, situations, markers,
+  outcomes, a focus session, gap notes, stored routines (read from the log by `Routine.fromLog`), alarm rules,
+  flashcards, reads, streaks, levels, XP, pinned charts.
 
-## 15. Day rules and alarms (v1.2)
+## 15. Day rules and alarms
 
 - `DayRule` is unchanged and lives inside `Repeat` and `Rule.days`; `DayRuleBook` keeps sequences (A/B over school
   days) and labels (`no-school` is set by `Days.skip` on School).

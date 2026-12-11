@@ -101,3 +101,30 @@ final class QueryTests: XCTestCase {
         XCTAssertEqual(f.total, 22 * 60)
     }
 }
+
+final class QueryFillTests: XCTestCase {
+    func result(_ id: String, total: Double, previous: Double? = nil, rows: [QueryResult.Row] = []) -> QueryResult {
+        QueryResult(id: id, range: DateInterval(start: Fx.mon(0), duration: 7 * 86400), measure: "minutes", chart: "bar", rows: rows,
+                    total: total, minutes: total, previousTotal: previous,
+                    coverage: .init(days: 7, daysWithData: 5, assumedMinutes: 0, untrackedMinutes: 0), problems: [])
+    }
+
+    func testEveryPlaceholderIsFilledAndOthersAreLeft() {
+        let rows = [QueryResult.Row(key: "math", label: "Math", value: 120), QueryResult.Row(key: "art", label: "Art", value: 30)]
+        let r = result("q1", total: 150, previous: 180, rows: rows)
+        XCTAssertEqual(QueryText.fill("{q1.total} ({q1.change} from {q1.previous}); top {q1.top}; {q1.rows}; {q1.days}", [r]),
+                       "2h 30m (−30m from 3h); top Math (2h); Math 2h, Art 30m; 5 of 7 days")
+        XCTAssertEqual(QueryText.fill("{q1.change} {q2.total}", [result("q1", total: 60)]), "{q1.change} {q2.total}",
+                       "no previous period, no change; an unknown query stays as written")
+        XCTAssertEqual(QueryText.fill("{q1.top}", [result("q1", total: 0)]), "nothing")
+    }
+
+    func testCategoryPathsResolveLikeTheTree() {
+        var tree = CategoryTree()
+        let math = tree.add("Math", under: CategoryTree.school)!.id
+        XCTAssertEqual(TimeQueryEngine.categoryId("School › Math", tree), math)
+        XCTAssertEqual(TimeQueryEngine.categoryId("school/math", tree), math)
+        XCTAssertEqual(TimeQueryEngine.categoryId("Math", tree), math)
+        XCTAssertNil(TimeQueryEngine.categoryId("Work › Math", tree))
+    }
+}

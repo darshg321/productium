@@ -145,12 +145,10 @@ struct WhiteboardClient {
         var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)
         if !query.isEmpty { parts?.queryItems = query }
         guard let url = parts?.url else { throw URLError(.badURL) }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-        request.httpMethod = method
-        request.setValue(key, forHTTPHeaderField: "x-api-key")
-        if let body { request.httpBody = body; request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let request = ServerHTTP.request(url, method: method, auth: .apiKey(key), json: body, timeout: 20,
+                                         cache: .reloadIgnoringLocalCacheData)
+        let (data, status, _) = try await ServerHTTP.send(request)
+        guard status == 200 else { throw URLError(.badServerResponse) }
         return data
     }
 }

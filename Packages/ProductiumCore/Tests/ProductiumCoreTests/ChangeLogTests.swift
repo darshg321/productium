@@ -6,11 +6,6 @@ final class ChangeLogTests: XCTestCase {
     let cal = Fx.cal
     let essay = WorkItem(title: "Waterloo AIF revision", kind: .application, due: Fx.mon(23, plusDays: 10))
 
-    func state() -> DumpState {
-        DumpState(items: [essay],
-                  moods: [], screen: [], prefs: Preferences())
-    }
-
     func draft(_ c: InsightChange, reason: String = "evidence") -> LoggedChange {
         LoggedChange(runId: UUID(), change: c, reason: reason, evidence: ["deferred 3×"], model: "sonnet", at: Fx.mon(9))
     }
@@ -18,7 +13,7 @@ final class ChangeLogTests: XCTestCase {
     func run(_ d: Int = 0) -> InsightRun { InsightRun(at: Fx.mon(9, plusDays: d), note: "", model: "sonnet") }
 
     func testAppliesAtOnceWithinRangesAndSteps() {
-        var s = state()
+        var s = Fx.state(items: [essay])
         var log = ChangeLog()
         let problems = log.apply(run(), [draft(.knob(key: "planner.maxBlockMinutes", to: 25)),
                                          draft(.knob(key: "planner.capacityMultiplier", to: 0.5)),
@@ -39,9 +34,8 @@ final class ChangeLogTests: XCTestCase {
         XCTAssertTrue(nudges.contains { $0.kind == .intention && $0.at == Fx.mon(15, 30, plusDays: 1) })
     }
 
-
     func testOncePerWeekRevertNoRetryAndPins() {
-        var s = state()
+        var s = Fx.state(items: [essay])
         var log = ChangeLog()
         log.apply(run(), [draft(.knob(key: "planner.maxBlockMinutes", to: 45))], to: &s, now: Fx.mon(9))
         let first = log.applied[0]
@@ -69,7 +63,7 @@ final class ChangeLogTests: XCTestCase {
     }
 
     func testStarterStepBeliefGroupAndAboutMeRevert() {
-        var s = state()
+        var s = Fx.state(items: [essay])
         var log = ChangeLog()
         let problems = log.apply(run(), [
             draft(.starterStep(parent: essay.id, title: "Open the doc and fix one paragraph", minutes: 15)),
@@ -90,7 +84,7 @@ final class ChangeLogTests: XCTestCase {
     }
 
     func testPinsAndWaitsApplyToAboutMeAndEachBeliefGroupApart() {
-        var s = state()
+        var s = Fx.state(items: [essay])
         var log = ChangeLog()
         let line = InsightChange.aboutMe(section: .patterns, text: "puts off university essays")
         log.apply(run(), [draft(line)], to: &s, now: Fx.mon(9))
@@ -104,7 +98,7 @@ final class ChangeLogTests: XCTestCase {
     }
 
     func testStudentLinesAreNeverTouched() {
-        var s = state()
+        var s = Fx.state(items: [essay])
         s.aboutMe[.patterns] = [AboutMe.Line("puts off essays", byStudent: true)]
         var log = ChangeLog()
         XCTAssertEqual(log.apply(run(), [draft(.aboutMe(section: .patterns, text: "Puts off essays"))], to: &s, now: Fx.mon(9)).count, 1)
@@ -113,6 +107,3 @@ final class ChangeLogTests: XCTestCase {
     }
 }
 
-final class KnowledgeSummaryTests: XCTestCase {
-
-}

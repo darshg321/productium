@@ -21,7 +21,7 @@ extension AppModel {
                                         "left": item.progress?.minutes.map(String.init) ?? "", "estimate": "\(before)→\(item.estimateMinutes)"])
         if let m = item.progress?.minutes { toast = "\(item.title): about \(minutesLabel(m)) left" }
         Haptics.tap()
-        replan()
+        commit(.replan)
     }
 
     // MARK: D: the rings
@@ -79,12 +79,11 @@ extension AppModel {
            let i = state.quickStarts.buttons.firstIndex(where: { $0.title == "Commute" && $0.origin == .template }) {
             state.quickStarts.buttons[i].topics.removeAll { $0 == "To school" }
         }
-        save()
+        commit(.save)
     }
 
     func hideTile(_ b: QuickStart) {
         state.quickStarts.remove(b.id)
-        log(.log, "tile_hidden", ["title": b.title])
-        save()
+        commit(.save, log: LogLine(.log, "tile_hidden", ["title": b.title]))
     }
 }

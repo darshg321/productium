@@ -4,6 +4,8 @@ import XCTest
 /// v1.6 H: `state-1.6.json` (the `history` scenario, schema 8) decodes on every later schema with nothing lost, and
 /// anything from before 1.6 is refused.
 final class MigrationTests: XCTestCase {
+    let cal = Fx.cal
+
     static func fixture() throws -> Data {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "state-1.6", withExtension: "json", subdirectory: "Fixtures"))
         return try Data(contentsOf: url)
@@ -107,8 +109,7 @@ final class MigrationTests: XCTestCase {
         guard let path = ProcessInfo.processInfo.environment["READ_EXPORT"] else { return }
         let b = try ExportBundle.read(Data(contentsOf: URL(fileURLWithPath: path)))
         let s = b.state
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = try XCTUnwrap(TimeZone(identifier: b.device.timeZone))
+        let cal = Fx.calendar(try XCTUnwrap(TimeZone(identifier: b.device.timeZone)))
         let now = b.exportedAt
         var day = cal.startOfDay(for: s.trackingSince ?? now)
         let limit = DayRings.limit(goals: s.goals, taper: s.taper, tree: s.categories)
@@ -126,7 +127,8 @@ final class MigrationTests: XCTestCase {
                                   tree: s.categories, limit: limit, now: cutoff, book: s.dayRules, calendar: cal)
             }
             measure("slices") {
-                _ = TimeLog.past(s.entries, in: Days.dayInterval(day, cal), now: cutoff, book: s.dayRules, calendar: cal)
+                _ = TimeLog.past(.init(entries: s.entries, book: s.dayRules, homeArrivals: []), in: Days.dayInterval(day, cal),
+                                 now: cutoff, calendar: cal)
             }
             measure("buttons") {
                 let covered = QuickStarts.covered(today: day, items: s.items, planned: s.entries.filter { $0.source == .plan }, calendar: cal)
@@ -256,6 +258,11 @@ final class MigrationTests: XCTestCase {
         }
     }
 
+    func testStoredSchemaIsReadAlone() {
+        XCTAssertEqual(Migrations.storedSchema(Data(#"{"schema":16,"entries":{"x":1}}"#.utf8)), 16)
+        XCTAssertEqual(Migrations.storedSchema(Data("not json".utf8)), 0)
+    }
+
     func testUnreadFieldsAreReported() throws {
         let dec = decoder()
         let report = DecodeReport()
@@ -263,5 +270,30 @@ final class MigrationTests: XCTestCase {
         let s = try dec.decode(AppState.self, from: Data(#"{"schema":\#(AppState.schema),"entries":{"x":1},"onboarded":true}"#.utf8))
         XCTAssertTrue(s.onboarded)
         XCTAssertEqual(report.unreadKeys, ["entries"])
+    }
+
+    func testStaleVisitCannotTakeLaterEntriesAndHomeFixWinsForSleep() throws {
+        let now = Fx.mon(13)
+        let mall = Place(name: "Mall", latitude: 43.55, longitude: -79.71, createdAt: now)
+        let home = Place(name: "Home", latitude: 43.60, longitude: -79.71, createdAt: now)
+        var s = AppState()
+        s.schema = 9
+        s.placeBook.places = [mall, home]
+        s.trace.visits = [PlaceVisit(latitude: mall.latitude, longitude: mall.longitude, arrival: Fx.mon(14, plusDays: -2))]
+        s.trace.points = [TracePoint(at: Fx.mon(3), latitude: home.latitude, longitude: home.longitude, accuracy: 15)]
+        s.entries = [
+            Entry(title: "Sleep", start: Fx.mon(1), end: Fx.mon(8), category: CategoryTree.sleep, placeId: mall.id, source: .health),
+            Entry(title: "Work", start: Fx.mon(9), end: Fx.mon(10), category: CategoryTree.work, placeId: mall.id, source: .you),
+        ]
+        XCTAssertEqual(Migrations.upgrade(&s, from: 9, now: now), Array(9..<AppState.schema))
+        XCTAssertEqual(s.entries[0].placeId, home.id)
+        XCTAssertNil(s.entries[1].placeId)
+
+        s.trace.points = []
+        s.trace.visits.append(PlaceVisit(latitude: home.latitude, longitude: home.longitude, arrival: Fx.mon(7, 45), departure: Fx.mon(8)))
+        s.entries[0].placeId = nil
+        EntryBuilder.places(&s.entries, visits: s.trace.visits, book: s.placeBook, since: Fx.mon(0), now: now, calendar: cal)
+        XCTAssertEqual(s.entries[0].placeId, home.id)
+        XCTAssertNil(s.entries[1].placeId)
     }
 }

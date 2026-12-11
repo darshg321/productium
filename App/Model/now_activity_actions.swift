@@ -26,44 +26,48 @@ extension AppModel {
     /// A Now activity button (`NowActionIntent`), run in the app's process.
     func nowAction(_ action: String) {
         log(.intent, "now_action", ["action": String(action.prefix(60))])
-        let parts = action.split(separator: ":", maxSplits: 1).map(String.init)
-        let arg = parts.count > 1 ? parts[1] : ""
-        switch parts.first ?? "" {
-        case "stop":
+        guard let a = NowAction(action) else {
+            syncNowActivity()
+            return
+        }
+        switch a.verb {
+        case .stop:
             stopRunning(source: "live activity")
-        case "mood":
-            if let m = Int(arg), (1...5).contains(m) { logMood(m, energy: nil, note: nil) }
-        case "pause":
+        case .mood:
+            if let m = Int(a.argument), (1...5).contains(m) { logMood(m, energy: nil, note: nil) }
+        case .pause:
             pauseRunning(source: "live activity")
-        case "resume":
+        case .resume:
             resumePaused(source: "live activity")
-        case "start":
-            start(title: arg, source: "live activity")
-        case "answer":
-            let bits = arg.split(separator: ":", maxSplits: 1).map(String.init)
-            if bits.count == 2, let q = state.inference.pending.first(where: { $0.id == bits[0] }) {
-                if String(bits[1]).plainKey == "somethingelse" { deepLink = "productium://question"; return }
-                resolveQuestion(q, String(bits[1]))
+        case .start:
+            start(title: a.argument, source: "live activity")
+        case .answer:
+            if let answer = a.answer, let q = state.inference.pending.first(where: { $0.id == answer.questionId }) {
+                if answer.text.plainKey == "somethingelse" { deepLink = "productium://question"; return }
+                resolveQuestion(q, answer.text)
                 replan()
             }
-        case "yes", "no":
-            if let d = dayEntries(Date()).first(where: { $0.ref == arg }) {
-                if parts[0] == "yes" { confirm(d) } else { reject(d) }
-                if parts[0] == "yes", d.entry.source == .sensor { log(.sensor, "auto_kept", ["title": d.title, "minutes": "\(d.minutes)"]) }
-                // v1.8: deleting an automatic log stays deleted (a rejection) and can be undone from Today.
-                if parts[0] == "no", d.entry.source == .sensor {
-                    log(.sensor, "auto_deleted", ["title": d.title, "minutes": "\(d.minutes)"])
-                    toast = "Deleted \(d.title)"
-                    toastAction = { [weak self] in self?.unreject(d.ref) }
-                }
-            }
-        case "task":
-            if let id = UUID(uuidString: arg), let item = state.items.first(where: { $0.id == id && $0.isOpen }) { startTask(item) }
-        case "done":
-            if let id = UUID(uuidString: arg) { complete(id) }
-        default:
-            break
+        case .yes, .no:
+            if let d = dayEntries(Date()).first(where: { $0.ref == a.argument }) { keepOrDelete(d, keep: a.verb == .yes) }
+        case .task:
+            if let id = UUID(uuidString: a.argument), let item = state.items.first(where: { $0.id == id && $0.isOpen }) { startTask(item) }
+        case .done:
+            if let id = UUID(uuidString: a.argument) { complete(id) }
         }
         syncNowActivity()
+    }
+
+    /// Yes / No on a "Still at ...?" or automatic-log card.
+    private func keepOrDelete(_ d: DayEntry, keep: Bool) {
+        if keep { confirm(d) } else { reject(d) }
+        guard d.entry.source == .sensor else { return }
+        if keep {
+            log(.sensor, "auto_kept", ["title": d.title, "minutes": "\(d.minutes)"])
+        } else {
+            // v1.8: deleting an automatic log stays deleted (a rejection) and can be undone from Today.
+            log(.sensor, "auto_deleted", ["title": d.title, "minutes": "\(d.minutes)"])
+            toast = "Deleted \(d.title)"
+            toastAction = { [weak self] in self?.unreject(d.ref) }
+        }
     }
 }

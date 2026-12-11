@@ -8,8 +8,8 @@ import Foundation
 // Kept deliberately small so the model can say anything with it:
 // - A series can only be *marked* per day (skipped, or confirmed). Anything else about one day (moved, retimed,
 //   renamed) is just its own one-off entry, plus a skip on the series. One way to edit time, not two.
-// - Whether the planner works around an entry follows from what it is: every non-plan entry is busy, unless it's
-//   `open` (a spare period, lunch: you're there, but light work can go in it).
+// - Whether the planner works around an entry follows from what it is: every entry but plan and sensor ones is
+//   busy, unless it's `open` (a spare period, lunch: you're there, but light work can go in it).
 // - Overlaps are settled by how specific and how direct the source is (`DayEntry.rank`), not by flags.
 //
 // Rule for later work: no new timed type. A new need is a field here, a `Rule`, or a setting.
@@ -225,7 +225,7 @@ public struct DayEntry: Hashable, Identifiable, Sendable {
     }
 }
 
-/// Refs the box uses (Part 0.2): `e…` entry (series), `e…@yyyy-MM-dd` one occurrence, `t…` task, `u…` rule.
+/// Entry, task and rule refs (`Ref.parse`): `e…` entry (series), `e…@yyyy-MM-dd` one occurrence, `t…` task, `u…` rule.
 /// Short refs are the first 6 hex digits of the id.
 public enum EntryRef {
     public static func entry(_ id: UUID, occurrence: DayKey? = nil) -> String {
@@ -242,29 +242,16 @@ public enum EntryRef {
         public var occurrence: DayKey?
     }
 
+    static let kinds: [Character: Kind] = ["e": .entry, "t": .task, "u": .rule]
+
     public static func parse(_ raw: String) -> Parsed? {
-        let r = raw.trimmingCharacters(in: .whitespaces).lowercased()
-        guard let p = r.first else { return nil }
-        let kind: Kind
-        switch p {
-        case "e": kind = .entry
-        case "t": kind = .task
-        case "u": kind = .rule
-        default: return nil
-        }
-        let parts = r.dropFirst().split(separator: "@", maxSplits: 1).map(String.init)
-        guard let id = parts.first, !id.isEmpty else { return nil }
-        let occ = parts.count > 1 ? parts[1] : nil
-        if let occ, occ.split(separator: "-").count != 3 { return nil }
-        if kind != .entry && occ != nil { return nil }
-        return Parsed(kind: kind, id: id, occurrence: occ)
+        guard let p = Ref.parse(raw, prefixes: Set(kinds.keys), occurring: ["e"]), let kind = kinds[p.prefix] else { return nil }
+        return Parsed(kind: kind, id: p.id, occurrence: p.occurrence)
     }
 
     /// Whether a parsed ref names this id (full UUID, the 6-digit short ref, or an unambiguous ≥4-digit prefix).
     public static func matches(_ p: Parsed, _ id: UUID) -> Bool {
-        if p.id == id.uuidString.lowercased() { return true }
-        let mine = Ref.short(id.uuidString)
-        return p.id.count >= 4 && p.id.allSatisfy(\.isHexDigit) && mine.hasPrefix(p.id)
+        Ref.matches(Ref.Parsed(prefix: "e", id: p.id), full: id.uuidString)
     }
 
     /// The one entry a ref names, or nil if none or more than one match.
@@ -314,7 +301,7 @@ public enum PlanEntries {
             case .free, .gap, .breakTime: return nil
             }
             var note = b.hint
-            if b.kind == .sleep, let l = leave[b.end] { note = "Leave by \(NudgePlanner.clock(l, cal))" }
+            if b.kind == .sleep, let l = leave[b.end] { note = "Leave by \(TimeText.clock12(l, cal))" }
             return Entry(id: b.id, title: b.title, start: b.start, end: b.end, category: category, note: note,
                          taskId: b.itemId, alert: b.kind == .sleep ? .wake : nil, source: .plan, createdAt: plan.generatedAt)
         }

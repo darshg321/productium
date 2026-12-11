@@ -124,10 +124,11 @@ public enum TimeQueryEngine {
         let group = groupings.contains(q.groupBy ?? "") ? q.groupBy! : "none"
         if let g = q.groupBy, !groupings.contains(g) { problems.append("Unknown grouping “\(g)”, used none") }
         let f = resolve(q.filter, items: items, tree: tree, problems: &problems)
+        let log = TimeLog.Input(entries: entries, book: book, homeArrivals: homeArrivals)
 
         func compute(_ r: DateInterval) -> (rows: [String: (label: String, value: Double)], total: Double, minutes: Double,
                                             cov: QueryResult.Coverage) {
-            let slices = TimeLog.past(entries, in: r, now: now, book: book, homeArrivals: homeArrivals, calendar: cal)
+            let slices = TimeLog.past(log, in: r, now: now, calendar: cal)
             let untracked = slices.filter { $0.entry == nil }.reduce(0) { $0 + $1.minutes }
             let pieces = split(slices, byHour: group == "hour" || f.hours != nil, cal: cal).filter { matches($0, f, tree: tree, cal: cal) }
             let days = max(1, cal.dateComponents([.day], from: cal.startOfDay(for: r.start), to: cal.startOfDay(for: r.end.addingTimeInterval(-1))).day! + 1)
@@ -290,17 +291,7 @@ public enum TimeQueryEngine {
     }
 
     /// An id, a name anywhere in the tree, or a path "School › Math" / "school/math".
-    public static func categoryId(_ raw: String, _ tree: CategoryTree) -> CategoryID? {
-        if tree.node(raw) != nil { return raw }
-        let names = raw.components(separatedBy: CharacterSet(charactersIn: "›>/")).map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        var parent: CategoryID?
-        for (i, n) in names.enumerated() {
-            guard let hit = tree.find(n, under: parent) ?? (i == 0 ? tree.find(n) : nil) else { return nil }
-            parent = hit.id
-        }
-        return parent
-    }
+    public static func categoryId(_ raw: String, _ tree: CategoryTree) -> CategoryID? { tree.resolve(raw)?.id }
 
     struct Piece {
         var slice: LogSlice

@@ -32,12 +32,11 @@ public struct Integrations: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        func v(_ k: CodingKeys, _ d: Bool) -> Bool { (try? c.decodeIfPresent(Bool.self, forKey: k)) ?? d }
-        health = v(.health, false); calendarImport = v(.calendarImport, false); calendarExport = v(.calendarExport, false)
-        location = v(.location, false); alarms = v(.alarms, false)
-        notifications = v(.notifications, false); motion = v(.motion, false)
-        healthNeedsRequest = v(.healthNeedsRequest, false)
-        reminders = v(.reminders, false)
+        health = c.lenient(.health, false); calendarImport = c.lenient(.calendarImport, false); calendarExport = c.lenient(.calendarExport, false)
+        location = c.lenient(.location, false); alarms = c.lenient(.alarms, false)
+        notifications = c.lenient(.notifications, false); motion = c.lenient(.motion, false)
+        healthNeedsRequest = c.lenient(.healthNeedsRequest, false)
+        reminders = c.lenient(.reminders, false)
     }
 }
 
@@ -204,12 +203,7 @@ public struct AppState: Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppState()
         let report = decoder.userInfo[DecodeReport.key] as? DecodeReport
-        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T {
-            do { return try c.decodeIfPresent(T.self, forKey: k) ?? def } catch {
-                report?.unreadKeys.append(k.stringValue)
-                return def
-            }
-        }
+        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { c.lenient(k, def) { report?.unreadKeys.append($0.stringValue) } }
         let stored = v(.schema, 0)
         guard stored >= Migrations.oldest else { throw BeforeBaseline(schema: stored) }
         guard stored <= AppState.schema else { throw NewerSchema(schema: stored) }

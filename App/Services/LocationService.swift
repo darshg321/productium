@@ -17,7 +17,6 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private var pendingFix: CheckedContinuation<CLLocation?, Never>?
     private(set) var status: CLAuthorizationStatus = .notDetermined
 
-    private static let askedAlwaysKey = "location.askedAlways"
     @ObservationIgnored private var wantsAlways = false
     @ObservationIgnored var visitsWanted = false
 
@@ -43,8 +42,8 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
 
     private func escalateIfNeeded() {
         guard wantsAlways, manager.authorizationStatus == .authorizedWhenInUse,
-              !UserDefaults.standard.bool(forKey: Self.askedAlwaysKey) else { return }
-        UserDefaults.standard.set(true, forKey: Self.askedAlwaysKey)
+              !LocalStore.defaults.bool(forKey: LocalStore.Key.askedAlwaysLocation) else { return }
+        LocalStore.defaults.set(true, forKey: LocalStore.Key.askedAlwaysLocation)
         manager.requestAlwaysAuthorization()
     }
 
@@ -142,8 +141,9 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     func locationManager(_ m: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         pendingFix?.resume(returning: locations.last)
         pendingFix = nil
-        for l in locations where l.horizontalAccuracy >= 0 && l.horizontalAccuracy < 500 {
-            onPoint?(TracePoint(at: l.timestamp, latitude: l.coordinate.latitude, longitude: l.coordinate.longitude, accuracy: l.horizontalAccuracy))
+        for l in locations {
+            let p = TracePoint(at: l.timestamp, latitude: l.coordinate.latitude, longitude: l.coordinate.longitude, accuracy: l.horizontalAccuracy)
+            if p.isUsable { onPoint?(p) }
         }
     }
 

@@ -1,7 +1,7 @@
 import SwiftUI
 import ProductiumCore
 
-/// v1.8 §7: one useful finding, what got better or harder, and one optional change to try (followed up next week).
+/// One useful finding, what got better or harder, and one optional change to try (followed up next week).
 struct WeekReviewCard: View {
     @Environment(AppModel.self) private var model
 
@@ -55,7 +55,7 @@ struct SourceConfidenceLine: View {
     let range: DateInterval
 
     var body: some View {
-        let c = TimeLog.coverage(model.state.past(in: range, now: Date(), calendar: model.cal))
+        let c = model.coverage(in: range, now: Date())
         Text("Told \(minutesLabel(c.told)) · Measured \(minutesLabel(c.measured)) · Assumed \(minutesLabel(c.assumed)) · Unknown \(minutesLabel(c.unknown))")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }

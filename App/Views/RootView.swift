@@ -101,3 +101,40 @@ struct RootView: View {
         model.deepLink = nil
     }
 }
+
+/// The "Pause Before Scrolling" automation lands here (productium://gap): start what's planned, or go back for 10 min.
+struct PauseSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let b = model.state.plan.blocks.first(where: { $0.isStudy && $0.end > Date() && $0.itemId != nil }) {
+                    Section {
+                        Button {
+                            Friction.ended(by: .productium)
+                            model.startNowOrNext()
+                            dismiss()
+                        } label: { Label("Start \(b.title)", systemImage: "play.fill") }
+                    } footer: { Text("Planned \(b.start.relativeDay) at \(b.start.hm).") }
+                }
+                Section {
+                    Button("Go Back to the App Anyway") {
+                        Friction.grant(minutes: 10)
+                        dismiss()
+                    }
+                    .foregroundStyle(.secondary)
+                } footer: {
+                    let mins = Friction.checkInMinutes
+                    Text(mins.isEmpty ? "No pause for the next 10 minutes."
+                         : "No pause for the next 10 minutes. If you're still in there after \(mins[0]) minutes, Productium will check in.")
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("Paused")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { Friction.ended(by: .productium); dismiss() } } }
+        }
+        .presentationDetents([.medium])
+    }
+}

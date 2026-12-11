@@ -9,10 +9,40 @@ enum Fx {
         return c
     }()
 
+    static func calendar(_ tz: TimeZone) -> Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = tz
+        return c
+    }
+
+    /// Toronto, where the 2026-11-18 backup was made.
+    static let toronto = calendar(TimeZone(identifier: "America/Toronto")!)
+
     static func mon(_ h: Int, _ m: Int = 0, plusDays d: Int = 0) -> Date {
         let base = cal.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: h, minute: m))!
         return cal.date(byAdding: .day, value: d, to: base)!
     }
+
+    /// Midnight starting Monday 16 Nov 2026 + `d` days.
+    static func day(_ d: Int) -> Date { mon(0, plusDays: d) }
+
+    /// An entry you logged, created when it ended (or started, while running).
+    static func told(_ title: String, _ s: Date, _ e: Date?, _ c: CategoryID = CategoryTree.free, task: UUID? = nil) -> Entry {
+        Entry(title: title, start: s, end: e, category: c, taskId: task, source: .you, createdAt: e ?? s)
+    }
+
+    /// An entry you logged, `minutes` long from `h:m` on Monday + `day`.
+    static func told(_ title: String, _ c: CategoryID, day: Int = 0, _ h: Int, _ m: Int = 0, minutes: Int = 30,
+                     place: UUID? = nil) -> Entry {
+        let s = mon(h, m, plusDays: day)
+        return Entry(title: title, start: s, end: s.addingTimeInterval(Double(minutes) * 60), category: c, placeId: place,
+                     source: .you, createdAt: s)
+    }
+
+    /// Study minutes the plan puts on Monday.
+    static func monday(_ p: Plan) -> Int { p.blocks(on: mon(12), calendar: cal).filter(\.isStudy).reduce(0) { $0 + $1.minutes } }
+
+    static func state(items: [WorkItem] = []) -> DumpState { DumpState(items: items, moods: [], screen: [], prefs: Preferences()) }
 
     static let school = Commitment(title: "School", kind: .school, weekdays: [2, 3, 4, 5, 6],
                                    start: TimeOfDay(8, 30), end: TimeOfDay(15, 0))

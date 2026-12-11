@@ -1,7 +1,7 @@
 import SwiftUI
 import ProductiumCore
 
-/// v1.8 §4: one recommended next action with its reason, two alternates on request, the group's pick for you, and
+/// One recommended next action with its reason, two alternates on request, the group's pick for you, and
 /// the day's last material plan change in one line. Windows are suggestions: any order gets the same credit.
 struct NextCard: View {
     @Environment(AppModel.self) private var model
@@ -44,7 +44,7 @@ struct NextCard: View {
                     Label("\(progress.thisWeek) done this week · \(progress.toNext) to \(progress.milestone)", systemImage: "flag.checkered")
                         .font(.footnote).foregroundStyle(.secondary)
                     Spacer()
-                    if let changes = model.planChanges, Calendar.current.isDate(changes.at, inSameDayAs: now) {
+                    if let changes = model.planChanges, model.cal.isDate(changes.at, inSameDayAs: now) {
                         Button("Plan updated \(changes.at.hm)") { showChanges = true }
                             .font(.footnote).buttonStyle(.borderless)
                     }
@@ -112,9 +112,7 @@ struct NextCard: View {
     }
 
     private func plannedToday(_ item: WorkItem) -> Int {
-        let end = Days.dayInterval(now, Calendar.current).end
-        return model.state.plan.blocks.filter { $0.itemId == item.id && $0.isStudy && $0.end > now && $0.start < end }
-            .reduce(0) { $0 + $1.minutes }
+        model.state.studyMinutesLeftToday(for: [item.id], now: now, calendar: model.cal)
     }
 
     private func fits(_ item: WorkItem) -> Bool {
@@ -152,31 +150,28 @@ struct PlanChangesSheet: View {
     }
 }
 
-/// v1.8 §3: one quiet catch-up instead of a gap picker and a confirmation queue. Collapsed by default; leaving
-/// things unknown is fine.
+/// Today's untracked and assumed stretches in one quiet card. Collapsed by default; leaving things unknown is fine.
 struct CatchUpCard: View {
     @Environment(AppModel.self) private var model
     let now: Date
     @State private var open = false
 
     var body: some View {
-        let today = Days.dayInterval(now, model.cal)
         let slices = model.todaySlices(now)
-        let gaps = Goals.gaps(slices)
-            .filter { $0.start >= today.start.addingTimeInterval(6 * 3600) && $0.end < now.addingTimeInterval(-60) }
-        let assumed = TimeLog.confirmationQueue(slices, now: now, tree: model.state.categories, schoolDay: model.isSchoolDay(now))
+        let gaps = Goals.closedGaps(slices, now: now, calendar: model.cal)
+        let assumed = model.state.confirmationQueue(slices, now: now, calendar: model.cal)
         let count = gaps.count + assumed.count
         if count > 0 {
             VStack(alignment: .leading, spacing: 8) {
                 Button { withAnimation { open.toggle() } } label: {
-                    HStack {
-                        Label("Catch Up", systemImage: "clock.arrow.circlepath").font(.headline)
-                        Spacer()
-                        Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
-                        Image(systemName: open ? "chevron.up" : "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    Card(padding: 14) {
+                        HStack {
+                            Label("Catch Up", systemImage: "clock.arrow.circlepath").font(.headline)
+                            Spacer()
+                            Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+                            Image(systemName: open ? "chevron.up" : "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
                     }
-                    .padding(14)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

@@ -42,7 +42,8 @@ final class InferenceTests: XCTestCase {
         var s = BoxState(entries: input.entries)
         let r = BoxApplier.apply(InferenceAnswers.ops(for: "No school today", c!, calendar: cal), to: &s, now: Fx.mon(11, 20), calendar: cal)
         XCTAssertTrue(r.problems.isEmpty, "\(r.problems)")
-        let today = TimeLog.past(s.entries, in: Days.dayInterval(Fx.mon(12), cal), now: Fx.mon(23), book: s.dayRules, calendar: cal)
+        let today = TimeLog.past(.init(entries: s.entries, book: s.dayRules, homeArrivals: []), in: Days.dayInterval(Fx.mon(12), cal),
+                                 now: Fx.mon(23), calendar: cal)
         XCTAssertFalse(today.contains { $0.category == CategoryTree.school })
         let essay = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(23, plusDays: 1), estimateMinutes: 120)
         let plan = Planner.plan(Fx.input(now: Fx.mon(11, 20), items: [essay], entries: s.entries))
@@ -164,7 +165,7 @@ final class ScrollEntryTests: XCTestCase {
         XCTAssertEqual(es[0].category, CategoryTree.free, "your correction stays")
         // It outranks a planned session, so the session shows as not done.
         let planned = Entry(title: "Essay", start: Fx.mon(21), end: Fx.mon(21, 45), category: CategoryTree.studying, taskId: UUID(), source: .plan)
-        let slices = TimeLog.past(es + [planned], in: DateInterval(start: Fx.mon(21), end: Fx.mon(22)), now: Fx.mon(23), calendar: cal)
+        let slices = TimeLog.past(.plain(es + [planned]), in: DateInterval(start: Fx.mon(21), end: Fx.mon(22)), now: Fx.mon(23), calendar: cal)
         XCTAssertEqual(slices.first?.entry?.title, "TikTok")
     }
 }

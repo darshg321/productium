@@ -47,6 +47,8 @@ public struct ScrollSession: Codable, Hashable, Identifiable, Sendable {
     public var countsAs: AppKind? { kind ?? (isScrolling ? .scrolling : nil) }
 }
 
+/// App sessions. Three generations of automations feed it, all still live: the pause (`opened(_:at:paused:…)`),
+/// the older "Opened an App" / "Closed a Distracting App" (`seen`, `closed(_:at:)`), v1.7.4's per kind ones.
 public struct ScrollLog: Codable, Hashable, Sendable {
     public struct Day: Codable, Hashable, Sendable {
         public var day: Date
@@ -106,6 +108,7 @@ public struct ScrollLog: Codable, Hashable, Sendable {
         }
     }
 
+    /// The pause automation (Pause Before Scrolling): starts the app's session; reopening the open app only counts an open.
     public mutating func opened(_ app: String, at now: Date, paused: Bool, calendar cal: Calendar, kind: AppKind? = nil) {
         resolve(now: now)
         let app = kind.map { app.plainKey == ScrollingApps.unnamed.plainKey ? $0.title : app } ?? app
@@ -120,7 +123,7 @@ public struct ScrollLog: Codable, Hashable, Sendable {
         bump(cal.startOfDay(for: now)) { $0.opens += 1; if paused { $0.pauses += 1 } }
     }
 
-    /// The "Opened an App" automation (any app): ends what was open and starts this app's session. The pause
+    /// Older (v1.3): the "Opened an App" automation (any app): ends what was open and starts this app's session. The pause
     /// automation may report the same opening a moment apart, so a repeat within `repeatWindow` is the same one.
     public mutating func seen(_ app: String, at now: Date, scrolling: Bool) {
         resolve(now: now)
@@ -177,6 +180,7 @@ public struct ScrollLog: Codable, Hashable, Sendable {
         days.removeAll { $0.day < cutoff }
     }
 
+    /// Older: "Closed a Distracting App" ends the open session (that app's only, when named).
     @discardableResult
     public mutating func closed(_ app: String? = nil, at now: Date) -> Int {
         resolve(now: now)
@@ -187,6 +191,7 @@ public struct ScrollLog: Codable, Hashable, Sendable {
         return sessions[i].minutes ?? 0
     }
 
+    /// Ends the open session for another reason (Productium opened, a check-in, the lock).
     @discardableResult
     public mutating func ended(by source: ScrollSession.EndSource, at now: Date) -> Int? {
         resolve(now: now)

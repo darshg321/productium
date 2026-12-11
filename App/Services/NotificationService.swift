@@ -14,35 +14,38 @@ enum NotificationService {
     /// has a text field *and* one-tap answers).
     static func register(buttons new: [String]? = nil) {
         if let new { buttons = Array(new.prefix(3)) }
-        func a(_ id: String, _ title: String, _ symbol: String? = nil, foreground: Bool = false, destructive: Bool = false) -> UNNotificationAction {
+        func a(_ action: NotificationAction, _ title: String, _ symbol: String? = nil, foreground: Bool = false,
+               destructive: Bool = false) -> UNNotificationAction {
             var o: UNNotificationActionOptions = []
             if foreground { o.insert(.foreground) }
             if destructive { o.insert(.destructive) }
-            return UNNotificationAction(identifier: id, title: title, options: o, icon: symbol.map { UNNotificationActionIcon(systemImageName: $0) })
+            return UNNotificationAction(identifier: action.id, title: title, options: o,
+                                        icon: symbol.map { UNNotificationActionIcon(systemImageName: $0) })
         }
-        func text(_ id: String, _ title: String, _ placeholder: String) -> UNTextInputNotificationAction {
-            UNTextInputNotificationAction(identifier: id, title: title, options: [], textInputButtonTitle: "Send", textInputPlaceholder: placeholder)
+        func text(_ action: NotificationAction, _ title: String, _ placeholder: String) -> UNTextInputNotificationAction {
+            UNTextInputNotificationAction(identifier: action.id, title: title, options: [], textInputButtonTitle: "Send",
+                                          textInputPlaceholder: placeholder)
         }
         func cat(_ c: NotificationCategory, _ actions: [UNNotificationAction]) -> UNNotificationCategory {
             UNNotificationCategory(identifier: c.rawValue, actions: actions, intentIdentifiers: [], options: [])
         }
-        let start = cat(.start, [a("focus.start", "Start", "play.fill"), a("focus.snooze", "10 Min Later", "clock.arrow.circlepath"),
-                                  a("task.notToday", "Not Today", "arrow.uturn.forward", destructive: true)])
-        let lead = cat(.lead, [a("focus.start", "Start Now", "play.fill")])
-        let checkIn = cat(.checkIn, [text("reply", "Reply", "e.g. good day, bio quiz thursday"), a("mood5", "😊 Good"), a("mood3", "😐 Okay"),
-                                     a("mood1", "😔 Rough")])
-        let scroll = cat(.scroll, [a("scroll.yes", "Yes"), a("scroll.stop", "No, I Stopped"), a("scroll.gap", "Something Better", foreground: true)])
-        let deadline = cat(.deadline, [a("item.focus", "Start It Now", "play.fill"), a("item.done", "It's Done", "checkmark")])
-        let untracked = cat(.untracked, buttons.enumerated().map { a("track.\($0.offset)", $0.element) }
-                            + [text("track.reply", "Something Else", "e.g. gym with Sam, homework")])
-        let sleep = cat(.sleepConfirm, [a("sleep.yes", "Yes"), text("sleep.reply", "Change", "e.g. 11:40 to 7:10")])
-        let question = cat(.question, [a("q.yes", "Yes"), text("q.reply", "Something Else", "What happened?")])
+        let start = cat(.start, [a(.focusStart, "Start", "play.fill"), a(.focusSnooze, "10 Min Later", "clock.arrow.circlepath"),
+                                  a(.notToday, "Not Today", "arrow.uturn.forward", destructive: true)])
+        let lead = cat(.lead, [a(.focusStart, "Start Now", "play.fill")])
+        let checkIn = cat(.checkIn, [text(.reply, "Reply", "e.g. good day, bio quiz thursday"), a(.mood(5), "😊 Good"),
+                                     a(.mood(3), "😐 Okay"), a(.mood(1), "😔 Rough")])
+        let scroll = cat(.scroll, [a(.scrollYes, "Yes"), a(.scrollStop, "No, I Stopped"), a(.scrollGap, "Something Better", foreground: true)])
+        let deadline = cat(.deadline, [a(.itemFocus, "Start It Now", "play.fill"), a(.itemDone, "It's Done", "checkmark")])
+        let untracked = cat(.untracked, buttons.enumerated().map { a(.track($0.offset), $0.element) }
+                            + [text(.trackReply, "Something Else", "e.g. gym with Sam, homework")])
+        let sleep = cat(.sleepConfirm, [a(.sleepYes, "Yes"), text(.sleepReply, "Change", "e.g. 11:40 to 7:10")])
+        let question = cat(.question, [a(.questionYes, "Yes"), text(.questionReply, "Something Else", "What happened?")])
         let planQ = UNNotificationCategory(identifier: planQuestionCategory, actions: [
-            a("q.sick", "Sick"), a("q.noSchool", "No School Today"), a("q.skipped", "Skipped"),
-            text("q.reply", "Something Else", "What happened?"),
+            a(.questionSick, "Sick"), a(.questionNoSchool, "No School Today"), a(.questionSkipped, "Skipped"),
+            text(.questionReply, "Something Else", "What happened?"),
         ], intentIdentifiers: [], options: [])
-        let end = cat(.sessionEnd, [a("run.pause", "Pause", "pause.fill"),
-                                    a("end.tomorrow", "Finish Tomorrow", "arrow.uturn.forward"), a("item.done", "It's Done", "checkmark")])
+        let end = cat(.sessionEnd, [a(.runPause, "Pause", "pause.fill"),
+                                    a(.endTomorrow, "Finish Tomorrow", "arrow.uturn.forward"), a(.itemDone, "It's Done", "checkmark")])
         UNUserNotificationCenter.current().setNotificationCategories([start, lead, checkIn, scroll, deadline, untracked, sleep,
                                                                       question, planQ, end])
     }

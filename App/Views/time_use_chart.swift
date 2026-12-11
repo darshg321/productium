@@ -16,7 +16,8 @@ struct TimeUseChart: View {
     private var bottomRadius: CGFloat { period == .week ? 8 : 3 }
 
     var body: some View {
-        let chartBars = bars()
+        let key = "\(period.rawValue)|\(range.start.timeIntervalSince1970)|\(range.end.timeIntervalSince1970)"
+        let chartBars = model.memo("timeUseBars", now: now, extra: key) { bars() }
         let groups = Band.allCases.filter { band in chartBars.contains { $0.band == band } }
         Text(selected.map { period == .day ? $0.formatted(.dateTime.hour()) : $0.formatted(.dateTime.weekday(.wide).day().month()) }
              ?? (period == .day ? "Time by Hour" : "Time by Day"))

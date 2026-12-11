@@ -21,6 +21,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import defaults
+
 FILE_ID = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 OP_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 ELEMENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -43,7 +45,8 @@ def _wins(new: dict, old: dict) -> bool:
 class Whiteboard:
     MAX_ELEMENTS_PER_PUSH = 2000
     MAX_ELEMENT_BYTES = 64 << 10
-    MAX_FILE_BYTES = 12 << 20
+    MAX_FILE_BYTES, MAX_PUSH_BYTES = defaults.WB_FILE_BYTES, defaults.WB_PUSH_BYTES
+    MAX_OP_BODY, MAX_SMALL_BODY, MAX_SESSION_BODY = 64 << 10, 4096, 1024
     PAIRING_SECONDS = 600
     SEEN_EVERY = 300
     KEEP_PUSHES = 1000

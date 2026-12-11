@@ -7,9 +7,13 @@ set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "run with sudo"; exit 1; }
 TARGET="${1:-prod}"
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
+# Hosts live here; the port and body limits come from productium_server/defaults.py.
+PORT=$(cd "$SRC" && python3 -m productium_server.defaults)
 case "$TARGET" in
-  prod)    NAME=productium-server;         PORT=8790; SITE=productium;         HOST=productium.darsh.app ;;
-  preview) NAME=productium-server-preview; PORT=8791; SITE=productium_preview; HOST=preview.productium.darsh.app ;;
+  prod)    NAME=productium-server;         SITE=productium;         LOG=productium;
+           HOST=productium.darsh.app; ALIASES=", productium.duckdns.org" ;;
+  preview) NAME=productium-server-preview; SITE=productium_preview; LOG=productium-preview; PORT=$((PORT + 1))
+           HOST=preview.productium.darsh.app; ALIASES="" ;;
   *) echo "usage: install.sh [prod|preview]"; exit 2 ;;
 esac
 APP=/opt/$NAME
@@ -46,16 +50,22 @@ if [[ ! -f "$ENV" ]]; then
 fi
 PORT=$(sed -n 's/^PRODUCTIUM_SERVER_PORT=//p' "$ENV" | tail -1)
 
-sed -e "s|productium-server|$NAME|g" -e "s|productium\.darsh\.app|$HOST|" "$APP/deploy/productium-server.service" \
+sed -e "s|productium-server|$NAME|g" -e "s|@HOST@|$HOST|" "$APP/deploy/productium-server.service" \
   > "/etc/systemd/system/$NAME.service"
 chmod 644 "/etc/systemd/system/$NAME.service"
 systemctl daemon-reload
 systemctl enable "$NAME" >/dev/null
 systemctl restart "$NAME"
 
-# Caddy: each site lives in its own file; the Caddyfile only imports them.
+# Caddy: each site lives in its own file, filled from deploy/site.caddy; the Caddyfile only imports them.
 CONF=/etc/caddy/$SITE.caddy
-install -m 644 "$APP/deploy/$SITE.caddy" "$CONF.new"
+VALUES=$(cd "$APP" && .venv/bin/python -m productium_server.defaults "$ENV")
+read -r UPSTREAM MAX_BACKUP MAX_WB <<< "$VALUES"
+OTHER=$([[ $TARGET == prod ]] && echo preview || echo prod)
+sed -e "s|@HOSTS@|$HOST$ALIASES|" -e "s|@LOG@|$LOG|" -e "s|@PORT@|$PORT|" -e "s|@UPSTREAM@|$UPSTREAM|" \
+  -e "s|@MAX_BACKUP@|$MAX_BACKUP|" -e "s|@MAX_WB@|$MAX_WB|" -e "/^@$OTHER\b/d" -e "s|^@$TARGET||" \
+  "$APP/deploy/site.caddy" > "$CONF.new"
+chmod 644 "$CONF.new"
 grep -q "^import $CONF\$" /etc/caddy/Caddyfile || echo "import $CONF" >> /etc/caddy/Caddyfile
 cp -a "$CONF" "$CONF.old" 2>/dev/null || true
 mv "$CONF.new" "$CONF"

@@ -20,7 +20,8 @@ public enum PatternFinder {
         let today = cal.startOfDay(for: now)
         let dayList = (1...days).compactMap { cal.date(byAdding: .day, value: -$0, to: today) }.reversed()
         var slicesByDay: [Date: [LogSlice]] = [:]
-        for d in dayList { slicesByDay[d] = TimeLog.past(entries, in: Days.dayInterval(d, cal), now: now, book: book, homeArrivals: homeArrivals, calendar: cal) }
+        let log = TimeLog.Input(entries: entries, book: book, homeArrivals: homeArrivals)
+        for d in dayList { slicesByDay[d] = TimeLog.past(log, in: Days.dayInterval(d, cal), now: now, calendar: cal) }
         var out: [Pattern] = []
         out += followThrough(entries: entries, now: now, from: dayList.first ?? today, calendar: cal)
         out += after(slicesByDay, tree: tree, calendar: cal)

@@ -1,9 +1,8 @@
 import Foundation
 
-// v1.1 Part F: celebrations for what the student is trying to do, never for using Productium. Deterministic and
-// budgeted: at most one big moment a day and a few medium ones a week (celebrations that fire on every tap stop
-// working); a small one sometimes becomes medium by surprise, seeded per day so tests are reproducible. Copy says
-// what happened, from data. No points, no streaks that can break, no punishment.
+// Celebrations for what the student is trying to do, never for using Productium. Deterministic and budgeted:
+// `bigPerDay` big and `mediumPerWeek` medium moments (milestones keep theirs); a small one sometimes becomes medium
+// by surprise, seeded per day so tests are reproducible. Copy says what happened, from data. No points or streaks.
 
 public enum RewardIntensity: Int, Codable, Comparable, Sendable {
     case small, medium, big
@@ -78,9 +77,9 @@ public struct RewardSettings: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        level = (try? c.decodeIfPresent(CelebrationLevel.self, forKey: .level)) ?? .full
-        surpriseRate = (try? c.decodeIfPresent(Double.self, forKey: .surpriseRate)) ?? Rewards.defaultSurpriseRate
-        sound = (try? c.decodeIfPresent(Bool.self, forKey: .sound)) ?? false
+        level = c.lenient(.level, .full)
+        surpriseRate = c.lenient(.surpriseRate, Rewards.defaultSurpriseRate)
+        sound = c.lenient(.sound, false)
     }
 }
 

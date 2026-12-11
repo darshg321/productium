@@ -1,5 +1,5 @@
 # Deploys productium-server (with the Whiteboard page) on the Pi after the server tests pass:
-#  • push to dev  → preview.productium.darsh.app (its own service, port 8791 and data)
+#  • push to dev  → preview.productium.darsh.app (its own service, port and data)
 #  • push to main → productium.darsh.app
 # The deploy job runs on a self-hosted runner on the Pi (labels: self-hosted, pi), which may only run
 # `sudo /usr/local/sbin/productium-deploy` (server/deploy/productium_deploy). Nothing is reached over SSH and no
@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.11" }  # the Pi's Python (Raspberry Pi OS bookworm)
+        with: { python-version-file: server/.python-version }
       - run: pip install -q -r requirements.txt pytest && python -m pytest -q tests
         working-directory: server
 

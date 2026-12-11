@@ -31,9 +31,8 @@ plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes.0 -string "$scheme" "$plis
 for x in "$app"/PlugIns/*.appex; do
   plutil -replace CFBundleIdentifier -string "$id.$(plutil -extract CFBundleIdentifier raw "$x/Info.plist" | awk -F. '{print $NF}')" "$x/Info.plist"
   identity "$x/Info.plist"
-  codesign -f -s - "$x"
 done
-codesign -f -s - --entitlements "$ent" "$app"
+"$(dirname "$0")/adhoc_sign.sh" "$app" "$ent"
 plutil -p "$plist" | grep -E '"(CFBundleIdentifier|CFBundleDisplayName|ProductiumURLScheme|CFBundleShortVersionString|CFBundleVersion)"'
 
 rm -f "$out"

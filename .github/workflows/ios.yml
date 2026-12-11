@@ -20,30 +20,24 @@ on:
       - "Widgets/**"
       - "project.yml"
       - ".github/workflows/ios.yml"
+      - ".github/actions/**"
       - "scripts/build_key.sh"
       - "scripts/release_from_dev.sh"
+      - "scripts/adhoc_sign.sh"
   workflow_dispatch:
-
-env:
-  BUNDLE_PREFIX: ${{ vars.BUNDLE_PREFIX || 'com.example' }}
-  # Dev builds are a separate app (own bundle id, name, icon, URL scheme and data) next to the release one.
-  APP_ID: ${{ format('{0}.productium{1}', vars.BUNDLE_PREFIX || 'com.example', github.ref == 'refs/heads/dev' && '.dev' || '') }}
-  APP_NAME: ${{ github.ref == 'refs/heads/dev' && 'Productium Dev' || 'Productium' }}
-  APP_SCHEME: ${{ github.ref == 'refs/heads/dev' && 'productium-dev' || 'productium' }}
-  APP_ICON: ${{ github.ref == 'refs/heads/dev' && 'AppIconDev' || 'AppIcon' }}
 
 jobs:
   core-tests:
     runs-on: ubuntu-latest
-    # 6.2.x, the latest patch (local runs use 6.2.1, AGENTS.md).
-    container: swift:6.2-noble
+    # The one place CI names the Swift toolchain (also in the cache key below); local runs use the same (AGENTS.md).
+    container: swift:6.2.1-noble
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
           path: Packages/ProductiumCore/.build
-          key: core-build-${{ runner.os }}-6.2-${{ hashFiles('Packages/ProductiumCore/Package.swift', 'Packages/ProductiumCore/Package.resolved') }}
-          restore-keys: core-build-${{ runner.os }}-6.2-
+          key: core-build-${{ runner.os }}-6.2.1-${{ hashFiles('Packages/ProductiumCore/Package.swift', 'Packages/ProductiumCore/Package.resolved') }}
+          restore-keys: core-build-${{ runner.os }}-6.2.1-
       - run: swift test
         working-directory: Packages/ProductiumCore
 
@@ -53,10 +47,10 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
-      - uses: maxim-lobanov/setup-xcode@v1
-        with: { xcode-version: latest-stable }
-      - run: command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
-      - run: xcodegen generate
+      - uses: ./.github/actions/app_setup
+        with:
+          dev: ${{ github.ref == 'refs/heads/dev' }}
+          bundle-prefix: ${{ vars.BUNDLE_PREFIX }}
       - uses: actions/cache@v4
         with:
           path: ~/Library/Developer/Xcode/DerivedData
@@ -131,6 +125,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
+      - name: App identity and entitlements (app.ent)
+        uses: ./.github/actions/app_setup
+        with:
+          dev: ${{ github.ref == 'refs/heads/dev' }}
+          bundle-prefix: ${{ vars.BUNDLE_PREFIX }}
+          generate: "false"
       - name: Work out the version
         id: version
         run: |
@@ -142,17 +142,6 @@ jobs:
           last=$(git tag --list "v$base.*" --sort=-v:refname | awk -F. '!found && NF == 3 && $3 ~ /^(0|[1-9][0-9]*)$/ { print; found = 1 }')
           if [ -z "$last" ]; then v="$base.0"; else v="$base.$(( ${last##*.} + 1 ))"; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
-      - name: Entitlements for the ad-hoc signature (the re-signer keeps the HealthKit entitlement)
-        run: |
-          cat > app.ent <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>com.apple.developer.healthkit</key><true/>
-            <key>com.apple.developer.healthkit.access</key><array/>
-            <key>com.apple.developer.healthkit.background-delivery</key><true/>
-          </dict></plist>
-          PLIST
       - name: Reuse the dev build (same app code, built and tested on dev)
         id: reuse
         if: needs.code-changed.outputs.reuse == 'true'
@@ -169,13 +158,11 @@ jobs:
           scripts/release_from_dev.sh dev.ipa Productium-free.ipa "$APP_ID" "$APP_NAME" "$APP_SCHEME" "$APP_ICON" \
             "${{ steps.version.outputs.version }}" "${{ github.run_number }}" app.ent
           echo "done=true" >> "$GITHUB_OUTPUT"
-      - uses: maxim-lobanov/setup-xcode@v1
+      - uses: ./.github/actions/app_setup
         if: steps.reuse.outputs.done != 'true'
-        with: { xcode-version: latest-stable }
-      - run: command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
-        if: steps.reuse.outputs.done != 'true'
-      - run: xcodegen generate
-        if: steps.reuse.outputs.done != 'true'
+        with:
+          dev: ${{ github.ref == 'refs/heads/dev' }}
+          bundle-prefix: ${{ vars.BUNDLE_PREFIX }}
       - name: Build for device, unsigned
         if: steps.reuse.outputs.done != 'true'
         run: |
@@ -190,8 +177,7 @@ jobs:
         run: |
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Productium.app Payload/
-          for x in Payload/Productium.app/PlugIns/*.appex; do codesign -f -s - "$x"; done
-          codesign -f -s - --entitlements app.ent Payload/Productium.app
+          scripts/adhoc_sign.sh Payload/Productium.app app.ent
           zip -qry Productium-free.ipa Payload
       - name: Dev build (rolling pre-release, never tagged as a version)
         if: github.ref == 'refs/heads/dev'

@@ -2,6 +2,56 @@
 
 How it got here, by version. Current behaviour is in the other docs; this is only the record.
 
+## v1.9 (cleanup: `plan_v1.9.md`)
+
+No new features: bugs a full read of the code found, dead code removed, one implementation per job, files split by
+what they hold, and docs an agent can afford to read.
+
+**For users**
+- Data safety: an unreadable or not-yet-readable `state.json` is set aside or waited for, never overwritten with an
+  empty state; a backup from a newer build is refused; a failed telemetry read no longer blocks saving. Schema 17
+  retires dead fields (`Migrations.retired`).
+- Box fixes: `entry change` with `ref@date` edits the right entry; removing a task removes its steps and their
+  sessions; reverting a category tidy-up only undoes the newest run; merged or removed categories are remapped
+  everywhere (tasks, buttons, goals, rules); a date-only due is the end of that day; "23:00–07:00" ends the next day.
+  Steps inherit their parent's topics and Not Before, and Box subtasks chain one after another (`prerequisiteStep`).
+- Logged work now counts where `completedMinutes` used to be read (deadline nudges, insight context, Tasks). Mixed
+  Home Time is counted by every reader of the log, Box goal lines included. Location fixes worse than 200 m are
+  dropped. Places' Week / Month and the Goals card use the calendar week / month.
+- Text: clock times read "9:05", not "09:05", in next-action reasons; durations "1 hr 30 min"; day titles say
+  "Yesterday". Sleep need "8.5 h" is stored as 510 min. The taxonomy prompt states its real 12-op limit. A median
+  of an even count is the upper middle everywhere (routine minutes, typical scrolling, the Screen Time taper's
+  baseline).
+- Removed: streak, levels, XP, the Box's streak line and the Live Activity flame (milestones stay); pinned charts;
+  the Recap banner; the place-naming card. The Weekly Note is back on Review.
+- Notifications off clears ours; `intent.` notifications are ours too; two toasts no longer clear each other's Undo.
+- Faster and lighter: the planner's forecast is computed in the replan; plan effects (notifications, calendar
+  export) are skipped when nothing changed; the export is built off the main thread; backups run only from the slow
+  half of a refresh and a failed upload waits an hour. Start Focus goes through the Box's start path; Not Today is
+  Finish Tomorrow.
+- Server: one auth and body path; an oversized Whiteboard body gets 413 (the page drops it instead of retrying);
+  Caddy's Whiteboard cap is 12 MiB; failed Create Task ops can be retried; old pushes, ops and conflicts are pruned;
+  a failed Whiteboard build stops the deploy.
+
+**For agents**
+- AGENTS.md is the only always-read file; DESIGN.md became `docs/` (current behaviour only; history here).
+- App: `AppModel.swift` split into one extension file per job; App code persists through
+  `commit(.save | .replan, log:, toast:)`; `Persistence` lives in `persistence.swift`; backups in
+  `backup_coordinator.swift`; server requests through `ServerHTTP`; Settings, Today and Schedule split into
+  `settings_*`, `today_view` / `today_cards`, `schedule_view`. Shared: `now_activity_attributes` /
+  `now_activity_intents`.
+- Core: `BoxOps` split per noun (`box_ops_*`); `Planner` into `planner_days` / `planner_demands`; files renamed for
+  what they hold (`ai_response`, `loose_json`, `structured_repair`, `model_text`, `knobs`, `behaviour_policy`, `refs`,
+  `event_match`, `routines`, `wake_planner`, `work_done`, `plan_history`, `screen_ocr`, `reminder_mirror`,
+  `activity_toggle`); logic moved out of the App into core with tests. One helper per job: `DayKeys.key`,
+  `TimeText`, `minutesLabel`, `[Int].median`, `Days.endOfDay`, `WorkItem.step(of:…)`, `removeTask`,
+  `TracePoint.isUsable`, the lenient decoder, `ExportBundle` coders. `TimeLog.past` takes a `TimeLog.Input`
+  (`state.logInput(in:)`). `Migrations.steps` are named and checked for a contiguous chain.
+- Tests filed by module (no per-release files); server tests share `conftest.py`; `smoke.txt` fails on an unknown
+  scroll id. CI: one composite action (`.github/actions/app_setup`), `scripts/adhoc_sign.sh`, cached builds; the
+  server's port and limits are in `defaults.py` and fill one Caddy template (`site.caddy`); Python pinned in
+  `server/.python-version`.
+
 ## 13. Status and known loose ends
 
 - Goals (schema 14): one Goals screen (`GoalsEditor`, Settings, setup and Skills) holds life goals with their

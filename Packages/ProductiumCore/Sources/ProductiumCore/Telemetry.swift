@@ -82,7 +82,7 @@ public enum Diagnostics {
         d["schema"] = "\(s.schema)"
         for src in EntrySource.allCases { d["entries.\(src.rawValue)"] = "\(s.entries.filter { $0.source == src }.count)" }
         d["entries.repeating"] = "\(s.entries.filter { $0.repeats != nil }.count)"
-        d["running"] = TimeLog.running(s.entries).map { "\($0.title) since \(ISO8601DateFormatter().string(from: $0.start))" } ?? "none"
+        d["running"] = TimeLog.running(s.entries).map { "\($0.title) since \(Exporter.iso($0.start))" } ?? "none"
         d["rules"] = "\(s.rules.count)"
         d["tasks.open"] = "\(s.items.filter(\.isOpen).count)"
         d["categories"] = "\(s.categories.nodes.count)"
@@ -97,7 +97,7 @@ public enum Diagnostics {
         for area in TelemetryEvent.Area.allCases {
             let ev = s.telemetry.events.filter { $0.area == area }
             guard let last = ev.last else { continue }
-            d["telemetry.\(area.rawValue)"] = "\(ev.count) events, last \(last.name) at \(ISO8601DateFormatter().string(from: last.at))"
+            d["telemetry.\(area.rawValue)"] = "\(ev.count) events, last \(last.name) at \(Exporter.iso(last.at))"
         }
         if let e = s.telemetry.events.last(where: { $0.level == .error }) {
             d["lastError"] = "\(e.area.rawValue).\(e.name) \(e.detail.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))"

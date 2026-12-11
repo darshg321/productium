@@ -43,7 +43,8 @@ public struct RingModel: Hashable, Sendable {
     public static func make(entries: [Entry], tree: CategoryTree, range: DateInterval, now: Date, forecast: [CategoryID: Int]? = nil,
                             previous: DateInterval? = nil, book: DayRuleBook = DayRuleBook(), homeArrivals: [Date] = [],
                             calendar cal: Calendar) -> RingModel {
-        let past = TimeLog.past(entries, in: range, now: now, book: book, homeArrivals: homeArrivals, calendar: cal)
+        let log = TimeLog.Input(entries: entries, book: book, homeArrivals: homeArrivals)
+        let past = TimeLog.past(log, in: range, now: now, calendar: cal)
         var leaves = TimeLog.totals(past)
         var cats: [CategoryID: Int] = [:]
         for (c, m) in leaves { cats[level2(c, tree), default: 0] += m }
@@ -56,7 +57,7 @@ public struct RingModel: Hashable, Sendable {
         }
         var prev: [CategoryID: Int] = [:]
         if let p = previous {
-            for (c, m) in TimeLog.totals(TimeLog.past(entries, in: p, now: now, book: book, homeArrivals: homeArrivals, calendar: cal)) { prev[level2(c, tree), default: 0] += m }
+            for (c, m) in TimeLog.totals(TimeLog.past(log, in: p, now: now, calendar: cal)) { prev[level2(c, tree), default: 0] += m }
         }
         func slice(_ id: CategoryID) -> RingSlice {
             let n = tree.node(id)

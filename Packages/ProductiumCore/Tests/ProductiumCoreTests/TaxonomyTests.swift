@@ -57,6 +57,10 @@ final class TaxonomyTests: XCTestCase {
         XCTAssertEqual(refused, ["merge: you filed time under Bball", "merge: a correction of yours points at Hoops"])
     }
 
+    func testThePromptAsksForNoMoreOpsThanAreApplied() {
+        XCTAssertTrue(TaxonomyPass.system().contains("at most \(TaxonomyPass.maxOps);"))
+    }
+
     func testDueAtMostDailyAndWhenThinLeavesFill() {
         var (tree, es, _) = fixture()
         var log = TaxonomyLog()

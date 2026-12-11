@@ -231,7 +231,7 @@ public struct ChangeLog: Codable, Hashable, Sendable {
         switch p.change {
         case .knob(let key, let to):
             p.previous = Knobs.value(key, in: s.policy)
-            guard case .changed = Knobs.set(key, String(to), by: .reflection, in: &s) else { return "\(key) couldn't be set" }
+            guard case .changed = Knobs.set(key, String(to), by: .reflection, in: &s, now: now, calendar: .current) else { return "\(key) couldn't be set" }
         case .starterStep(let parent, let title, _):
             // v1.2 H4: the first step is named on the task itself (reminders say it), not added as another task.
             guard let i = s.items.firstIndex(where: { $0.id == parent }) else { return "No task" }
@@ -298,9 +298,9 @@ public struct ChangeLog: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        changes = (try? c.decode([LoggedChange].self, forKey: .changes)) ?? []
-        runs = (try? c.decode([InsightRun].self, forKey: .runs)) ?? []
-        _pinned = (try? c.decode(SortedSet<String>.self, forKey: .pinned)) ?? SortedSet(wrappedValue: [])
+        changes = c.lenient(.changes, [])
+        runs = c.lenient(.runs, [])
+        _pinned = c.lenient(.pinned, SortedSet(wrappedValue: []))
     }
 
     public func encode(to encoder: Encoder) throws {

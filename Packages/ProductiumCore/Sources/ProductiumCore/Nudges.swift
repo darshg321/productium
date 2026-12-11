@@ -52,9 +52,8 @@ public struct NudgeSettings: Codable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = NudgeSettings()
-        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? def }
-        level = v(.level, d.level)
-        arrivingHome = v(.arrivingHome, d.arrivingHome)
+        level = c.lenient(.level, d.level)
+        arrivingHome = c.lenient(.arrivingHome, d.arrivingHome)
     }
 }
 
@@ -298,19 +297,38 @@ public enum NudgePlanner {
     public static func plan(_ input: NudgeInput) -> [PlannedNudge] {
         let now = input.now
         let end = now.addingTimeInterval(horizon)
-        let level = input.settings.level
-        let plan = input.plan
-        var out: [PlannedNudge] = []
-        func add(_ n: PlannedNudge) { if n.at > now.addingTimeInterval(30) && n.at < end { out.append(n) } }
-        func time(_ d: Date) -> String { input.timeLabel?(d) ?? clock(d, input.calendar) }
-
-        let study = plan.blocks.filter { $0.isStudy && $0.end > now && $0.start < end && !input.answeredBlockIds.contains($0.id) }
-        if let b = plan.blocks.first(where: { $0.id == input.startedBlockId && $0.isStudy && $0.itemId != nil && $0.end > now }) {
-            add(PlannedNudge(id: "plan.end.\(b.id)", kind: .sessionEnd, at: b.end, title: "Time's up: \(b.title)",
-                             body: sessionEndBody(b, study: plan.blocks.filter(\.isStudy).sorted { $0.start < $1.start },
-                                                  standUp: input.prompts.notifies(.movement) && level != .gentle),
-                             blockId: b.id, itemId: b.itemId))
+        func time(_ d: Date) -> String { input.timeLabel?(d) ?? TimeText.clock12(d, input.calendar) }
+        var all = sessionEnd(input) + sessions(input, end: end, time: time) + errands(input, end: end)
+            + evening(input, end: end, time: time)
+        // v1.8: before you wake, only what today needs to keep pace; nothing when there's none.
+        if let w = input.plan.wakePlans.first(where: { $0.wake > now && $0.wake < end }), let brief = paceBrief(w, input: input, time: time) {
+            all.append(brief)
         }
+        if let review = weeklyReview(input) { all.append(review) }
+        all += leaving(input, end: end, time: time) + deadlines(input, time: time) + daylight(input, end: end)
+            + intentions(input)
+        let out = all.filter { $0.at > now.addingTimeInterval(30) && $0.at < end }
+        let kept = input.prompts.filter(out).filter { !input.plan.isMuted($0.kind, at: $0.at, calendar: input.calendar) }
+        let quiet = quietWhileWorking(kept, running: input.running, tree: input.tree)
+        return Array(dedupe(quiet).sorted { $0.at < $1.at }.prefix(input.limit))
+    }
+
+    /// "Time's up" for the session you started.
+    static func sessionEnd(_ input: NudgeInput) -> [PlannedNudge] {
+        let plan = input.plan
+        guard let b = plan.blocks.first(where: { $0.id == input.startedBlockId && $0.isStudy && $0.itemId != nil && $0.end > input.now })
+        else { return [] }
+        return [PlannedNudge(id: "plan.end.\(b.id)", kind: .sessionEnd, at: b.end, title: "Time's up: \(b.title)",
+                             body: sessionEndBody(b, study: plan.blocks.filter(\.isStudy).sorted { $0.start < $1.start },
+                                                  standUp: input.prompts.notifies(.movement) && input.settings.level != .gentle),
+                             blockId: b.id, itemId: b.itemId)]
+    }
+
+    /// Lead-up, start and follow-ups for each study session ahead.
+    static func sessions(_ input: NudgeInput, end: Date, time: (Date) -> String) -> [PlannedNudge] {
+        let level = input.settings.level
+        let study = input.plan.blocks.filter { $0.isStudy && $0.end > input.now && $0.start < end && !input.answeredBlockIds.contains($0.id) }
+        var out: [PlannedNudge] = []
         for (i, b) in study.enumerated() {
             let started = b.id == input.startedBlockId
             let snoozed = input.snoozedBlockIds.contains(b.id)
@@ -318,118 +336,138 @@ public enum NudgePlanner {
             let elsewhere = input.running != nil && !started
             let backToBack = i > 0 && study[i - 1].end >= b.start.addingTimeInterval(-15 * 60)
             let item = b.itemId.flatMap { id in input.items.first { $0.id == id } }
-            let copy = TaskCopy.make(b, item: item, plan: plan, calendar: input.calendar, time: time)
+            let copy = TaskCopy.make(b, item: item, plan: input.plan, calendar: input.calendar, time: time)
             // D1: the Live Activity shows what's next and counts down, so no lead-up or "min left" on top of it.
-            if !started && !snoozed {
-                if level != .gentle && !backToBack && b.minutes >= 20 && !elsewhere && !input.liveActivity {
-                    add(PlannedNudge(id: "plan.lead.\(b.id)", kind: .leadUp, at: b.start.addingTimeInterval(-10 * 60),
-                              title: "In 10 minutes: \(b.title)", body: copy.first,
-                              blockId: b.id, itemId: b.itemId))
-                }
-                add(PlannedNudge(id: "plan.start.\(b.id)", kind: .start, at: b.start, title: b.title,
-                          body: copy.body, blockId: b.id, itemId: b.itemId, deeplink: "productium://now", urgent: true))
-                let followUps = Array(level.followUps.map { max(2, $0 + input.policy.followUpShiftMinutes) }.prefix(level == .persistent ? 2 : 1))
-                for (k, m) in followUps.enumerated() where !elsewhere && !input.liveActivity
-                    && Double(m) * 60 < b.end.timeIntervalSince(b.start) - 5 * 60 {
-                    let left = b.minutes - m
-                    add(PlannedNudge(id: "plan.follow.\(b.id).\(k)", kind: .followUp, at: b.start.addingTimeInterval(Double(m) * 60),
-                              title: "\(b.title): \(left) min left",
-                              body: "Even 10 minutes counts. \(copy.first)",
-                              blockId: b.id, itemId: b.itemId, deeplink: "productium://now", urgent: level == .persistent))
-                }
+            guard !started && !snoozed else { continue }
+            if level != .gentle && !backToBack && b.minutes >= 20 && !elsewhere && !input.liveActivity {
+                out.append(PlannedNudge(id: "plan.lead.\(b.id)", kind: .leadUp, at: b.start.addingTimeInterval(-10 * 60),
+                                        title: "In 10 minutes: \(b.title)", body: copy.first,
+                                        blockId: b.id, itemId: b.itemId))
+            }
+            out.append(PlannedNudge(id: "plan.start.\(b.id)", kind: .start, at: b.start, title: b.title,
+                                    body: copy.body, blockId: b.id, itemId: b.itemId, deeplink: "productium://now", urgent: true))
+            let followUps = Array(level.followUps.map { max(2, $0 + input.policy.followUpShiftMinutes) }.prefix(level == .persistent ? 2 : 1))
+            for (k, m) in followUps.enumerated() where !elsewhere && !input.liveActivity
+                && Double(m) * 60 < b.end.timeIntervalSince(b.start) - 5 * 60 {
+                let left = b.minutes - m
+                out.append(PlannedNudge(id: "plan.follow.\(b.id).\(k)", kind: .followUp, at: b.start.addingTimeInterval(Double(m) * 60),
+                                        title: "\(b.title): \(left) min left",
+                                        body: "Even 10 minutes counts. \(copy.first)",
+                                        blockId: b.id, itemId: b.itemId, deeplink: "productium://now", urgent: level == .persistent))
             }
         }
+        return out
+    }
 
-        for b in plan.blocks where b.kind == .event && b.itemId != nil && b.end > now && b.start < end {
-            add(PlannedNudge(id: "plan.errand.\(b.id)", kind: .start, at: b.start, title: "At school: \(b.title)",
-                      body: b.hint ?? "Do this between classes.", blockId: b.id, itemId: b.itemId))
+    /// Tasks to do at school.
+    static func errands(_ input: NudgeInput, end: Date) -> [PlannedNudge] {
+        input.plan.blocks.filter { $0.kind == .event && $0.itemId != nil && $0.end > input.now && $0.start < end }.map { b in
+            PlannedNudge(id: "plan.errand.\(b.id)", kind: .start, at: b.start, title: "At school: \(b.title)",
+                         body: b.hint ?? "Do this between classes.", blockId: b.id, itemId: b.itemId)
         }
+    }
 
+    /// The check-in before wind-down, wind-down itself, bedtime and "still up?".
+    static func evening(_ input: NudgeInput, end: Date, time: (Date) -> String) -> [PlannedNudge] {
+        let now = input.now, level = input.settings.level, plan = input.plan
+        var out: [PlannedNudge] = []
         if let wind = plan.blocks.first(where: { $0.kind == .windDown && $0.start > now.addingTimeInterval(30 * 60) && $0.start < end }) {
-            add(PlannedNudge(id: "plan.checkin", kind: .checkIn, at: wind.start.addingTimeInterval(-30 * 60),
-                      title: "20-second check-in",
-                      body: "How was today? Anything new due? Press and hold to reply, no need to open the app."))
+            out.append(PlannedNudge(id: "plan.checkin", kind: .checkIn, at: wind.start.addingTimeInterval(-30 * 60),
+                                    title: "20-second check-in",
+                                    body: "How was today? Anything new due? Press and hold to reply, no need to open the app."))
         }
         for w in plan.blocks where w.kind == .windDown && w.end > now && w.start < end {
-            add(PlannedNudge(id: "plan.wind.\(w.id)", kind: .windDown, at: w.start, title: "Wind-down",
-                      body: "Bed at \(time(w.end)). Screens off, lights low, phone on the charger outside the bedroom."))
+            out.append(PlannedNudge(id: "plan.wind.\(w.id)", kind: .windDown, at: w.start, title: "Wind-down",
+                                    body: "Bed at \(time(w.end)). Screens off, lights low, phone on the charger outside the bedroom."))
         }
         for s in plan.blocks where s.kind == .sleep && s.start > now && s.start < end {
             if level != .gentle {
-                add(PlannedNudge(id: "plan.bed.\(s.id)", kind: .bedtime, at: s.start, title: "Bedtime",
-                          body: s.hint.map { "Lights out now for \($0)." } ?? "Lights out now.", urgent: true))
+                out.append(PlannedNudge(id: "plan.bed.\(s.id)", kind: .bedtime, at: s.start, title: "Bedtime",
+                                        body: s.hint.map { "Lights out now for \($0)." } ?? "Lights out now.", urgent: true))
             }
             if level == .persistent {
-                add(PlannedNudge(id: "plan.stillup.\(s.id)", kind: .stillUp, at: s.start.addingTimeInterval(20 * 60),
-                          title: "Still up?", body: "Every 20 minutes now is 20 minutes less sleep. Put the phone down. Tomorrow's plan is ready."))
+                out.append(PlannedNudge(id: "plan.stillup.\(s.id)", kind: .stillUp, at: s.start.addingTimeInterval(20 * 60),
+                                        title: "Still up?", body: "Every 20 minutes now is 20 minutes less sleep. Put the phone down. Tomorrow's plan is ready."))
             }
         }
+        return out
+    }
 
-        // v1.8: before you wake, only what today needs to keep pace; nothing when there's none.
-        if let w = plan.wakePlans.first(where: { $0.wake > now && $0.wake < end }), let brief = paceBrief(w, input: input, time: time) {
-            add(brief)
-        }
-        if let review = weeklyReview(input) { add(review) }
-        for w in plan.wakePlans where (w.leaveBy ?? .distantPast) > now {
+    /// "Leave in 10 minutes" and "Time to go" before the first commitment.
+    static func leaving(_ input: NudgeInput, end: Date, time: (Date) -> String) -> [PlannedNudge] {
+        var out: [PlannedNudge] = []
+        for w in input.plan.wakePlans where (w.leaveBy ?? .distantPast) > input.now {
             guard let leave = w.leaveBy, leave < end else { continue }
-            if level != .gentle {
-                add(PlannedNudge(id: "plan.leave.soon.\(Int(leave.timeIntervalSince1970))", kind: .leaveSoon,
-                          at: leave.addingTimeInterval(-10 * 60), title: "Leave in 10 minutes",
-                          body: "Out the door at \(time(leave)). Shoes, bag, keys.", urgent: true))
+            if input.settings.level != .gentle {
+                out.append(PlannedNudge(id: "plan.leave.soon.\(Int(leave.timeIntervalSince1970))", kind: .leaveSoon,
+                                        at: leave.addingTimeInterval(-10 * 60), title: "Leave in 10 minutes",
+                                        body: "Out the door at \(time(leave)). Shoes, bag, keys.", urgent: true))
             }
-            add(PlannedNudge(id: "plan.leave.now.\(Int(leave.timeIntervalSince1970))", kind: .leaveNow, at: leave,
-                      title: "Time to go", body: w.firstCommitment.map { "Leave now to be there by \(time($0))." } ?? "Leave now.",
-                      urgent: true))
+            out.append(PlannedNudge(id: "plan.leave.now.\(Int(leave.timeIntervalSince1970))", kind: .leaveNow, at: leave,
+                                    title: "Time to go", body: w.firstCommitment.map { "Leave now to be there by \(time($0))." } ?? "Leave now.",
+                                    urgent: true))
         }
+        return out
+    }
 
-        if input.prompts.notifies(.deadline) {
-            for item in input.items where item.isOpen && item.parentId == nil && item.due > now {
-                let left = TaskProgress.remaining(item, entries: input.entries, now: now)
-                guard left > 0 || item.kind.isMemoryBased else { continue }
-                let cal = input.calendar
-                let next = plan.blocks.first { $0.isStudy && $0.itemId == item.id && $0.start > now }
-                let nextText = next.map { " Next session \(dayWord($0.start, now: now, cal))\(time($0.start))." } ?? ""
-                if let dayBefore = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: item.due)),
-                   let six = cal.date(bySettingHour: 18, minute: 0, second: 0, of: dayBefore) {
-                    let what = item.kind.isMemoryBased ? "One more round of self-testing tonight beats rereading." :
-                        "About \(minutesLabel(left)) of it left."
-                    add(PlannedNudge(id: "plan.due.\(item.id)", kind: .deadline, at: six,
-                              title: "Due tomorrow at \(time(item.due)): \(item.title)", body: what + nextText,
-                              itemId: item.id, deeplink: "productium://tasks"))
-                }
-                if level == .persistent, cal.component(.hour, from: item.due) >= 11 {
-                    add(PlannedNudge(id: "plan.dueday.\(item.id)", kind: .deadline, at: item.due.addingTimeInterval(-3 * 3600),
-                              title: "Due at \(time(item.due)): \(item.title)",
-                              body: "Three hours left. If it's not done, a finished good-enough version beats a perfect late one.",
-                              itemId: item.id, deeplink: "productium://tasks", urgent: true))
-                }
+    /// The evening before a task is due, and (persistent) three hours before.
+    static func deadlines(_ input: NudgeInput, time: (Date) -> String) -> [PlannedNudge] {
+        guard input.prompts.notifies(.deadline) else { return [] }
+        let now = input.now, cal = input.calendar
+        var out: [PlannedNudge] = []
+        for item in input.items where item.isOpen && item.parentId == nil && item.due > now {
+            let left = TaskProgress.remaining(item, entries: input.entries, now: now)
+            guard left > 0 || item.kind.isMemoryBased else { continue }
+            let next = input.plan.blocks.first { $0.isStudy && $0.itemId == item.id && $0.start > now }
+            let nextText = next.map { " Next session \(dayWord($0.start, now: now, cal))\(time($0.start))." } ?? ""
+            if let dayBefore = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: item.due)),
+               let six = cal.date(bySettingHour: 18, minute: 0, second: 0, of: dayBefore) {
+                let what = item.kind.isMemoryBased ? "One more round of self-testing tonight beats rereading." :
+                    "About \(minutesLabel(left)) of it left."
+                out.append(PlannedNudge(id: "plan.due.\(item.id)", kind: .deadline, at: six,
+                                        title: "Due tomorrow at \(time(item.due)): \(item.title)", body: what + nextText,
+                                        itemId: item.id, deeplink: "productium://tasks"))
             }
-        }
-
-        if input.prompts.notifies(.daylight) && level != .gentle {
-            for w in plan.wakePlans where w.wake > now && w.wake < end {
-                let day = input.calendar.startOfDay(for: w.day)
-                guard w.firstCommitment == nil, plan.blocks.allSatisfy({ !($0.kind == .commitment && input.calendar.isDate($0.start, inSameDayAs: day)) }) else { continue }
-                add(PlannedNudge(id: "plan.daylight.\(Int(day.timeIntervalSince1970))", kind: .daylight, at: w.wake.addingTimeInterval(45 * 60),
-                                 title: "Get some morning light",
-                                 body: "Ten minutes outside in the first couple of hours helps your body clock, and tonight's sleep.",
-                                 deeplink: "productium://today"))
+            if input.settings.level == .persistent, cal.component(.hour, from: item.due) >= 11 {
+                out.append(PlannedNudge(id: "plan.dueday.\(item.id)", kind: .deadline, at: item.due.addingTimeInterval(-3 * 3600),
+                                        title: "Due at \(time(item.due)): \(item.title)",
+                                        body: "Three hours left. If it's not done, a finished good-enough version beats a perfect late one.",
+                                        itemId: item.id, deeplink: "productium://tasks", urgent: true))
             }
         }
+        return out
+    }
 
+    /// Morning light on days with nothing fixed.
+    static func daylight(_ input: NudgeInput, end: Date) -> [PlannedNudge] {
+        guard input.prompts.notifies(.daylight) && input.settings.level != .gentle else { return [] }
+        let plan = input.plan
+        var out: [PlannedNudge] = []
+        for w in plan.wakePlans where w.wake > input.now && w.wake < end {
+            let day = input.calendar.startOfDay(for: w.day)
+            guard w.firstCommitment == nil, plan.blocks.allSatisfy({ !($0.kind == .commitment && input.calendar.isDate($0.start, inSameDayAs: day)) }) else { continue }
+            out.append(PlannedNudge(id: "plan.daylight.\(Int(day.timeIntervalSince1970))", kind: .daylight, at: w.wake.addingTimeInterval(45 * 60),
+                                    title: "Get some morning light",
+                                    body: "Ten minutes outside in the first couple of hours helps your body clock, and tonight's sleep.",
+                                    deeplink: "productium://today"))
+        }
+        return out
+    }
+
+    /// Your timed intentions, today and tomorrow.
+    static func intentions(_ input: NudgeInput) -> [PlannedNudge] {
+        var out: [PlannedNudge] = []
         for intent in input.policy.intentions where intent.trigger == .time {
             guard let t = intent.time else { continue }
             for d in 0...1 {
-                guard let day = input.calendar.date(byAdding: .day, value: d, to: input.calendar.startOfDay(for: now)),
+                guard let day = input.calendar.date(byAdding: .day, value: d, to: input.calendar.startOfDay(for: input.now)),
                       intent.weekdays.isEmpty || intent.weekdays.contains(input.calendar.component(.weekday, from: day)),
                       let at = input.calendar.date(bySettingHour: t.hour, minute: t.minute, second: 0, of: day) else { continue }
-                add(PlannedNudge(id: "intent.\(intent.id).\(d)", kind: .intention, at: at, title: "Your plan", body: intent.text,
-                                 itemId: intent.itemId, deeplink: "productium://now"))
+                out.append(PlannedNudge(id: "intent.\(intent.id).\(d)", kind: .intention, at: at, title: "Your plan", body: intent.text,
+                                        itemId: intent.itemId, deeplink: "productium://now"))
             }
         }
-        let kept = input.prompts.filter(out).filter { !plan.isMuted($0.kind, at: $0.at, calendar: input.calendar) }
-        let quiet = quietWhileWorking(kept, running: input.running, tree: input.tree)
-        return Array(dedupe(quiet).sorted { $0.at < $1.at }.prefix(input.limit))
+        return out
     }
 
     public static let briefLead: TimeInterval = 10 * 60
@@ -573,13 +611,6 @@ public enum NudgePlanner {
             return !input.plan.isMuted(kind, at: a.at, calendar: input.calendar)
         }
         return Array(kept.sorted { $0.at < $1.at }.prefix(max))
-    }
-
-    static func clock(_ d: Date, _ cal: Calendar) -> String {
-        let c = cal.dateComponents([.hour, .minute], from: d)
-        let h = c.hour ?? 0, m = c.minute ?? 0
-        let h12 = h % 12 == 0 ? 12 : h % 12
-        return String(format: "%d:%02d %@", h12, m, h < 12 ? "AM" : "PM")
     }
 
     static func dayWord(_ d: Date, now: Date, _ cal: Calendar) -> String {

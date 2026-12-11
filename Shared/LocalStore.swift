@@ -1,7 +1,6 @@
 import Foundation
 
 /// Where the app keeps its small settings and its files: the standard defaults and Application Support.
-/// (Was `SharedConfig` with an App Group; v1.1 has a single app, so no group is needed.)
 enum LocalStore {
     static var defaults: UserDefaults { .standard }
 
@@ -23,5 +22,25 @@ enum LocalStore {
         static let runActive = "app.runActive"
         /// When "Opened an App" last sent the literal "App" (its App field isn't Shortcut Input).
         static let appLiteralAt = "apps.literalAt"
+        static let setupVersion = "setup.version"
+        static let serverReset = "box.serverReset"
+        /// Before 1.9, per-day scrolling pause counters; cleared at launch.
+        static let oldPausesPrefix = "friction.pauses."
+        static func commuteDeparture(_ place: String) -> String { "commute.departure.\(place)" }
+        static let oldScreenAutomation = "screenTime.oldAutomation"
+        static let categoryScreenAutomation = "screenTime.categoryAutomation"
+        static let oldScreenRuns = "screenTime.oldRuns"
+        static let oldScreenNames = "screenTime.oldNames"
+        static let metricsDay = "metrics.day"
+        static let serverBackupAt = "backup.serverAt"
+        static let serverBackupError = "backup.serverError"
+        static let serverBackupLastTry = "server.backup.lastTry"
+        static func backupProposal(_ account: String) -> String { "backup.proposal.\(account)" }
+        static let activityStartedAt = "now.activityStartedAt"
+        static let aiProvider = "ai.provider"
+        static let askedAlwaysLocation = "location.askedAlways"
+        static let alarmLedger = "alarms.ledger"
+        static let reminderList = "reminders.listId"
+        static let latestRelease = "update.latestRelease"
     }
 }

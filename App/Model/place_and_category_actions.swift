@@ -13,7 +13,7 @@ extension AppModel {
         if LocationService.shared.status == .authorizedAlways,
            let place = state.places.first(where: { p in
                (p.id == "home" || p.id == "school")
-                   && PlaceSuggester.meters(p.latitude, p.longitude, v.latitude, v.longitude) <= p.radius
+                   && PlaceTime.distance(p.latitude, p.longitude, v.latitude, v.longitude) <= p.radius
            }) {
             recordSchoolArrival(place.id, at: v.arrival)
         }
@@ -21,7 +21,7 @@ extension AppModel {
         if let p = made.first { Task { await nameFromMap(p) } }
         log(.sensor, "visit", ["arrival": "\(v.arrival)", "departure": v.departure.map { "\($0)" } ?? "open",
                                "place": state.placeBook.place(for: v)?.title ?? "new"])
-        save()
+        commit(.save)
     }
 
     /// E2: the address names a new place when nothing better does (a school, "12 Oak St").
@@ -38,7 +38,7 @@ extension AppModel {
             mergePlace(p.id, into: same.id)
         }
         mergeSameNamedPlaces()
-        save()
+        commit(.save)
     }
 
     /// Places with the same name close together are one place (time there moves with it).
@@ -72,24 +72,16 @@ extension AppModel {
         state.places.append(SavedPlace(id: "school", name: place.title, latitude: place.latitude,
                                        longitude: place.longitude, radius: place.radius))
         if state.integrations.location { LocationService.shared.monitor(state.places) }
-        save()
+        commit(.save)
     }
 
     func recordSchoolArrival(_ place: String, at arrival: Date) {
         guard state.integrations.location, LocationService.shared.status == .authorizedAlways, isSchoolDay(arrival) else { return }
         let towardSchool = place == "school"
         let origin = towardSchool ? "home" : "school"
-        let saved = state.places.first { $0.id == origin }
-        let geofence = LocalStore.defaults.double(forKey: "commute.departure.\(origin)")
-        let visit = saved.flatMap { p in
-            state.trace.visits.compactMap { v -> Date? in
-                guard let end = v.departure, end < arrival,
-                      PlaceSuggester.meters(p.latitude, p.longitude, v.latitude, v.longitude) <= p.radius else { return nil }
-                return end
-            }.max()
-        }
-        let observed = Date(timeIntervalSince1970: geofence)
-        let departure = max(observed < arrival ? observed : .distantPast, visit ?? .distantPast)
+        let geofence = LocalStore.defaults.double(forKey: LocalStore.Key.commuteDeparture(origin))
+        let departure = SchoolCommute.departure(from: state.places.first { $0.id == origin }, visits: state.trace.visits,
+                                                geofenceExit: geofence > 0 ? Date(timeIntervalSince1970: geofence) : nil, arrival: arrival)
         guard cal.isDate(departure, inSameDayAs: arrival), !towardSchool || isSchoolLeaveTime(departure) else { return }
         SchoolCommute.record(from: departure, to: arrival, towardSchool: towardSchool, entries: &state.entries)
     }
@@ -123,7 +115,7 @@ extension AppModel {
     func renamePlace(_ id: UUID, _ name: String) {
         state.placeBook.name(id, name)
         mergeSameNamedPlaces()
-        save()
+        commit(.save)
     }
 
     /// H2: two places that are the same spot become one (the first keeps its name; time there moves with it).
@@ -131,8 +123,7 @@ extension AppModel {
         var es = state.entries
         state.placeBook.merge(keep, gone, entries: &es)
         state.entries = es
-        log(.sensor, "places_merged")
-        save()
+        commit(.save, log: LogLine(.sensor, "places_merged"))
     }
 
     func placeName(_ id: UUID?) -> String? { id.flatMap { pid in state.placeBook.places.first { $0.id == pid }?.title } }
@@ -173,8 +164,7 @@ extension AppModel {
         state.remapCategories(run.merged ?? [:])
         state.taxonomy.runs.append(run)
         state.taxonomy.runs = Array(state.taxonomy.runs.suffix(30))
-        toast = run.lines.count == 1 ? run.lines[0] : "Tidied categories: \(run.lines.prefix(2).joined(separator: ", "))…"
-        save()
+        commit(.save, toast: run.lines.count == 1 ? run.lines[0] : "Tidied categories: \(run.lines.prefix(2).joined(separator: ", "))…")
     }
 
     func revertTaxonomy(_ id: UUID) {
@@ -186,7 +176,7 @@ extension AppModel {
         state.categoryRules = rules
         state.remapCategories(gone)
         state.taxonomy.runs[i].reverted = true
-        replan()
+        commit(.replan)
     }
 
     /// "Never change this": the node becomes yours, so the pass leaves it alone.
@@ -209,19 +199,16 @@ extension AppModel {
 extension AppModel {
     func mergeActivities(_ s: MergeSuggestion) {
         guard ActivityIdentity.merge(s.from.id, into: s.into.id, in: &state.quickStarts, at: Date()) else { return }
-        log(.log, "activities_merged", ["from": s.from.title, "into": s.into.title])
-        toast = "Merged \(s.from.title) into \(s.into.title)."
-        save()
+        commit(.save, log: LogLine(.log, "activities_merged", ["from": s.from.title, "into": s.into.title]), toast: "Merged \(s.from.title) into \(s.into.title).")
     }
 
     func undoMerge(_ m: ActivityMerge) {
         ActivityIdentity.undo(m, in: &state.quickStarts)
-        log(.log, "activities_unmerged")
-        save()
+        commit(.save, log: LogLine(.log, "activities_unmerged"))
     }
 
     func keepApart(_ s: MergeSuggestion) {
         ActivityIdentity.keepApart(s, in: &state.quickStarts)
-        save()
+        commit(.save)
     }
 }

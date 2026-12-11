@@ -1,6 +1,26 @@
 import XCTest
 @testable import ProductiumCore
 
+final class StepTests: XCTestCase {
+    func testAStepInheritsWhatPlacesItsParent() {
+        var parent = WorkItem(title: "Essay", kind: .essay, subject: "English", due: Fx.mon(21, plusDays: 3), importance: 5,
+                              difficulty: 3, topics: ["hamlet"], color: "red")
+        parent.category = CategoryTree.studying
+        parent.notBefore = Fx.mon(8, plusDays: 1)
+        let prior = UUID()
+        let step = WorkItem.step(of: parent, title: "Draft", minutes: 2, after: prior, notes: "Pages", createdAt: Fx.mon(15))
+        XCTAssertEqual(step.parentId, parent.id)
+        XCTAssertEqual(step.prerequisiteStep, prior)
+        XCTAssertEqual(step.estimateMinutes, 5)
+        XCTAssertEqual([step.due, step.notBefore], [parent.due, parent.notBefore])
+        XCTAssertEqual([step.subject, step.category, step.color, step.notes], ["English", CategoryTree.studying, "red", "Pages"])
+        XCTAssertEqual(step.topics, ["hamlet"])
+        XCTAssertEqual([step.importance, step.difficulty], [5, 3])
+        let next = WorkItem.step(of: parent, title: "Edit", minutes: 30, after: step.id, createdAt: Fx.mon(15, 1))
+        XCTAssertEqual([next, step].sorted(by: WorkItem.stepOrder).map(\.title), ["Draft", "Edit"])
+    }
+}
+
 final class TaskIntakeTests: XCTestCase {
     func testDeadlineCandidatesKeepConflictsAndRejectUnsupportedEvidence() {
         let source = TaskSourceLink(board: "board", request: "op-approval", elementIds: ["prompt", "image"],

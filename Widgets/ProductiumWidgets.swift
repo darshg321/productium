@@ -128,10 +128,12 @@ enum NowLook {
         }
     }
 
-    static func buttonTint(_ action: String) -> Color {
-        if action.hasPrefix("done") { return .green }
-        if action == "stop" || action.hasPrefix("no:") { return .red }
-        return .orange
+    static func buttonTint(_ button: NowAttributes.Button) -> Color {
+        switch button.verb {
+        case .done?: return .green
+        case .stop?, .no?: return .red
+        default: return .orange
+        }
     }
 }
 
@@ -188,7 +190,7 @@ private struct CircleControls: View {
     var body: some View {
         HStack(spacing: 10) {
             ForEach(buttons, id: \.action) { b in
-                let tint = NowLook.buttonTint(b.action)
+                let tint = NowLook.buttonTint(b)
                 Button(intent: NowActionIntent(action: b.action)) {
                     Image(systemName: b.symbol ?? "circle")
                         .font(.system(size: size * 0.38, weight: .semibold))
@@ -218,7 +220,7 @@ private struct ControlRow: View {
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.roundedRectangle(radius: 10))
                     .tint(.primary)
-                    .accessibilityLabel(b.action.hasPrefix("start:") || b.action.hasPrefix("task:") ? "Start \(b.label)" : b.label)
+                    .accessibilityLabel(b.verb == .start || b.verb == .task ? "Start \(b.label)" : b.label)
                 }
             }
             .font(.subheadline.weight(.semibold))
@@ -231,7 +233,7 @@ private struct MoodButtons: View {
     var body: some View {
         HStack(spacing: 4) {
             ForEach([(1, "😔", "Rough"), (3, "😐", "Okay"), (5, "😊", "Good")], id: \.0) { m in
-                Button(intent: NowActionIntent(action: "mood:\(m.0)")) { Text(m.1).font(.title3) }
+                Button(intent: NowActionIntent(action: NowAttributes.Button.action(.mood, "\(m.0)"))) { Text(m.1).font(.title3) }
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.circle)
                     .controlSize(.small)

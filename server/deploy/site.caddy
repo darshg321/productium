@@ -1,0 +1,44 @@
+# One Caddy site per target, filled in by install.sh (hosts there; port and limits from productium_server/defaults.py)
+# and installed as /etc/caddy/<site>.caddy, imported from the Caddyfile. Router 443 -> Pi:8920 -> Caddy.
+# claude-server and productium-server stay on localhost; this is their only public door. `/` and /whiteboard are the
+# Whiteboard page. Lines starting @prod or @preview are kept (unmarked) only for that target.
+@HOSTS@ {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+	log {
+		output file /var/log/caddy/@LOG@.log
+	}
+	request_body /v1/backup {
+		max_size @MAX_BACKUP@
+	}
+	request_body /v1/wb/* {
+		max_size @MAX_WB@
+	}
+
+	@productium path /v1/g/* /v1/backup /v1/backup/* /v1/wb /v1/wb/* / /whiteboard /whiteboard/*
+	handle @productium {
+		reverse_proxy 127.0.0.1:@PORT@
+	}
+
+	@claude path /v1/* /health /llms.txt
+	handle @claude {
+		reverse_proxy @UPSTREAM@ {
+			flush_interval -1
+			transport http {
+				read_timeout 15m
+			}
+		}
+	}
+
+	# Everything else: the install page (prod) or a 404 (preview)
+	handle {
+@prod		root * /var/www/productium
+@prod		header /manifest.plist Content-Type application/xml
+@prod		header /productium.ipa Content-Type application/octet-stream
+@prod		file_server
+@preview		respond "Productium preview" 404
+	}
+}

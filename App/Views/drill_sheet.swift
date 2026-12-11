@@ -13,7 +13,7 @@ struct DrillSheet: View {
 
     var body: some View {
         let tree = model.state.categories
-        let slices = model.state.past(in: range, now: Date(), calendar: .current)
+        let slices = model.state.past(in: range, now: Date(), calendar: model.cal)
             .filter { s in
                 if let g = CategoryGroup(rawValue: id) { return tree.group(s.category) == g }
                 return s.category == id || tree.isUnder(s.category, id)
@@ -24,7 +24,7 @@ struct DrillSheet: View {
                 Section("By category") {
                     ForEach(byLeaf.sorted { $0.value > $1.value }, id: \.key) { k, m in
                         LabeledContent {
-                            Text(durationLabel(m)).monospacedDigit()
+                            Text(minutesLabel(m, .long)).monospacedDigit()
                         } label: {
                             Label(tree.pathText(k), systemImage: Theme.symbol(category: k, tree: tree))
                         }
@@ -41,7 +41,7 @@ struct DrillSheet: View {
                                     Text("\(s.start.hm)–\(s.end.hm)" + (s.assumed ? " · assumed" : "")).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Text(durationLabel(s.minutes)).font(.caption.monospacedDigit())
+                                Text(minutesLabel(s.minutes, .long)).font(.caption.monospacedDigit())
                             }
                         }
                         .disabled(s.entry == nil || s.category == CategoryTree.transition)

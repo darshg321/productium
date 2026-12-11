@@ -1,7 +1,7 @@
 import SwiftUI
 import ProductiumCore
 
-// v1.2 C4 / O11: one sheet for any stretch of time, wherever it was tapped (Today's ring, the schedule, Review, a
+// One sheet for any stretch of time, wherever it was tapped (Today's ring, the schedule, Review, a
 // drill-down). Editing one day of a series makes that day its own entry; a new category is a correction that teaches
 // the rules, with "also move similar".
 
@@ -85,7 +85,7 @@ struct EntrySheet: View {
         else if day.isPlannedSession { parts.append("planned, not started") }
         else if day.assumed { parts.append("assumed") }
         else if day.mark == .confirmed { parts.append("confirmed") }
-        if day.entry.repeats != nil { parts.append("repeats: \(day.entry.repeats!.days.text(.current)); changes apply to this day only") }
+        if day.entry.repeats != nil { parts.append("repeats: \(day.entry.repeats!.days.text(model.cal)); changes apply to this day only") }
         return parts.joined(separator: " · ")
     }
 
@@ -120,7 +120,7 @@ struct CategoryPicker: View {
     var body: some View {
         let tree = model.state.categories
         Picker("Category", selection: $selection) {
-            ForEach(ordered(tree), id: \.id) { n in
+            ForEach(tree.ordered(), id: \.id) { n in
                 Text(String(repeating: "   ", count: tree.depth(n.id) - 1) + n.name).tag(n.id)
             }
         }
@@ -138,12 +138,4 @@ struct CategoryPicker: View {
             }
     }
 
-    private func ordered(_ tree: CategoryTree) -> [CategoryNode] {
-        var out: [CategoryNode] = []
-        func walk(_ p: CategoryID?) {
-            for n in tree.children(p).sorted(by: { $0.name < $1.name }) { out.append(n); walk(n.id) }
-        }
-        walk(nil)
-        return out
-    }
 }

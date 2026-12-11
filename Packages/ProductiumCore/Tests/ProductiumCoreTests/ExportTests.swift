@@ -59,7 +59,7 @@ final class ExportTests: XCTestCase {
         s.insightAt = now
         s.rewardSettings = RewardSettings(level: .subtle, surpriseRate: 0.1)
         var rlog = RewardLog()
-        Rewards.respond(to: .goalClosed(title: "Studying", weekly: true, daysThisMonth: nil), log: &rlog, settings: s.rewardSettings, now: now, calendar: Fx.cal)
+        _ = Rewards.respond(to: .goalClosed(title: "Studying", weekly: true, daysThisMonth: nil), log: &rlog, settings: s.rewardSettings, now: now, calendar: Fx.cal)
         s.rewards = rlog
         var ds = s.dumpState
         s.changes.apply(InsightRun(at: now, note: "n", model: "sonnet"),
@@ -80,8 +80,6 @@ final class ExportTests: XCTestCase {
         s.experiment = ReviewExperiment(kind: .lastMinute, text: "Start three days early.", startedAt: now, baseline: 0.6)
         return s
     }
-
-
 
     func bundle(_ s: AppState) -> ExportBundle {
         var log = AICallLog()
@@ -119,6 +117,13 @@ final class ExportTests: XCTestCase {
         let second = try ExportBundle.encoder().encode(again)
         XCTAssertEqual(String(data: first, encoding: .utf8), String(data: second, encoding: .utf8))
         XCTAssertEqual(imported.state.conversation.turns.first?.images.first?.base64, "aGk=", "prompts keep their images")
+    }
+
+    func testTimestampsAreUTCInternetTime() {
+        XCTAssertEqual(Exporter.iso(Date(timeIntervalSince1970: 1_763_310_600)), "2025-11-16T16:30:00Z")
+        XCTAssertEqual(Exporter.iso(nil as Date?), "")
+        let d = Diagnostics.snapshot(AppState(), now: Fx.mon(12), calendar: Fx.cal)
+        XCTAssertEqual(d["running"], "none")
     }
 
     func testOlderFormatsAreRefused() {
@@ -168,5 +173,20 @@ final class ExportTests: XCTestCase {
                     "container/Library/Caches/x", "container/../x", "elsewhere/x", "container"] {
             XCTAssertFalse(ExportFiles.keep(bad), bad)
         }
+    }
+
+    func testArchivedScreenshotsAreKeptOnceAndExportsCarryAWeekOfTelemetry() {
+        var c = Conversation(startedAt: Fx.mon(9))
+        let img: JSONValue = .array([.object(["type": .string("image"), "source": .object(["data": .string(String(repeating: "A", count: 1000))])]),
+                                     .object(["type": .string("text"), "text": .string("hi")])])
+        c.add(ConversationTurn(at: Fx.mon(9), text: "hi", userContent: img, reply: "ok"))
+        var a = ConversationArchive()
+        a.archive(c, now: Fx.mon(10))
+        let data = try! JSONEncoder().encode(a)
+        XCTAssertFalse(String(data: data, encoding: .utf8)!.contains("AAAA"))
+        var s = AppState()
+        s.telemetry.record(.log, "old", at: Fx.mon(9, plusDays: -10))
+        s.telemetry.record(.log, "new", at: Fx.mon(9))
+        XCTAssertEqual(s.forExport(now: Fx.mon(10)).telemetry.events.map(\.name), ["new"])
     }
 }

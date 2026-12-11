@@ -35,15 +35,21 @@ public struct BuiltNight: Hashable, Sendable {
 }
 
 public enum SleepNights {
+    /// A night really slept and over: Sleep (not a nap), not planned, repeating or skipped, at least 3 hours (any length
+    /// when titled Sleep and `titledAnyLength`).
+    public static func isRealNight(_ e: Entry, now: Date, calendar cal: Calendar, titledAnyLength: Bool = false) -> Bool {
+        guard e.repeats == nil, e.category == CategoryTree.sleep, e.source != .plan, e.source != .calendar,
+              e.title.plainKey != "nap", let end = e.end, end <= now, end > e.start,
+              end.timeIntervalSince(e.start) >= 3 * 3600 || (titledAnyLength && e.title.plainKey == "sleep") else { return false }
+        return e.marks[DayKeys.key(e.start, cal)] != .skipped
+    }
+
     public static func measured(_ entries: [Entry], wakingIn range: DateInterval, now: Date,
                                 calendar cal: Calendar) -> [DateInterval] {
         var nights: [Date: DayEntry] = [:]
         for e in entries {
-            guard e.repeats == nil, e.category == CategoryTree.sleep, e.source != .plan, e.source != .calendar,
-                  e.title.plainKey != "nap", let end = e.end, end <= now, end >= range.start, end < range.end,
-                  end.timeIntervalSince(e.start) >= 3 * 3600 else { continue }
+            guard isRealNight(e, now: now, calendar: cal), let end = e.end, end >= range.start, end < range.end else { continue }
             let mark = e.marks[DayKeys.key(e.start, cal)]
-            guard mark != .skipped else { continue }
             let day = cal.startOfDay(for: end)
             let candidate = DayEntry(entry: e, occurrence: nil, start: e.start, end: end, running: false, mark: mark)
             if let previous = nights[day], !TimeLog.beats(previous, candidate) { continue }

@@ -12,13 +12,12 @@ struct ServerBackupProposal {
     let restore: RestorePreview
 
     var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
-    var receiptKey: String { "backup.proposal.\(account)" }
+    var receiptKey: String { LocalStore.Key.backupProposal(account) }
 }
 
 @MainActor
 enum ServerBackup {
     static let magic = Data("PBK1".utf8)
-    static let atKey = "backup.serverAt", errorKey = "backup.serverError"
 
     enum Failure: LocalizedError {
         case notConnected, status(Int), unreadable
@@ -32,18 +31,18 @@ enum ServerBackup {
     }
 
     static var lastAt: Date? {
-        get { UserDefaults.standard.object(forKey: atKey) as? Date }
-        set { UserDefaults.standard.set(newValue, forKey: atKey) }
+        get { LocalStore.defaults.object(forKey: LocalStore.Key.serverBackupAt) as? Date }
+        set { LocalStore.defaults.set(newValue, forKey: LocalStore.Key.serverBackupAt) }
     }
     /// The last upload tried, sent or not: offline, a failed one waits an hour instead of rebuilding the export
     /// on every launch and refresh.
     static var lastTry: Date? {
-        get { UserDefaults.standard.object(forKey: "server.backup.lastTry") as? Date }
-        set { UserDefaults.standard.set(newValue, forKey: "server.backup.lastTry") }
+        get { LocalStore.defaults.object(forKey: LocalStore.Key.serverBackupLastTry) as? Date }
+        set { LocalStore.defaults.set(newValue, forKey: LocalStore.Key.serverBackupLastTry) }
     }
     static var lastError: String? {
-        get { UserDefaults.standard.string(forKey: errorKey) }
-        set { UserDefaults.standard.set(newValue, forKey: errorKey) }
+        get { LocalStore.defaults.string(forKey: LocalStore.Key.serverBackupError) }
+        set { LocalStore.defaults.set(newValue, forKey: LocalStore.Key.serverBackupError) }
     }
 
     private static func key(_ apiKey: String) -> SymmetricKey {
@@ -67,10 +66,7 @@ enum ServerBackup {
 
     private static func request(_ method: String, apiKey: String) throws -> URLRequest {
         guard let base = ClaudeClient.shared.baseURL else { throw Failure.notConnected }
-        var r = URLRequest(url: base.appendingPathComponent("v1/backup"), timeoutInterval: 120)
-        r.httpMethod = method
-        r.setValue(apiKey, forHTTPHeaderField: "x-api-key")
-        return r
+        return ServerHTTP.request(base.appendingPathComponent("v1/backup"), method: method, auth: .apiKey(apiKey), timeout: 120)
     }
 
     /// Returns the bytes sent.
@@ -79,8 +75,7 @@ enum ServerBackup {
         var r = try request("PUT", apiKey: apiKey)
         let body = try seal(data, apiKey: apiKey)
         r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        let (_, resp) = try await URLSession.shared.upload(for: r, from: body)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let code = try await ServerHTTP.send(r, upload: body).status
         guard code == 200 else { throw Failure.status(code) }
         return body.count
     }
@@ -97,11 +92,11 @@ enum ServerBackup {
         guard let apiKey, var request = try? Self.request("GET", apiKey: apiKey), let url = request.url,
               var parts = URLComponents(url: url.appendingPathComponent("proposal"), resolvingAgainstBaseURL: false) else { return nil }
         let owner = account(apiKey)
-        parts.queryItems = [URLQueryItem(name: "after", value: String(UserDefaults.standard.integer(forKey: "backup.proposal.\(owner)")))]
+        parts.queryItems = [URLQueryItem(name: "after", value: String(LocalStore.defaults.integer(forKey: LocalStore.Key.backupProposal(owner))))]
         request.url = parts.url
         request.timeoutInterval = 30
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode != 204, http.statusCode != 404 else { return nil }
+        let (data, _, response) = try await ServerHTTP.send(request)
+        guard let http = response, http.statusCode != 204, http.statusCode != 404 else { return nil }
         guard http.statusCode == 200, let raw = http.value(forHTTPHeaderField: "x-backup-at"), let at = Int(raw) else {
             throw Failure.status(http.statusCode)
         }
@@ -113,70 +108,8 @@ enum ServerBackup {
     static func newest() async -> ExportBundle? {
         guard let apiKey = Self.apiKey, var r = try? request("GET", apiKey: apiKey) else { return nil }
         r.timeoutInterval = 30
-        guard let (data, resp) = try? await URLSession.shared.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200,
+        guard let (data, status, _) = try? await ServerHTTP.send(r), status == 200,
               let plain = try? open(data, apiKey: apiKey) else { return nil }
         return try? ExportBundle.read(plain)
-    }
-}
-
-extension AppModel {
-    /// After each backup: the same file, sealed, to the server.
-    func uploadServerBackup(_ data: Data) async {
-        guard ClaudeClient.shared.serverConfigured else { return }
-        ServerBackup.lastTry = Date()
-        do {
-            let bytes = try await ServerBackup.upload(data)
-            ServerBackup.lastAt = Date()
-            ServerBackup.lastError = nil
-            log(.storage, "server_backup_written", ["bytes": "\(bytes)"])
-        } catch {
-            ServerBackup.lastError = error.localizedDescription
-            log(.storage, "server_backup_failed", level: .warn, ["error": "\(error)"])
-        }
-    }
-
-    func checkBackupProposal() async {
-        guard state.onboarded, backupProposal == nil, !checkingBackupProposal, !restoringBackupProposal else { return }
-        checkingBackupProposal = true
-        defer { checkingBackupProposal = false }
-        do {
-            if let proposal = try await ServerBackup.proposal(), ServerBackup.matches(proposal) {
-                backupProposal = proposal
-            }
-        } catch {
-            let offline = (error as? URLError).map { [.notConnectedToInternet, .networkConnectionLost, .timedOut].contains($0.code) } ?? false
-            log(.storage, "backup_proposal_failed", level: offline ? .info : .warn, ["error": "\(error)"])
-        }
-    }
-
-    func declineBackupProposal() {
-        guard let proposal = backupProposal else { return }
-        UserDefaults.standard.set(proposal.at, forKey: proposal.receiptKey)
-        backupProposal = nil
-    }
-
-    func acceptBackupProposal() async {
-        guard let proposal = backupProposal, !restoringBackupProposal else { return }
-        restoringBackupProposal = true
-        defer { restoringBackupProposal = false }
-        backupProposal = nil
-        guard ServerBackup.matches(proposal) else { return }
-        do {
-            let data = try await backupData()
-            guard ServerBackup.matches(proposal) else { return }
-            let url = BackupService.defaultFolder.appendingPathComponent("Before Server Restore.json")
-            try data.write(to: url, options: .atomic)
-            applyRestore(proposal.restore)
-            UserDefaults.standard.set(proposal.at, forKey: proposal.receiptKey)
-        } catch {
-            toast = "Couldn’t save your current data. Nothing was restored."
-        }
-    }
-
-    /// A fresh install whose Keychain still has the API key: the server's newest backup.
-    func serverBackupToOffer() async -> RestorePreview? {
-        guard !state.onboarded, let b = await ServerBackup.newest() else { return nil }
-        return RestorePreview(exportedAt: b.exportedAt, summary: BackupFiles.offer(b, now: Date(), calendar: cal, kind: "server backup"),
-                              bundle: b)
     }
 }

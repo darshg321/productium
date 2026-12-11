@@ -40,8 +40,7 @@ extension JSONValue: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, Ex
     public init(dictionaryLiteral v: (String, JSONValue)...) { self = .object(Dictionary(v, uniquingKeysWith: { _, b in b })) }
 
     public static func encoding<T: Encodable>(_ v: T) -> JSONValue? {
-        let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601
-        return (try? e.encode(v)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+        (try? ExportBundle.compactEncoder().encode(v)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
     }
 
     public var stringValue: String? { if case .string(let s) = self { return s }; return nil }
@@ -233,6 +232,7 @@ public struct Decomposition: Codable, Hashable, Sendable {
     public var rationale: String
 }
 
+/// The insight pass's written Weekly Note; `WeekSummary` (built by `WeekReview`) is Review's computed week.
 public struct WeeklyReview: Codable, Hashable, Sendable {
     public var headline: String
     public var wins: [String]

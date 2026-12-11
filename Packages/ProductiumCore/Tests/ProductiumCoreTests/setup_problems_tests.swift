@@ -20,4 +20,29 @@ final class RecoveryTests: XCTestCase {
         XCTAssertTrue(card?.message.contains("API key") ?? false)
         XCTAssertFalse(card?.message.contains("iCloud") ?? true)
     }
+
+    func testOldAutomationCardWaitsForCategorySignal() {
+        let now = Fx.mon(12)
+        var x = SetupProblems.Input(now: now)
+        x.oldAutomationSeen = now.addingTimeInterval(-60)
+        x.categoryAutomationSeen = now.addingTimeInterval(-23 * 3600)
+        XCTAssertFalse(SetupProblems.find(x).contains { $0.fix == .shortcutsGuide })
+        x.categoryAutomationSeen = now.addingTimeInterval(-25 * 3600)
+        XCTAssertTrue(SetupProblems.find(x).contains { $0.fix == .shortcutsGuide })
+    }
+
+    func testProblemsAfterAReinstallShowOnceADay() {
+        var x = SetupProblems.Input(now: Fx.mon(9))
+        x.hasFolder = true
+        x.locationWanted = true
+        x.location = "whenInUse"
+        x.appLiteralSeen = Fx.mon(8)
+        let all = SetupProblems.find(x)
+        XCTAssertEqual(all.map(\.id), ["location", "apps"])
+        let dismissed: Set<String> = [all[0].dismissKey(on: "2026-11-16")]
+        XCTAssertEqual(SetupProblems.showing(all, dismissed: dismissed, today: "2026-11-16").map(\.id), ["apps"])
+        XCTAssertEqual(SetupProblems.showing(all, dismissed: dismissed, today: "2026-11-17").count, 2)
+        x.location = "always"
+        XCTAssertFalse(SetupProblems.find(x).contains { $0.id == "location" })
+    }
 }

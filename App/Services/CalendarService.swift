@@ -31,7 +31,7 @@ final class CalendarService {
         let pred = store.predicateForEvents(withStart: start, end: start.addingTimeInterval(Double(days) * 86400),
                                             calendars: store.calendars(for: .event).filter { $0.title != calendarTitle })
         return store.events(matching: pred).compactMap { e in
-            guard let title = e.title, let kind = Self.deadlineKind(title), let start = e.startDate else { return nil }
+            guard let title = e.title, let kind = CalendarDeadlines.kind(title: title), let start = e.startDate else { return nil }
             let due = e.isAllDay ? (Calendar.current.date(bySettingHour: kind.isMemoryBased ? 8 : 23,
                                                          minute: kind.isMemoryBased ? 0 : 59, second: 0, of: start) ?? start)
                                  : start
@@ -41,17 +41,6 @@ final class CalendarService {
             item.deadline = TaskDeadline(date: due, precision: e.isAllDay ? .day : .time, timeZone: .current, sourceKey: key)
             return item
         }
-    }
-
-    static func deadlineKind(_ title: String) -> TaskKind? {
-        let t = title.lowercased()
-        if t.contains("final") || t.contains("exam") || t.contains("midterm") || t.contains(" test") || t.hasPrefix("test") { return .test }
-        if t.contains("quiz") { return .quiz }
-        if t.contains("essay") && (t.contains("due") || t.contains("deadline")) { return .essay }
-        if t.contains("application") && (t.contains("due") || t.contains("deadline")) { return .application }
-        if t.contains("project") && t.contains("due") { return .project }
-        if t.contains(" due") || t.hasSuffix("due") || t.contains("deadline") { return .assignment }
-        return nil
     }
 
     private func productiumCalendar() -> EKCalendar? {

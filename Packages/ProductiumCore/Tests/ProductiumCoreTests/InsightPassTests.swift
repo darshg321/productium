@@ -85,51 +85,7 @@ final class InsightPassTests: XCTestCase {
         XCTAssertFalse(InsightPass.system().contains("approve"), "no approval step left in the prompt")
         XCTAssertTrue(AIFeature.review.isBackground, "stands down over budget")
     }
-}
 
-final class AvoidanceTests: XCTestCase {
-    func item() -> WorkItem { WorkItem(title: "Waterloo revision", kind: .practice, due: Fx.mon(18, plusDays: 3)) }
-
-    func testEveryWayOfPuttingOffCountsOnceAndShows() {
-        var items = [item()]
-        let id = items[0].id
-        let b1 = UUID(), b2 = UUID()
-        Avoidance.record(.snoozed, itemId: id, in: &items, at: Fx.mon(16), blockId: b1)
-        Avoidance.record(.snoozed, itemId: id, in: &items, at: Fx.mon(16, 10), blockId: b1)
-        Avoidance.record(.skipped, itemId: id, in: &items, at: Fx.mon(17), reason: "  too tired ", blockId: b1)
-        Avoidance.record(.skipped, itemId: id, in: &items, at: Fx.mon(17, 1), blockId: b1)
-        Avoidance.recordMissed([PlannedBlock(id: b2, kind: .work, start: Fx.mon(19), end: Fx.mon(20), title: "x", itemId: id)], in: &items, at: Fx.mon(21))
-        Avoidance.recordMissed([PlannedBlock(id: b2, kind: .work, start: Fx.mon(19), end: Fx.mon(20), title: "x", itemId: id)], in: &items, at: Fx.mon(22))
-        XCTAssertEqual(items[0].deferralCount, 4, "two snoozes, one skip, one missed; repeats of the same block don't recount")
-        XCTAssertEqual(items[0].putOffLabel, "Put off 4×")
-        XCTAssertEqual(items[0].deferralReasons, ["too tired"])
-        XCTAssertEqual(items[0].lastDeferredAt, Fx.mon(21))
-    }
-
-    func testMovingTheDueDateLaterIsPuttingItOffWithYourWords() {
-        var items = [item()]
-        let before = items
-        items[0].due = items[0].due.addingTimeInterval(2 * 86400)
-        Avoidance.recordDueMoves(before: before, after: &items, at: Fx.mon(12), reason: "push it to the weekend, I'm swamped")
-        XCTAssertEqual(items[0].deferrals.map(\.kind), [.dueMoved])
-        XCTAssertEqual(items[0].deferralReasons, ["push it to the weekend, I'm swamped"])
-        var earlier = items
-        earlier[0].due = earlier[0].due.addingTimeInterval(-86400)
-        Avoidance.recordDueMoves(before: items, after: &earlier, at: Fx.mon(13), reason: nil)
-        XCTAssertEqual(earlier[0].deferralCount, 1, "an earlier date isn't a put-off")
-    }
-
-}
-
-/// v1.1 A9: the insight pass can turn repeated one-day changes into one rule, or make a behaviour conditional.
-final class InsightSituationTests: XCTestCase {
-    let cal = Fx.cal
-
-
-}
-
-/// v1.2 P2 / I2 / I5 / H6 / J4.
-final class InsightV12Tests: XCTestCase {
     func testPatternsGoalsAndTrackRecordGoIntoThePassAndComeBackChecked() {
         let cal = Fx.cal
         let pat = Pattern(id: "after|x", kind: .after, text: "You lose about 40m after practice on Tuesdays (scrolling, 4 of the last 4)",
@@ -166,4 +122,38 @@ final class InsightV12Tests: XCTestCase {
         g = goals[0]
         XCTAssertEqual(g.target, 132)
     }
+}
+
+final class AvoidanceTests: XCTestCase {
+    func item() -> WorkItem { WorkItem(title: "Waterloo revision", kind: .practice, due: Fx.mon(18, plusDays: 3)) }
+
+    func testEveryWayOfPuttingOffCountsOnceAndShows() {
+        var items = [item()]
+        let id = items[0].id
+        let b1 = UUID(), b2 = UUID()
+        Avoidance.record(.snoozed, itemId: id, in: &items, at: Fx.mon(16), blockId: b1)
+        Avoidance.record(.snoozed, itemId: id, in: &items, at: Fx.mon(16, 10), blockId: b1)
+        Avoidance.record(.skipped, itemId: id, in: &items, at: Fx.mon(17), reason: "  too tired ", blockId: b1)
+        Avoidance.record(.skipped, itemId: id, in: &items, at: Fx.mon(17, 1), blockId: b1)
+        Avoidance.recordMissed([PlannedBlock(id: b2, kind: .work, start: Fx.mon(19), end: Fx.mon(20), title: "x", itemId: id)], in: &items, at: Fx.mon(21))
+        Avoidance.recordMissed([PlannedBlock(id: b2, kind: .work, start: Fx.mon(19), end: Fx.mon(20), title: "x", itemId: id)], in: &items, at: Fx.mon(22))
+        XCTAssertEqual(items[0].deferralCount, 4, "two snoozes, one skip, one missed; repeats of the same block don't recount")
+        XCTAssertEqual(items[0].putOffLabel, "Put off 4×")
+        XCTAssertEqual(items[0].deferralReasons, ["too tired"])
+        XCTAssertEqual(items[0].lastDeferredAt, Fx.mon(21))
+    }
+
+    func testMovingTheDueDateLaterIsPuttingItOffWithYourWords() {
+        var items = [item()]
+        let before = items
+        items[0].due = items[0].due.addingTimeInterval(2 * 86400)
+        Avoidance.recordDueMoves(before: before, after: &items, at: Fx.mon(12), reason: "push it to the weekend, I'm swamped")
+        XCTAssertEqual(items[0].deferrals.map(\.kind), [.dueMoved])
+        XCTAssertEqual(items[0].deferralReasons, ["push it to the weekend, I'm swamped"])
+        var earlier = items
+        earlier[0].due = earlier[0].due.addingTimeInterval(-86400)
+        Avoidance.recordDueMoves(before: items, after: &earlier, at: Fx.mon(13), reason: nil)
+        XCTAssertEqual(earlier[0].deferralCount, 1, "an earlier date isn't a put-off")
+    }
+
 }

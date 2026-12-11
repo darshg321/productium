@@ -38,7 +38,7 @@ struct GoalsEditor: View {
                     ForEach(everyday) { targetRow($0) }
                     ForEach(suggestions) { s in
                         HStack {
-                            Text("\(s.title) \(s.direction == .atMost ? "under" : "at least") \(durationLabel(s.target)) a \(s.period.rawValue)")
+                            Text("\(s.title) \(s.direction == .atMost ? "under" : "at least") \(minutesLabel(s.target, .long)) a \(s.period.rawValue)")
                                 .font(.subheadline)
                             Spacer()
                             Button("Add") { model.addGoal(s) }.buttonStyle(.bordered)
@@ -209,7 +209,7 @@ private struct TargetForm: View {
                         Text("At Least").tag(Goal.Direction.atLeast)
                         Text("At Most").tag(Goal.Direction.atMost)
                     }
-                    Stepper("\(durationLabel(target.target))", value: $target.target, in: 15...(40 * 60), step: 15)
+                    Stepper("\(minutesLabel(target.target, .long))", value: $target.target, in: 15...(40 * 60), step: 15)
                 } else {
                     Stepper("\(target.target) task\(target.target == 1 ? "" : "s")", value: $target.target, in: 1...30)
                 }

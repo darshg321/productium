@@ -92,7 +92,7 @@ struct GroupView: View {
 
     /// The days you can swipe through, oldest first.
     private var days: [Date] {
-        let cal = Calendar.current
+        let cal = model.cal
         let today = cal.startOfDay(for: Date())
         return (0...Self.daysBack).reversed().compactMap { cal.date(byAdding: .day, value: -$0, to: today) }
     }
@@ -113,17 +113,16 @@ struct GroupView: View {
         }
     }
 
-    private var isToday: Bool { Calendar.current.isDateInToday(day) }
+    private var isToday: Bool { model.cal.isDateInToday(day) }
 
     private var dayBar: some View {
-        let cal = Calendar.current
+        let cal = model.cal
         let oldest = cal.date(byAdding: .day, value: -Self.daysBack, to: cal.startOfDay(for: Date())) ?? day
         return HStack {
             Button { step(-1) } label: { Image(systemName: "chevron.left") }
                 .disabled(day <= oldest).accessibilityLabel("Previous day")
             Spacer()
-            Text(cal.isDateInToday(day) ? "Today" : cal.isDateInYesterday(day) ? "Yesterday"
-                 : day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+            Text(Theme.dayTitle(day, calendar: cal))
                 .font(.subheadline.weight(.semibold))
             Spacer()
             Button { step(1) } label: { Image(systemName: "chevron.right") }
@@ -133,7 +132,7 @@ struct GroupView: View {
     }
 
     private func step(_ days: Int) {
-        let cal = Calendar.current
+        let cal = model.cal
         let today = cal.startOfDay(for: Date())
         guard let new = cal.date(byAdding: .day, value: days, to: day), new <= today,
               new >= cal.date(byAdding: .day, value: -Self.daysBack, to: today) ?? new else { return }
@@ -141,7 +140,7 @@ struct GroupView: View {
     }
 
     private func refresh(_ group: BoardGroup) async {
-        let noon = Calendar.current.date(byAdding: .hour, value: 12, to: day)
+        let noon = model.cal.date(byAdding: .hour, value: 12, to: day)
         let fetched = try? await LeaderboardClient.activity(group, at: isToday ? nil : noon)
         guard !Task.isCancelled else { return }
         let groups = model.state.leaderboard.groups
@@ -183,7 +182,7 @@ struct GroupView: View {
         }
     }
 
-    /// v1.8: one shared quest instead of a ranking: this week's picks, done together.
+    /// One shared quest instead of a ranking: this week's picks, done together.
     @ViewBuilder private func quest(_ group: BoardGroup) -> some View {
         let q = model.groupQuests[group.id] ?? GroupQuest(done: 0, picked: 0)
         TitledCard("Group Quest", detail: "This week") {
@@ -219,7 +218,7 @@ private struct GroupMemberCard: View {
                     }
                 }
                 if live, let current = activity.current {
-                    activityRow(current, label: "Tracking", subtitle: "Since \(time(current.start).formatted(date: .omitted, time: .shortened))")
+                    activityRow(current, label: "Tracking", subtitle: "Since \(time(current.start).hm)")
                 }
                 if let last = activity.last {
                     activityRow(last, label: "Last", subtitle: span(last))
@@ -240,7 +239,7 @@ private struct GroupMemberCard: View {
                 Text(live ? "No activity shared today yet." : "Nothing shared that day.").foregroundStyle(.secondary)
             }
             if live {
-                if let pick = GroupQuest.today(member, now: Date(), calendar: .current) {
+                if let pick = GroupQuest.today(member, now: Date(), calendar: model.cal) {
                     Label("\(isYou ? "Your" : "Today's") pick: \(pick.title) · from \(pick.byName)",
                           systemImage: pick.done ? "checkmark.circle.fill" : "flag")
                         .font(.subheadline).foregroundStyle(pick.done ? .green : .primary)
@@ -277,9 +276,9 @@ private struct GroupMemberCard: View {
     private func time(_ seconds: Int) -> Date { Date(timeIntervalSince1970: Double(seconds)) }
 
     private func span(_ block: GroupActivity.Block) -> String {
-        let start = time(block.start).formatted(date: .omitted, time: .shortened)
+        let start = time(block.start).hm
         guard let end = block.end else { return start }
-        return "\(start)–\(time(end).formatted(date: .omitted, time: .shortened))"
+        return "\(start)–\(time(end).hm)"
     }
 }
 
@@ -338,8 +337,8 @@ private struct GroupDayGrid: View {
                presenting: selected) { _ in
             Button("Done", role: .cancel) {}
         } message: { block in
-            let start = time(block.start).formatted(date: .omitted, time: .shortened)
-            let end = block.end.map { time($0).formatted(date: .omitted, time: .shortened) }
+            let start = time(block.start).hm
+            let end = block.end.map { time($0).hm }
             Text("\(block.category) · \(end.map { "\(start)–\($0)" } ?? start)")
         }
     }

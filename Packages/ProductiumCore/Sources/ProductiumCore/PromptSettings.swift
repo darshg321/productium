@@ -98,7 +98,7 @@ public enum PromptKind: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// Which prompt kind a notification belongs to (nil: always sent, e.g. the running entry when Live Activities are off).
+    /// Which prompt kind a notification belongs to (nil: `.running`, no longer sent).
     public init?(_ k: NudgeKind) {
         switch k {
         case .leadUp, .start, .sessionEnd: self = .sessionStart
@@ -129,7 +129,7 @@ public struct PromptSettings: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let raw = (try? c.decodeIfPresent([String: String].self, forKey: .severity)) ?? [:]
+        let raw: [String: String] = c.lenient(.severity, [:])
         severity = raw.compactMapValues(Severity.init(rawValue:))
     }
 

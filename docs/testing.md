@@ -35,8 +35,7 @@ Results go to `results.txt` (`ok` / `ERR` per line, then `DONE`). Taps and typin
 a command. Not reachable from inside the app: the Lock Screen / Live Activity, Control Center, notifications.
 
 - **Setup after updates:** `AppModel.setupVersion` (standard defaults `setup.version`). When an update adds setup steps
-  it's bumped, and onboarding runs once in `updating` mode with only the new pages (the current value is `AppModel.setupVersion`; v1.7.4: what's new and
-  the scrolling page with the per-kind automations). Test scenarios mark setup done.
+  it's bumped, and onboarding runs once in `updating` mode with only the new pages. Test scenarios mark setup done.
 - **Simulator (no phone, ~10 min):** `scripts/test/sim.sh [script.txt]` runs `.github/workflows/ui-test.yml` on a
   macOS runner and downloads everything to `test-runs/<time>/`. Default script: `smoke.txt` (every screen, every scenario).
 - **iPhone over USB:** install the `dev-build` IPA with Impactor, open Productium Dev, then
@@ -50,4 +49,4 @@ a command. Not reachable from inside the app: the Lock Screen / Live Activity, C
 - `TestHooks` (dev only) runs `Documents/test/commands.txt`: scenarios (`Scenarios.swift`, tested in `ScenarioTests`),
   tabs, links, box text, start / stop, approvals, questions, scrolling to cards, screenshots and text dumps.
   `scripts/test/sim.sh` runs a script on a CI simulator (`ui-test.yml`, under lldb so a crash leaves a backtrace) and
-  downloads `test-runs/<time>/`; `scripts/test/device.sh` does the same on a USB iPhone. See §0.1.
+  downloads `test-runs/<time>/`; `scripts/test/device.sh` does the same on a USB iPhone (above).

@@ -1,7 +1,7 @@
 import Foundation
 
-// v1.3 H1: a daily backup file in a folder outside the app (iOS deletes the app's container on uninstall). The
-// newest 3 are kept. The folder's bookmark lives in the Keychain and LocalStore (device-only), not here.
+// A daily backup file in a folder outside the app (iOS deletes the app's container on uninstall). The newest
+// `BackupFiles.keep` are kept. The folder's bookmark lives in the Keychain (`BackupService`), not here.
 
 public struct BackupState: Codable, Hashable, Sendable {
     /// What the folder is called, for Settings → Backup ("Productium Backups in iCloud Drive").
@@ -22,11 +22,11 @@ public struct BackupState: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        folderName = try? c.decodeIfPresent(String.self, forKey: .folderName)
-        lastWrite = try? c.decodeIfPresent(Date.self, forKey: .lastWrite)
-        lastFile = try? c.decodeIfPresent(String.self, forKey: .lastFile)
-        lastError = try? c.decodeIfPresent(String.self, forKey: .lastError)
-        lastErrorAt = try? c.decodeIfPresent(Date.self, forKey: .lastErrorAt)
+        folderName = c.lenient(.folderName)
+        lastWrite = c.lenient(.lastWrite)
+        lastFile = c.lenient(.lastFile)
+        lastError = c.lenient(.lastError)
+        lastErrorAt = c.lenient(.lastErrorAt)
     }
 
     enum CodingKeys: String, CodingKey { case folderName, lastWrite, lastFile, lastError, lastErrorAt }

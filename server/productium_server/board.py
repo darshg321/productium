@@ -96,7 +96,7 @@ def clean_activity(p, now: float) -> dict | None:
 
 class Board:
     MAX_DAYS, MAX_MEMBERS, MAX_BODY, TTL = 8, 50, 4096, 60 * 86400
-    MAX_SLICES, MAX_ACTIVITY_BODY, ACTIVITY_INTERVAL = 120, 160 * 1024, 30
+    MAX_SLICES, MAX_ACTIVITY_BODY, MAX_PICK_BODY, ACTIVITY_INTERVAL = 120, 160 * 1024, 2048, 30
     HISTORY_DAYS = 14
 
     def __init__(self, path: Path):
@@ -114,7 +114,7 @@ class Board:
         self._db.execute("""CREATE TABLE IF NOT EXISTS group_activity_days (
             grp TEXT NOT NULL, member TEXT NOT NULL, day_start INTEGER NOT NULL, day_end INTEGER NOT NULL,
             row TEXT NOT NULL, updated REAL NOT NULL, expires REAL NOT NULL, PRIMARY KEY (grp, member, day_start))""")
-        # v1.8: one task a day another member picks for you; binding for the group's shared quest.
+        # One task a day another member picks for you; binding for the group's shared quest.
         self._db.execute("""CREATE TABLE IF NOT EXISTS group_picks (
             grp TEXT NOT NULL, member TEXT NOT NULL, day TEXT NOT NULL, by_member TEXT NOT NULL, title TEXT NOT NULL,
             done INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL, PRIMARY KEY (grp, member, day))""")
@@ -134,10 +134,9 @@ class Board:
                                     (group, self.MAX_MEMBERS)).fetchall()
         return [{"id": m, **json.loads(r)} for m, r in rows]
 
-    def owner(self, group: str, member: str) -> str | None:
-        with self._lock, self._db:
-            self._prune()
-            row = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
+    def _key_hash(self, group: str, member: str) -> str | None:
+        """The member's key hash, or None for no such row; callers hold the lock and transaction."""
+        row = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
         return row[0] if row else None
 
     def put(self, group: str, member: str, key_hash: str, post: dict) -> int:
@@ -145,8 +144,8 @@ class Board:
         row = {**post, "at": int(time.time() * 1000)}
         with self._lock, self._db:
             self._prune()
-            owner = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
-            if owner and owner[0] != key_hash:
+            owner = self._key_hash(group, member)
+            if owner and owner != key_hash:
                 return 403
             if not owner and self._db.execute("SELECT COUNT(*) FROM members WHERE grp=?", (group,)).fetchone()[0] >= self.MAX_MEMBERS:
                 return 409
@@ -157,8 +156,8 @@ class Board:
     def is_member(self, group: str, member: str, key_hash: str) -> bool:
         with self._lock, self._db:
             self._prune()
-            row = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
-        return bool(row) and row[0] == key_hash
+            owner = self._key_hash(group, member)
+        return owner == key_hash
 
     def activity_members(self, group: str, at: int | None = None) -> list[dict]:
         """Each member's live day, or with `at` (epoch seconds) the day of theirs that contains it."""
@@ -194,8 +193,7 @@ class Board:
         """`by` picks `target`'s task for `day`. The first pick stands; its picker can change it until it's done."""
         with self._lock, self._db:
             self._prune()
-            owner = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, by)).fetchone()
-            if not owner or owner[0] != key_hash:
+            if self._key_hash(group, by) != key_hash:
                 return 403
             if by == target or not self._db.execute("SELECT 1 FROM members WHERE grp=? AND member=?", (group, target)).fetchone():
                 return 400
@@ -208,8 +206,7 @@ class Board:
 
     def pick_done(self, group: str, member: str, key_hash: str, day: str, done: bool) -> int:
         with self._lock, self._db:
-            owner = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
-            if not owner or owner[0] != key_hash:
+            if self._key_hash(group, member) != key_hash:
                 return 403
             cur = self._db.execute("UPDATE group_picks SET done=? WHERE grp=? AND member=? AND day=?",
                                    (1 if done else 0, group, member, day))
@@ -219,8 +216,7 @@ class Board:
         with self._lock, self._db:
             self._prune()
             now = time.time()
-            owner = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
-            if not owner or owner[0] != key_hash:
+            if self._key_hash(group, member) != key_hash:
                 return 403
             recent = self._db.execute("SELECT updated FROM group_activity WHERE grp=? AND member=?", (group, member)).fetchone()
             if recent and now - recent[0] < self.ACTIVITY_INTERVAL:
@@ -237,8 +233,7 @@ class Board:
 
     def delete(self, group: str, member: str, key_hash: str) -> int:
         with self._lock, self._db:
-            owner = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
-            if owner and owner[0] != key_hash:
+            if self._key_hash(group, member) not in (None, key_hash):
                 return 403
             self._db.execute("DELETE FROM members WHERE grp=? AND member=?", (group, member))
             self._db.execute("DELETE FROM group_activity WHERE grp=? AND member=?", (group, member))

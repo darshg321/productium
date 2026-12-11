@@ -72,8 +72,7 @@ public struct LearnedModel: Codable, Hashable, Sendable {
 
     public static func chronotype(fromFreeDaySleepMidpointsHours midpoints: [Double]) -> Chronotype? {
         guard midpoints.count >= 3 else { return nil }
-        let sorted = midpoints.sorted()
-        let median = sorted[sorted.count / 2]
+        guard let median = midpoints.median else { return nil }
         if median < 3.75 { return .early }
         if median > 5.25 { return .late }
         return .intermediate

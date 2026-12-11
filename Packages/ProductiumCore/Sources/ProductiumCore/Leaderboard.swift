@@ -135,7 +135,7 @@ public enum Leaderboard {
         let before = (days..<(days + 28)).compactMap { i -> Int? in
             guard let d = cal.date(byAdding: .day, value: -i, to: start), let s = score(d), s.wakingMinutes > 0 else { return nil }
             return s.score
-        }.sorted()
-        return BoardPost(name: String(name.prefix(40)), usual: before.count >= 7 ? before[before.count / 2] : nil, days: recent)
+        }
+        return BoardPost(name: String(name.prefix(40)), usual: before.count >= 7 ? before.median : nil, days: recent)
     }
 }

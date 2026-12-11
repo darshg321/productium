@@ -8,6 +8,8 @@ enum AppInfo {
     static var isDev: Bool { scheme != "productium" }
     /// "Productium" or "Productium Dev": the Reminders list and calendar are named after it.
     static var name: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Productium" }
+    /// The GitHub repo releases come from.
+    static let repo = "darshg321/productium"
 
     /// A link iOS opens in this build: `url("today")` → productium-dev://today in a dev build.
     static func url(_ path: String) -> URL? { URL(string: "\(scheme)://\(path)") }

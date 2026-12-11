@@ -53,7 +53,7 @@ public struct TaxonomyLog: Codable, Hashable, Sendable {
     public var lastRun: Date?
     public init() {}
 
-    /// Only the newest run can be reverted: an older one would undo everything made since.
+    /// Only the newest run can be reverted: restoring an older one's tree would undo the runs after it.
     public var revertible: UUID? { runs.last.flatMap { $0.reverted ? nil : $0.id } }
 }
 
@@ -98,7 +98,7 @@ public enum TaxonomyPass {
         You keep a high-school student's time categories tidy. The app files every stretch of their day into a tree \
         (at most 3 levels). New leaves get made as things are logged, so duplicates and odd names creep in.
 
-        Return ops (at most 8; none is a fine answer when it's already tidy):
+        Return ops (at most \(maxOps); none is a fine answer when it's already tidy):
         - merge {id, into}: the same activity twice ("Bball", "Basketball practice", "Hoops" → one). Entries move to `into`.
         - rename {id, name}: a clearer name ("Vball" → "Volleyball").
         - move {id, under}: a leaf in the wrong branch (Gaming under Work → Free Time).
@@ -171,9 +171,45 @@ public enum TaxonomyPass {
     public static func apply(_ ops: [TaxonomyOp], tree: inout CategoryTree, entries: inout [Entry], rules: inout CategoryRules,
                              now: Date) -> (run: TaxonomyRun?, refused: [String]) {
         let before = tree, rulesBefore = rules
+        var a = Applying(tree: tree, entries: entries, rules: rules, now: now)
+        var refused: [String] = []
+        for raw in ops.prefix(maxOps) {
+            var op = raw
+            if !["create"].contains(op.op) { op.id = resolve(op.id, in: a.tree) ?? op.id }
+            op.into = resolve(op.into, in: a.tree) ?? op.into
+            op.under = resolve(op.under, in: a.tree) ?? op.under
+            if let why = a.apply(op) { refused.append(why) }
+        }
+        tree = a.tree
+        entries = a.entries
+        rules = a.rules
+        if ops.count > maxOps { refused.append("\(ops.count - maxOps) over the limit of \(maxOps)") }
+        guard !a.lines.isEmpty else { tree = before; return (nil, refused) }
+        var run = TaxonomyRun(at: now, lines: a.lines, treeBefore: before, remapped: a.remapped)
+        run.treeAfter = tree
+        run.rulesBefore = rulesBefore
+        run.merged = a.merged
+        return (run, refused)
+    }
+
+    /// One run's ops applied in turn; each returns why it was refused, if it was.
+    struct Applying {
+        var tree: CategoryTree
+        var entries: [Entry]
+        var rules: CategoryRules
+        let now: Date
+        let corrected: Set<CategoryID>
         var remapped: [UUID: CategoryID] = [:], merged: [CategoryID: CategoryID] = [:]
-        var lines: [String] = [], refused: [String] = []
-        let corrected = Set(rules.learned.values.filter(\.byYou).map(\.category))
+        var lines: [String] = []
+
+        init(tree: CategoryTree, entries: [Entry], rules: CategoryRules, now: Date) {
+            self.tree = tree
+            self.entries = entries
+            self.rules = rules
+            self.now = now
+            corrected = Set(rules.learned.values.filter(\.byYou).map(\.category))
+        }
+
         func protectedNode(_ id: CategoryID) -> String? {
             guard let n = tree.node(id) else { return "no node \(id)" }
             if n.yours { return "\(n.name) is yours" }
@@ -181,80 +217,88 @@ public enum TaxonomyPass {
             if corrected.contains(id) { return "a correction of yours points at \(n.name)" }
             return nil
         }
-        for raw in ops.prefix(maxOps) {
-            var op = raw
-            if !["create"].contains(op.op) { op.id = resolve(op.id, in: tree) ?? op.id }
-            op.into = resolve(op.into, in: tree) ?? op.into
-            op.under = resolve(op.under, in: tree) ?? op.under
+
+        mutating func apply(_ op: TaxonomyOp) -> String? {
             switch op.op {
-            case "merge":
-                guard let from = op.id, let into = op.into, tree.node(into) != nil, from != into else { refused.append("merge: bad ids"); continue }
-                if let why = protectedNode(from) { refused.append("merge: \(why)"); continue }
-                if tree.nodes.contains(where: { $0.yours && tree.isUnder($0.id, from) }) {
-                    refused.append("merge: this branch contains categories you named")
-                    continue
-                }
-                if tree.isUnder(into, from) { refused.append("merge: into its own child"); continue }
-                if entries.contains(where: { $0.filedByYou && tree.isUnder($0.category, from) }) {
-                    refused.append("merge: you filed time under \(tree.node(from)!.name)"); continue
-                }
-                let name = tree.node(from)!.name
-                for i in entries.indices where entries[i].category == from {
-                    if remapped[entries[i].id] == nil { remapped[entries[i].id] = from }
-                    entries[i].category = into
-                }
-                rules.remap(from, to: into)
-                for (k, v) in merged where v == from { merged[k] = into }
-                merged[from] = into
-                tree.retire(from, into: into)
-                lines.append("Merged \(name) into \(tree.pathText(into))")
-            case "rename":
-                guard let id = op.id, let name = op.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { refused.append("rename: bad"); continue }
-                if let n = tree.node(id), n.yours { refused.append("rename: \(n.name) is yours"); continue }
-                if seedIds.contains(id) { refused.append("rename: fixed"); continue }
-                guard let i = tree.nodes.firstIndex(where: { $0.id == id }) else { refused.append("rename: no node"); continue }
-                let old = tree.nodes[i].name
-                tree.nodes[i].name = name
-                lines.append("Renamed \(old) to \(name)")
-            case "move":
-                guard let id = op.id, let under = op.under, tree.node(under) != nil else { refused.append("move: bad ids"); continue }
-                if let why = protectedNode(id) { refused.append("move: \(why)"); continue }
-                if tree.isUnder(under, id) { refused.append("move: under itself"); continue }
-                let height = 1 + (tree.nodes.contains { $0.parentId == id } ? 1 : 0)
-                guard tree.depth(under) + height <= CategoryTree.maxDepth else { refused.append("move: too deep"); continue }
-                guard let i = tree.nodes.firstIndex(where: { $0.id == id }) else { continue }
-                tree.nodes[i].parentId = under
-                if let p = tree.node(under) { tree.nodes[i].group = p.group }
-                lines.append("Moved \(tree.nodes[i].name) under \(tree.pathText(under))")
-            case "create":
-                guard let name = op.name, let made = tree.add(name, under: op.under) else { refused.append("create: bad"); continue }
-                lines.append("Made \(tree.pathText(made.id))")
-            case "file":
-                guard let title = op.name, let into = op.into, tree.node(into) != nil else { refused.append("file: bad"); continue }
-                let key = CategoryRules.key(title)
-                if rules.learned[key]?.byYou == true || entries.contains(where: {
-                    CategoryRules.key($0.title) == key && tree.node($0.category)?.yours == true
-                }) { refused.append("file: you filed \(title)"); continue }
-                var moved = 0
-                for i in entries.indices where CategoryRules.key(entries[i].title) == key && !entries[i].filedByYou
-                    && entries[i].source != .plan && entries[i].category != into {
-                    if remapped[entries[i].id] == nil { remapped[entries[i].id] = entries[i].category }
-                    entries[i].category = into
-                    moved += 1
-                }
-                rules.learn(title, into, byYou: false, at: now)
-                lines.append("Filed \(title) under \(tree.pathText(into))" + (moved > 0 ? " (\(moved))" : ""))
-            default:
-                refused.append("unknown op \(op.op)")
+            case "merge": return merge(op)
+            case "rename": return rename(op)
+            case "move": return move(op)
+            case "create": return create(op)
+            case "file": return file(op)
+            default: return "unknown op \(op.op)"
             }
         }
-        if ops.count > maxOps { refused.append("\(ops.count - maxOps) over the limit of \(maxOps)") }
-        guard !lines.isEmpty else { tree = before; return (nil, refused) }
-        var run = TaxonomyRun(at: now, lines: lines, treeBefore: before, remapped: remapped)
-        run.treeAfter = tree
-        run.rulesBefore = rulesBefore
-        run.merged = merged
-        return (run, refused)
+
+        mutating func merge(_ op: TaxonomyOp) -> String? {
+            guard let from = op.id, let into = op.into, tree.node(into) != nil, from != into else { return "merge: bad ids" }
+            if let why = protectedNode(from) { return "merge: \(why)" }
+            if tree.nodes.contains(where: { $0.yours && tree.isUnder($0.id, from) }) {
+                return "merge: this branch contains categories you named"
+            }
+            if tree.isUnder(into, from) { return "merge: into its own child" }
+            if entries.contains(where: { $0.filedByYou && tree.isUnder($0.category, from) }) {
+                return "merge: you filed time under \(tree.node(from)!.name)"
+            }
+            let name = tree.node(from)!.name
+            for i in entries.indices where entries[i].category == from {
+                if remapped[entries[i].id] == nil { remapped[entries[i].id] = from }
+                entries[i].category = into
+            }
+            rules.remap(from, to: into)
+            for (k, v) in merged where v == from { merged[k] = into }
+            merged[from] = into
+            tree.retire(from, into: into)
+            lines.append("Merged \(name) into \(tree.pathText(into))")
+            return nil
+        }
+
+        mutating func rename(_ op: TaxonomyOp) -> String? {
+            guard let id = op.id, let name = op.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return "rename: bad" }
+            if let n = tree.node(id), n.yours { return "rename: \(n.name) is yours" }
+            if seedIds.contains(id) { return "rename: fixed" }
+            guard let i = tree.nodes.firstIndex(where: { $0.id == id }) else { return "rename: no node" }
+            let old = tree.nodes[i].name
+            tree.nodes[i].name = name
+            lines.append("Renamed \(old) to \(name)")
+            return nil
+        }
+
+        mutating func move(_ op: TaxonomyOp) -> String? {
+            guard let id = op.id, let under = op.under, tree.node(under) != nil else { return "move: bad ids" }
+            if let why = protectedNode(id) { return "move: \(why)" }
+            if tree.isUnder(under, id) { return "move: under itself" }
+            let height = 1 + (tree.nodes.contains { $0.parentId == id } ? 1 : 0)
+            guard tree.depth(under) + height <= CategoryTree.maxDepth else { return "move: too deep" }
+            guard let i = tree.nodes.firstIndex(where: { $0.id == id }) else { return nil }
+            tree.nodes[i].parentId = under
+            if let p = tree.node(under) { tree.nodes[i].group = p.group }
+            lines.append("Moved \(tree.nodes[i].name) under \(tree.pathText(under))")
+            return nil
+        }
+
+        mutating func create(_ op: TaxonomyOp) -> String? {
+            guard let name = op.name, let made = tree.add(name, under: op.under) else { return "create: bad" }
+            lines.append("Made \(tree.pathText(made.id))")
+            return nil
+        }
+
+        mutating func file(_ op: TaxonomyOp) -> String? {
+            guard let title = op.name, let into = op.into, tree.node(into) != nil else { return "file: bad" }
+            let key = CategoryRules.key(title)
+            if rules.learned[key]?.byYou == true || entries.contains(where: {
+                CategoryRules.key($0.title) == key && tree.node($0.category)?.yours == true
+            }) { return "file: you filed \(title)" }
+            var moved = 0
+            for i in entries.indices where CategoryRules.key(entries[i].title) == key && !entries[i].filedByYou
+                && entries[i].source != .plan && entries[i].category != into {
+                if remapped[entries[i].id] == nil { remapped[entries[i].id] = entries[i].category }
+                entries[i].category = into
+                moved += 1
+            }
+            rules.learn(title, into, byYou: false, at: now)
+            lines.append("Filed \(title) under \(tree.pathText(into))" + (moved > 0 ? " (\(moved))" : ""))
+            return nil
+        }
     }
 
     /// Puts the tree, the moved entries and the run's filings back (entries you've moved since keep your choice;

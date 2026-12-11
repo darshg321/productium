@@ -27,19 +27,16 @@ extension AppModel {
         if option == .moveDue {
             Avoidance.recordDueMoves(before: before, after: &state.items, at: Date(), reason: "Doesn't fit")
         }
-        log(.planner, "fit_decision", ["option": option.rawValue, "minutes": "\(d.minutes)", "items": "\(d.items.count)"])
-        toast = "\(d.title): \(option.title)"
-        replan()
+        commit(.replan, log: LogLine(.planner, "fit_decision", ["option": option.rawValue, "minutes": "\(d.minutes)", "items": "\(d.items.count)"]), toast: "\(d.title): \(option.title)")
     }
 
     func acknowledge(_ d: FitDecision) {
         state.dismissed.insert(d.acknowledgeKey)
-        log(.planner, "fit_decision", ["option": "keep", "minutes": "\(d.minutes)"])
-        save()
+        commit(.save, log: LogLine(.planner, "fit_decision", ["option": "keep", "minutes": "\(d.minutes)"]))
     }
 
     func snooze(_ d: FitDecision) {
         state.dismissed.insert(d.snoozeKey(on: DayKeys.key(Date(), cal)))
-        save()
+        commit(.save)
     }
 }

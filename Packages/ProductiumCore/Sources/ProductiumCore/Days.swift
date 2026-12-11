@@ -44,8 +44,7 @@ public enum Days {
                 shortened.end = next.start
                 return [shortened]
             }
-            guard entry.source == .sensor, entry.category == CategoryTree.scrolling
-                    || entry.category.hasPrefix(CategoryTree.scrolling + ".") else { return [entry] }
+            guard entry.source == .sensor, CategoryTree.idIsUnder(entry.category, CategoryTree.scrolling) else { return [entry] }
             var start = entry.start
             var parts: [DayEntry] = []
             func add(_ end: Date) {
@@ -74,49 +73,83 @@ public enum Days {
     /// at 7:30"); a past planned task session with tracked time over it (A1); and a finished planned Sleep under a
     /// measured night (A5).
     static func superseding(_ occ: [DayEntry], sleep: [Entry], now: Date, calendar cal: Calendar, keepWorkedPlans: Bool) -> [DayEntry] {
-        let told = occ.filter { $0.source == .you && !$0.assumed && !$0.isPlannedSession && ($0.running || $0.end.timeIntervalSince($0.start) >= 180) }
-        let measured = sleep.compactMap { e -> DateInterval? in
-            guard let end = e.end, end <= now, end > e.start, e.title.plainKey != "nap",
-                  e.title.plainKey == "sleep" || end.timeIntervalSince(e.start) >= 3 * 3600,
-                  e.marks[DayKeys.key(e.start, cal)] != .skipped else { return nil }
-            if e.source == .health || e.source == .sensor || (e.source == .you
-                && (e.createdAt >= e.start.addingTimeInterval(-60) || e.marks[DayKeys.key(e.start, cal)] == .confirmed)) {
-                return DateInterval(start: e.start, end: end)
+        let s = Superseders(occ, sleep: sleep, now: now, calendar: cal)
+        guard !s.told.isEmpty || !s.measured.isEmpty || !s.commutes.isEmpty else { return occ }
+        return occ.filter { s.keeps($0, keepWorkedPlans: keepWorkedPlans) }
+    }
+
+    /// What can stand in for a planned or assumed occurrence: time you told, measured nights, and sensed commutes.
+    struct Superseders {
+        let told: [DayEntry]
+        let measured: [DateInterval]
+        let commutes: [DayEntry]
+        let sleep: [Entry]
+        let wakeDays: Set<Date>
+        let now: Date
+        let cal: Calendar
+
+        init(_ occ: [DayEntry], sleep: [Entry], now: Date, calendar cal: Calendar) {
+            told = occ.filter { $0.source == .you && !$0.assumed && !$0.isPlannedSession && ($0.running || $0.end.timeIntervalSince($0.start) >= 180) }
+            measured = sleep.compactMap { e -> DateInterval? in
+                guard let end = e.end, SleepNights.isRealNight(e, now: now, calendar: cal, titledAnyLength: true) else { return nil }
+                if e.source == .health || e.source == .sensor || (e.source == .you
+                    && (e.createdAt >= e.start.addingTimeInterval(-60) || e.marks[DayKeys.key(e.start, cal)] == .confirmed)) {
+                    return DateInterval(start: e.start, end: end)
+                }
+                return nil
             }
-            return nil
+            wakeDays = Set(measured.map { cal.startOfDay(for: $0.end) })
+            commutes = occ.filter { $0.source == .sensor && $0.title == "Commute" && $0.category == CategoryTree.travel }
+            self.sleep = sleep
+            self.now = now
+            self.cal = cal
         }
-        let wakeDays = Set(measured.map { cal.startOfDay(for: $0.end) })
+
+        func keeps(_ a: DayEntry, keepWorkedPlans: Bool) -> Bool {
+            if !keepWorkedPlans && a.isPlannedSession && a.end <= now { return !workedOver(a) }
+            if a.source == .plan && a.category == CategoryTree.sleep { return !nightOver(a) }
+            if a.source == .plan && endsInNight(a) { return false }
+            return !trackedOrSensed(a)
+        }
+
         func measuredOn(_ day: Date) -> Bool { wakeDays.contains(cal.startOfDay(for: day)) }
-        let commutes = occ.filter { $0.source == .sensor && $0.title == "Commute" && $0.category == CategoryTree.travel }
-        guard !told.isEmpty || !measured.isEmpty || !commutes.isEmpty else { return occ }
-        func root(_ c: CategoryID) -> Substring { c.split(separator: ".").first ?? Substring(c) }
-        func same(_ a: CategoryID, _ b: CategoryID) -> Bool {
-            a == b || (root(a) == root(CategoryTree.travel) && root(b) == root(CategoryTree.travel))
-        }
+
         func overlap(_ a: DayEntry, _ b: DayEntry) -> TimeInterval { max(0, min(a.end, b.end).timeIntervalSince(max(a.start, b.start))) }
-        return occ.filter { a in
-            if !keepWorkedPlans && a.isPlannedSession && a.end <= now {
-                let len = a.end.timeIntervalSince(a.start)
-                return !told.contains { overlap($0, a) >= min(600, len / 2) }
+
+        /// A past planned task session with tracked time over it (A1).
+        func workedOver(_ a: DayEntry) -> Bool {
+            let len = a.end.timeIntervalSince(a.start)
+            return told.contains { overlap($0, a) >= min(600, len / 2) }
+        }
+
+        /// A planned Sleep under a measured night (A5).
+        func nightOver(_ a: DayEntry) -> Bool {
+            measuredOn(a.end) || measured.contains { $0.start < a.end && a.start < $0.end }
+        }
+
+        /// Planned getting ready or wind-down inside a measured night, or wind-down before a planned Sleep that was measured.
+        func endsInNight(_ a: DayEntry) -> Bool {
+            if [CategoryTree.gettingReady, CategoryTree.windDown].contains(a.category),
+               measured.contains(where: { $0.start < a.end && a.start < $0.end }) { return true }
+            return a.category == CategoryTree.windDown && sleep.contains { planned in
+                planned.source == .plan && abs(planned.start.timeIntervalSince(a.end)) <= 45 * 60
+                    && (planned.end.map(measuredOn) ?? false)
             }
-            if a.source == .plan && a.category == CategoryTree.sleep {
-                return !measuredOn(a.end) && !measured.contains { $0.start < a.end && a.start < $0.end }
-            }
-            if a.source == .plan {
-                if [CategoryTree.gettingReady, CategoryTree.windDown].contains(a.category),
-                   measured.contains(where: { $0.start < a.end && a.start < $0.end }) { return false }
-                if a.category == CategoryTree.windDown, sleep.contains(where: { planned in
-                    planned.source == .plan && abs(planned.start.timeIntervalSince(a.end)) <= 45 * 60
-                        && (planned.end.map(measuredOn) ?? false)
-                }) { return false }
-            }
+        }
+
+        /// An assumed trip or routine that a sensed commute or the same thing you tracked covers.
+        func trackedOrSensed(_ a: DayEntry) -> Bool {
+            let root = CategoryTree.rootId
             guard a.assumed, a.source == .plan || a.source == .you,
                   a.taskId == nil, ["travel", "essentials"].contains(root(a.category)),
-                  a.category != CategoryTree.transition else { return true }
+                  a.category != CategoryTree.transition else { return false }
+            func same(_ a: CategoryID, _ b: CategoryID) -> Bool {
+                a == b || (root(a) == root(CategoryTree.travel) && root(b) == root(CategoryTree.travel))
+            }
             let near = Double(supersedeMinutes) * 60
             if a.source == .plan, root(a.category) == root(CategoryTree.travel),
-               commutes.contains(where: { overlap($0, a) > 0 || abs($0.start.timeIntervalSince(a.start)) <= near }) { return false }
-            return !told.contains { t in
+               commutes.contains(where: { overlap($0, a) > 0 || abs($0.start.timeIntervalSince(a.start)) <= near }) { return true }
+            return told.contains { t in
                 t.entry.id != a.entry.id && same(t.category, a.category)
                     && ((t.start < a.end && t.end > a.start) || abs(t.start.timeIntervalSince(a.start)) <= near)
             }

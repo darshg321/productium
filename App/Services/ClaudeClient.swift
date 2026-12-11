@@ -48,7 +48,7 @@ enum AIError: LocalizedError {
             default: return "Server error \(code): \(msg)"
             }
         case .unusable: return "Claude's reply came back empty twice, so nothing was changed. Send it again."
-        case .subscriptionLimit(let reset): return "Claude is busy until \(reset.formatted(date: .omitted, time: .shortened))."
+        case .subscriptionLimit(let reset): return "Claude is busy until \(reset.hm)."
         case .overBudget: return "Today's \(dollarsLabel(HackClubAI.dailyDollars)) of Hack Club AI is spent, so this waits until tomorrow."
         }
     }
@@ -87,14 +87,7 @@ struct SubscriptionStatus: Codable, Equatable {
         var severity: String?
         var active: Bool?
         var id: String { (kind ?? "") + label }
-        var resetsAt: Date? {
-            guard let r = resets_at else { return nil }
-            let f = ISO8601DateFormatter()
-            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let d = f.date(from: r) { return d }
-            f.formatOptions = [.withInternetDateTime]
-            return f.date(from: r)
-        }
+        var resetsAt: Date? { resets_at.flatMap(SubscriptionBlock.date) }
     }
     struct Event: Codable, Equatable {
         var status: String?
@@ -114,12 +107,8 @@ struct SubscriptionStatus: Codable, Equatable {
     var fetchedAt: Date? { fetched_at.map { Date(timeIntervalSince1970: $0) } }
 
     func blockedUntil(now: Date) -> Date? {
-        var resets = limits.filter { $0.percent >= 100 }.compactMap(\.resetsAt)
-        if let event = last_event, let reset = event.resets_at,
-           ["rejected", "blocked"].contains(event.status?.lowercased() ?? "") {
-            resets.append(Date(timeIntervalSince1970: reset > 1_000_000_000_000 ? reset / 1000 : reset))
-        }
-        return resets.filter { $0 > now }.max()
+        SubscriptionBlock.until(limits: limits.map { (percent: $0.percent, resetsAt: $0.resetsAt) }, eventStatus: last_event?.status,
+                                eventReset: last_event?.resets_at, now: now)
     }
 }
 
@@ -149,8 +138,8 @@ final class ClaudeClient {
     var serverConfigured: Bool { baseURL != nil && !(apiKey ?? "").isEmpty }
 
     var provider: AIProvider {
-        get { AIProvider(rawValue: UserDefaults.standard.string(forKey: "ai.provider") ?? "") ?? .server }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: "ai.provider") }
+        get { AIProvider(rawValue: LocalStore.defaults.string(forKey: LocalStore.Key.aiProvider) ?? "") ?? .server }
+        set { LocalStore.defaults.set(newValue.rawValue, forKey: LocalStore.Key.aiProvider) }
     }
 
     var hackClubKey: String? {
@@ -172,9 +161,7 @@ final class ClaudeClient {
 
     private func request(_ path: String) throws -> URLRequest {
         guard let base = baseURL, let key = apiKey, !key.isEmpty else { throw AIError.notConfigured }
-        var r = URLRequest(url: base.appendingPathComponent(path))
-        r.setValue(key, forHTTPHeaderField: "x-api-key")
-        return r
+        return ServerHTTP.request(base.appendingPathComponent(path), auth: .apiKey(key))
     }
 
     func complete(_ req: AIRequest, feature: AIFeature, attempt: Int = 1) async throws -> AIResponse {
@@ -275,14 +262,12 @@ final class ClaudeClient {
 
     func ping() async -> Bool {
         if provider == .hackClub {
-            var r = URLRequest(url: HackClubAI.upURL)
-            r.timeoutInterval = 8
+            let r = ServerHTTP.request(HackClubAI.upURL, timeout: 8)
             return (try? await session.data(for: r)).map { ($0.1 as? HTTPURLResponse)?.statusCode == 200 } ?? false
         }
         guard let base = baseURL else { return false }
-        var r = URLRequest(url: base.appendingPathComponent("health"))
-        r.timeoutInterval = 8
-        if let k = apiKey, !k.isEmpty { r.setValue(k, forHTTPHeaderField: "x-api-key") }
+        let auth = apiKey.flatMap { $0.isEmpty ? nil : ServerHTTP.Auth.apiKey($0) } ?? ServerHTTP.Auth.none
+        let r = ServerHTTP.request(base.appendingPathComponent("health"), auth: auth, timeout: 8)
         guard let (data, resp) = try? await session.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
         return (try? JSONDecoder().decode([String: JSONValue].self, from: data))?["ok"] == .bool(true)
     }
@@ -291,18 +276,14 @@ final class ClaudeClient {
 
     /// The Hack Club AI key, checked against its token stats (no tokens used).
     func verifyHackClub() async -> Check {
-        var r = URLRequest(url: HackClubAI.statsURL)
-        r.timeoutInterval = 8
-        r.setValue("Bearer \(hackClubKey ?? "")", forHTTPHeaderField: "Authorization")
+        let r = ServerHTTP.request(HackClubAI.statsURL, auth: .bearer(hackClubKey ?? ""), timeout: 8)
         guard let (_, resp) = try? await session.data(for: r), let code = (resp as? HTTPURLResponse)?.statusCode else { return .unreachable }
         return code == 200 ? .ok : code == 401 || code == 403 ? .badKey : .unreachable
     }
 
     func verify() async -> Check {
         guard let base = baseURL else { return .unreachable }
-        var r = URLRequest(url: base.appendingPathComponent("v1/usage"))
-        r.timeoutInterval = 8
-        r.setValue(apiKey ?? "", forHTTPHeaderField: "x-api-key")
+        let r = ServerHTTP.request(base.appendingPathComponent("v1/usage"), auth: .apiKey(apiKey ?? ""), timeout: 8)
         guard let (_, resp) = try? await session.data(for: r), let code = (resp as? HTTPURLResponse)?.statusCode else { return .unreachable }
         return code == 200 ? .ok : code == 401 ? .badKey : .unreachable
     }

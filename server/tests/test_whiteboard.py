@@ -116,3 +116,13 @@ def test_a_failed_approval_can_be_sent_again(client):
     assert client.post("/v1/wb/ops/op-retry001", headers=PHONE, json={"status": "failed", "error": "offline"}).json()["ok"]
     assert client.post("/v1/wb/ops", headers=web, json=op).json()["status"] == "pending", "not the cached failure"
     assert [o["id"] for o in client.get("/v1/wb/ops?status=pending", headers=PHONE).json()["ops"]] == ["op-retry001"]
+
+
+def test_every_board_route_needs_a_session_or_the_phone(client):
+    for method, url in (("get", "/v1/wb/sessions"), ("get", "/v1/wb/scene"), ("post", "/v1/wb/scene"),
+                        ("get", "/v1/wb/view/web-abcdefgh"), ("get", "/v1/wb/files/file-abcdefgh"), ("get", "/v1/wb/ops")):
+        r = getattr(client, method)(url, headers={"Authorization": "Bearer revoked-or-made-up"})
+        assert (r.status_code, r.json()) == (401, {"error": "not signed in"}), url
+    web = browser(client)
+    assert client.post("/v1/wb/ops", headers=web, content=b"{").json() == {"error": "bad op"}
+    assert client.post("/v1/wb/ops", headers=web, content=b"[" * (65 << 10)).status_code == 413

@@ -107,7 +107,7 @@ public struct Inference: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// N6: confirm rate per kind (and place) moves a kind between bands. 5 yeses move it up one; 3 noes move it down one.
+/// N6: answers move a kind's confidence: +0.045 per yes, -0.11 per no (`ask` and `auto` are the bands).
 public struct InferenceLearner: Codable, Hashable, Sendable {
     public var confirmed: [String: Int] = [:]
     public var rejected: [String: Int] = [:]
@@ -194,12 +194,7 @@ public enum InferenceEngine {
         return seconds >= window.duration / 2
     }
 
-    static func hm(_ d: Date, _ cal: Calendar) -> String { DateFormatter.local("H:mm", cal).string(from: d) }
     static func stamp(_ d: Date, _ cal: Calendar) -> String { QuickParse.stamp(d, cal) }
-    static func clock12(_ d: Date, _ cal: Calendar) -> String {
-        let h = cal.component(.hour, from: d), m = cal.component(.minute, from: d)
-        return m == 0 ? "\(h % 12 == 0 ? 12 : h % 12)" : "\(h % 12 == 0 ? 12 : h % 12):\(String(format: "%02d", m))"
-    }
 
     /// The place a category usually happens at (≥3 entries there, ≥60%); School also from the timetable's visits.
     static func usualPlace(_ category: CategoryID, _ x: InferenceInput) -> Place? {
@@ -261,10 +256,10 @@ public enum InferenceEngine {
                 let isSchool = cat == CategoryTree.school
                 let skip: [BoxOp] = isSchool ? [BoxOp(.entry, .skip, BoxFields(day: key, category: CategoryTree.school))]
                                              : occ.map { BoxOp(.entry, .skip, ref: $0.ref) }
-                let until = clock12(iv.end, cal)
+                let until = TimeText.clock12(iv.end, cal, compact: true)
                 out.append(Inference(id: "contradiction|\(title)|\(key)", kind: .contradiction, interval: stay,
-                                     evidence: ["at \(other.title) \(hm(stay.start, cal))–\(hm(stay.end, cal))",
-                                                "\(title) planned \(hm(iv.start, cal))–\(hm(iv.end, cal))"],
+                                     evidence: ["at \(other.title) \(TimeText.clock(stay.start, cal))–\(TimeText.clock(stay.end, cal))",
+                                                "\(title) planned \(TimeText.clock(iv.start, cal))–\(TimeText.clock(iv.end, cal))"],
                                      confidence: 0.6, proposal: skip,
                                      question: "You're at \(other.title.lowercased() == "home" ? "home" : other.title), but \(title.lowercased())'s on until \(until). What happened?",
                                      answers: isSchool ? ["Sick", "No school today", "Skipped"] : ["Not today", "Something else"]))
@@ -276,9 +271,9 @@ public enum InferenceEngine {
                left < iv.end.addingTimeInterval(-30 * 60), left < x.now.addingTimeInterval(-10 * 60) {
                 let rest = occ.filter { $0.start >= left.addingTimeInterval(-10 * 60) }
                 out.append(Inference(id: "leftEarly|\(title)|\(key)", kind: .leftEarly, interval: DateInterval(start: left, end: iv.end),
-                                     evidence: ["left \(usual.title) at \(hm(left, cal))", "\(title) until \(hm(iv.end, cal))"],
+                                     evidence: ["left \(usual.title) at \(TimeText.clock(left, cal))", "\(title) until \(TimeText.clock(iv.end, cal))"],
                                      confidence: 0.55, proposal: rest.map { BoxOp(.entry, .skip, ref: $0.ref) },
-                                     question: "Left \(title.lowercased()) at \(clock12(left, cal)): done for the day?",
+                                     question: "Left \(title.lowercased()) at \(TimeText.clock12(left, cal, compact: true)): done for the day?",
                                      answers: ["Yes", "No, still there"]))
             }
         }
@@ -295,7 +290,7 @@ public enum InferenceEngine {
             let visited = x.signals.contains { $0.kind == .visit && $0.placeId == p.id && $0.start < o.end && ($0.end ?? x.now) > o.start }
             guard !visited else { return nil }
             return Inference(id: "missing|\(o.id)", kind: .missingUsual, interval: DateInterval(start: o.start, end: o.end),
-                             evidence: ["no visit to \(p.title) since \(hm(o.start, cal))"], confidence: 0.5,
+                             evidence: ["no visit to \(p.title) since \(TimeText.clock(o.start, cal))"], confidence: 0.5,
                              proposal: [BoxOp(.entry, .skip, ref: o.ref)], question: "No \(o.title.lowercased()) today?",
                              answers: ["Not today", "I'm there"])
         }
@@ -322,11 +317,11 @@ public enum InferenceEngine {
             let path = toSchool ? "Travel › Walk to school" : running ? "Exercise › Run" : "Exercise › Walk"
             let conf = cadence >= 90 ? 0.85 : cadence >= 60 || steps == 0 ? 0.65 : 0.4
             out.append(Inference(id: "walk|\(Int(s.start.timeIntervalSince1970))", kind: .walk, interval: DateInterval(start: s.start, end: end),
-                                 evidence: ["\(running ? "running" : "walking") \(hm(s.start, cal))–\(hm(end, cal))"]
+                                 evidence: ["\(running ? "running" : "walking") \(TimeText.clock(s.start, cal))–\(TimeText.clock(end, cal))"]
                                     + (steps > 0 ? ["\(Int(steps)) steps (\(Int(cadence))/min)"] : []),
                                  confidence: conf,
                                  proposal: [BoxOp(.entry, .add, BoxFields(title: title, start: stamp(s.start, cal), end: stamp(end, cal), category: path))],
-                                 question: "\(title) \(clock12(s.start, cal))–\(clock12(end, cal))?", answers: ["Yes", "Something else"]))
+                                 question: "\(title) \(TimeText.clock12(s.start, cal, compact: true))–\(TimeText.clock12(end, cal, compact: true))?", answers: ["Yes", "Something else"]))
         }
         return out
     }
@@ -343,10 +338,10 @@ public enum InferenceEngine {
             let fromName = from?.placeId.flatMap { id in x.book.places.first { $0.id == id }?.name }
             let title = toName.map { "Drive to \($0)" } ?? "Drive"
             return Inference(id: "commute|\(Int(s.start.timeIntervalSince1970))", kind: .commute, interval: DateInterval(start: s.start, end: end),
-                             evidence: ["in a vehicle \(hm(s.start, cal))–\(hm(end, cal))"] + [fromName.map { "from \($0)" }, toName.map { "to \($0)" }].compactMap { $0 },
+                             evidence: ["in a vehicle \(TimeText.clock(s.start, cal))–\(TimeText.clock(end, cal))"] + [fromName.map { "from \($0)" }, toName.map { "to \($0)" }].compactMap { $0 },
                              confidence: from != nil && to != nil ? 0.85 : 0.6,
                              proposal: [BoxOp(.entry, .add, BoxFields(title: title, start: stamp(s.start, cal), end: stamp(end, cal), category: CategoryTree.travel))],
-                             question: "\(title) \(clock12(s.start, cal))–\(clock12(end, cal))?", answers: ["Yes", "Something else"])
+                             question: "\(title) \(TimeText.clock12(s.start, cal, compact: true))–\(TimeText.clock12(end, cal, compact: true))?", answers: ["Yes", "Something else"])
         }
     }
 
@@ -365,16 +360,16 @@ public enum InferenceEngine {
             case .alarmStopped:
                 if let e = s.end, e >= from, e <= to {
                     let snooze = s.value.map { $0 >= 1 ? ", \(Int($0)) min after it first rang" : "" } ?? ""
-                    candidates.append((e, "woke \(hm(e, cal)), alarm stopped\(snooze)", 0.9))
+                    candidates.append((e, "woke \(TimeText.clock(e, cal)), alarm stopped\(snooze)", 0.9))
                 }
-            case .sleep: if let e = s.end, e >= from, e <= to { candidates.append((e, "woke \(hm(e, cal)) (Health)", 0.95)) }
-            case .pickup: if s.start >= from && s.start <= to { candidates.append((s.start, "first pickup \(hm(s.start, cal))", 0.6)) }
-            case .charger: if s.label == "unplugged", s.start >= from, s.start <= to { candidates.append((s.start, "charger unplugged \(hm(s.start, cal))", 0.6)) }
+            case .sleep: if let e = s.end, e >= from, e <= to { candidates.append((e, "woke \(TimeText.clock(e, cal)) (Health)", 0.95)) }
+            case .pickup: if s.start >= from && s.start <= to { candidates.append((s.start, "first pickup \(TimeText.clock(s.start, cal))", 0.6)) }
+            case .charger: if s.label == "unplugged", s.start >= from, s.start <= to { candidates.append((s.start, "charger unplugged \(TimeText.clock(s.start, cal))", 0.6)) }
             case .motion:
                 if s.label != MotionKind.stationary.rawValue, s.start >= from, s.start <= to,
                    x.signals.contains(where: { $0.kind == .motion && $0.label == MotionKind.stationary.rawValue && ($0.end ?? $0.start) >= s.start.addingTimeInterval(-120)
                        && ($0.end ?? $0.start).timeIntervalSince($0.start) >= 4 * 3600 }) {
-                    candidates.append((s.start, "first movement \(hm(s.start, cal))", 0.55))
+                    candidates.append((s.start, "first movement \(TimeText.clock(s.start, cal))", 0.55))
                 }
             default: break
             }
@@ -392,7 +387,7 @@ public enum InferenceEngine {
             : BoxOp(.entry, .change, ref: n.ref, BoxFields(end: stamp(first.0, cal)))
         return [Inference(id: "wake|\(DayKeys.key(day, cal))", kind: .wake, interval: DateInterval(start: n.start, end: first.0),
                           evidence: [first.1], confidence: conf, proposal: [op],
-                          question: "Up at \(clock12(first.0, cal))?", answers: ["Yes", "Something else"])]
+                          question: "Up at \(TimeText.clock12(first.0, cal, compact: true))?", answers: ["Yes", "Something else"])]
     }
 
     // MARK: Arrival, workouts
@@ -407,7 +402,7 @@ public enum InferenceEngine {
         let share = Double(top.value.count) / Double(there.count)
         let latest = top.value.max { $0.start < $1.start }!
         return [Inference(id: "arrival|\(Int(v.start.timeIntervalSince1970))", kind: .arrival, interval: DateInterval(start: v.start, end: x.now),
-                          evidence: ["at \(p.title) since \(hm(v.start, x.calendar))", "\(latest.title) \(top.value.count) of \(there.count) times here"],
+                          evidence: ["at \(p.title) since \(TimeText.clock(v.start, x.calendar))", "\(latest.title) \(top.value.count) of \(there.count) times here"],
                           confidence: share >= 0.8 ? 0.8 : 0.55,
                           proposal: [BoxOp(.entry, .start, BoxFields(title: latest.title, start: stamp(v.start, x.calendar), category: latest.category))],
                           question: "At \(p.title): start \(latest.title)?", answers: ["Start it", "Something else"])]
@@ -420,7 +415,7 @@ public enum InferenceEngine {
             guard let end = s.end, end <= x.now else { return nil }
             let type = s.label ?? "Workout"
             return Inference(id: "workout|\(Int(s.start.timeIntervalSince1970))", kind: .workout, interval: DateInterval(start: s.start, end: end),
-                             evidence: ["\(type) in Health \(hm(s.start, cal))–\(hm(end, cal))"], confidence: 0.95,
+                             evidence: ["\(type) in Health \(TimeText.clock(s.start, cal))–\(TimeText.clock(end, cal))"], confidence: 0.95,
                              proposal: [BoxOp(.entry, .add, BoxFields(title: type, start: stamp(s.start, cal), end: stamp(end, cal),
                                                                       category: "Work › Extracurricular › \(type)"))],
                              question: nil, answers: [])

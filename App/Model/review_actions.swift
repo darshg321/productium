@@ -23,13 +23,12 @@ extension AppModel {
         let x = weekInput(now: Date())
         state.experiment = ReviewExperiment(kind: summary.finding.kind, text: text, startedAt: Date(),
                                             baseline: WeekReview.baseline(summary.finding.kind, summary: summary, x: x))
-        log(.planner, "experiment_started", ["kind": summary.finding.kind.rawValue])
-        save()
+        commit(.save, log: LogLine(.planner, "experiment_started", ["kind": summary.finding.kind.rawValue]))
     }
 
     func endExperiment() {
         log(.planner, "experiment_ended", ["kind": state.experiment?.kind.rawValue ?? ""])
         state.experiment = nil
-        save()
+        commit(.save)
     }
 }

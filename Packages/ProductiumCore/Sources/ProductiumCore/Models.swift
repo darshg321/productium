@@ -183,6 +183,21 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
         self.createdAt = createdAt
         self.color = color
     }
+
+    /// A step of `parent`, inheriting what places it (due, weights, topics, category, colour, not-before).
+    public static func step(of parent: WorkItem, title: String, minutes: Int, after: UUID?, notes: String? = nil,
+                            source: ItemSource = .manual, createdAt: Date) -> WorkItem {
+        var step = WorkItem(title: title, kind: parent.kind, subject: parent.subject, due: parent.due, estimateMinutes: minutes,
+                            importance: parent.importance, difficulty: parent.difficulty, parentId: parent.id,
+                            topics: parent.topics, notes: notes, source: source, createdAt: createdAt, color: parent.color)
+        step.category = parent.category
+        step.notBefore = parent.notBefore
+        step.prerequisiteStep = after
+        return step
+    }
+
+    /// The order steps are done in: as created, then by due.
+    public static func stepOrder(_ a: WorkItem, _ b: WorkItem) -> Bool { (a.createdAt, a.due) < (b.createdAt, b.due) }
 }
 
 public enum CommitmentKind: String, Codable, CaseIterable, Sendable {
@@ -279,6 +294,7 @@ public enum Chronotype: String, Codable, CaseIterable, Sendable {
 
 public struct Preferences: Codable, Hashable, Sendable {
     public var sleepNeedMinutes: Int
+    /// The Box warns when a logged night is shorter; the planner's floor is `SleepPolicy.hardFloorMinutes`.
     public var sleepFloorMinutes: Int
     public var schoolDayWake: TimeOfDay
     public var freeDayWake: TimeOfDay
@@ -315,21 +331,20 @@ public struct Preferences: Codable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Preferences()
-        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? def }
-        sleepNeedMinutes = v(.sleepNeedMinutes, d.sleepNeedMinutes)
-        sleepFloorMinutes = v(.sleepFloorMinutes, d.sleepFloorMinutes)
-        schoolDayWake = v(.schoolDayWake, d.schoolDayWake)
-        freeDayWake = v(.freeDayWake, d.freeDayWake)
-        windDownMinutes = v(.windDownMinutes, d.windDownMinutes)
-        assumeRoutines = v(.assumeRoutines, d.assumeRoutines)
-        planSleep = v(.planSleep, d.planSleep)
-        dailyWorkTarget = v(.dailyWorkTarget, d.dailyWorkTarget)
-        schoolLeaveWindow = v(.schoolLeaveWindow, d.schoolLeaveWindow)
-        schoolDays = v(.schoolDays, d.schoolDays)
-        autoWake = v(.autoWake, d.autoWake)
-        nudges = v(.nudges, d.nudges)
-        colors = v(.colors, d.colors)
-        prompts = v(.prompts, d.prompts)
+        sleepNeedMinutes = c.lenient(.sleepNeedMinutes, d.sleepNeedMinutes)
+        sleepFloorMinutes = c.lenient(.sleepFloorMinutes, d.sleepFloorMinutes)
+        schoolDayWake = c.lenient(.schoolDayWake, d.schoolDayWake)
+        freeDayWake = c.lenient(.freeDayWake, d.freeDayWake)
+        windDownMinutes = c.lenient(.windDownMinutes, d.windDownMinutes)
+        assumeRoutines = c.lenient(.assumeRoutines, d.assumeRoutines)
+        planSleep = c.lenient(.planSleep, d.planSleep)
+        dailyWorkTarget = c.lenient(.dailyWorkTarget, d.dailyWorkTarget)
+        schoolLeaveWindow = c.lenient(.schoolLeaveWindow, d.schoolLeaveWindow)
+        schoolDays = c.lenient(.schoolDays, d.schoolDays)
+        autoWake = c.lenient(.autoWake, d.autoWake)
+        nudges = c.lenient(.nudges, d.nudges)
+        colors = c.lenient(.colors, d.colors)
+        prompts = c.lenient(.prompts, d.prompts)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -414,7 +429,7 @@ public struct ScreenDay: Codable, Hashable, Sendable {
     public var apps: [AppUsage]?
     public var source: String?
     public var partial: Bool?
-    /// From a Screen Time screenshot (day view, or the daily average for a week view). v1.1 H1.
+    /// From a Screen Time screenshot (a day view; a week view's daily average goes to `screenAverages`).
     public var pickups: Int?
     /// Minutes after midnight of the first pickup shown ("First Pickup 6:42 AM" = 402).
     public var firstPickup: Int?

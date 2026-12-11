@@ -69,7 +69,7 @@ struct ThinksView: View {
                 let apps = Set(log.sessions.map(\.app)).sorted()
                 if apps.isEmpty { Text("Nothing counted yet.").foregroundStyle(.secondary) }
                 ForEach(apps, id: \.self) { a in
-                    LabeledContent(a, value: "usually \(log.typicalMinutes(a)) min a session")
+                    LabeledContent(a, value: "usually \(minutesLabel(log.typicalMinutes(a), .long)) a session")
                 }
                 ForEach(log.calibrationNotes, id: \.self) { Text($0).font(.footnote).foregroundStyle(.secondary) }
             }
@@ -163,7 +163,7 @@ struct ChangesView: View {
                 }
             }
             Section {
-                if model.busy.contains("review") {
+                if model.busy.contains(.review) {
                     HStack(spacing: 10) { ProgressView(); Text("Thinking about your week…").foregroundStyle(.secondary) }
                 } else {
                     Button("Why Do I Keep Putting Things Off?") {

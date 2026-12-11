@@ -2,11 +2,7 @@ import XCTest
 @testable import ProductiumCore
 
 final class UsageTests: XCTestCase {
-    let cal: Calendar = {
-        var c = Calendar(identifier: .gregorian)
-        c.timeZone = TimeZone(identifier: "America/Toronto")!
-        return c
-    }()
+    let cal = Fx.toronto
 
     func testLedgerCountsOutputTokensOnly() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -48,7 +44,6 @@ final class UsageTests: XCTestCase {
         XCTAssertEqual(tokensLabel(1_500_000), "1.5M")
     }
 
-
     func testRequestEncodesMessagesAPIShape() throws {
         let req = AIRequest(system: "s", messages: [AIMessage(role: "user", content: "hi")],
                             schema: Schemas.decomposition, maxTokens: 300, cacheTTL: 60)
@@ -62,10 +57,6 @@ final class UsageTests: XCTestCase {
             AIRequest(system: "s", messages: []))) as! [String: Any]
         XCTAssertNil(plain["output_config"])
     }
-
-}
-
-final class CallLogTests: XCTestCase {
 
 }
 

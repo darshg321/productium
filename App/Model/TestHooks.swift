@@ -2,17 +2,17 @@ import SwiftUI
 import UIKit
 import ProductiumCore
 
-/// Dev builds only: a test runner (Claude Code, the CI simulator, `scripts/test/device.sh`) drives the app through a
+/// Dev builds only (checked at run time): a test runner (Claude Code, the CI simulator, `scripts/test/device.sh`) drives the app through a
 /// file. It writes `Documents/test/commands.txt`; the app picks it up within a second, runs it line by line, and writes
 /// `Documents/test/results.txt` (ending in `DONE`), screenshots to `shots/` and state dumps to `dumps/`.
 /// Commands (one per line, `#` comments):
-///   scenario <fresh|today|history|evening|alerts|leaderboard>   reset   tab <today|schedule|tasks|skills|review|group|settings>
+///   scenario <fresh|today|history|evening|alerts|leaderboard>   reset   tab <today|schedule|tasks|review|group|settings>
 ///   open <productium://…>   say <text>   start <title>   start-next   stop   mood <1-5>   confirm-today   approve   decline
-///   answer <yes|no|skipped|sick|no-school>   dismiss   scroll <card>   review [recap]   now <action>   backup
-///   refresh   replan   learn   leaderboard   server [url]   wait <seconds>   shot <name>   dump <name>
+///   answer <yes|no|skipped|sick|no-school>   dismiss   scroll <card>   review   now <action>   backup
+///   refresh   replan   learn   leaderboard   server   wait <seconds>   shot <name>   dump <name>
 @MainActor
 final class TestHooks {
-    /// The `.id`s `scroll` can reach: Today's (HomeView) and Review's cards.
+    /// The `.id`s `scroll` can reach: Today's (today_view) and Review's cards.
     static let cards: Set<String> = ["upnext", "grid", "gaps", "week", "note", "progress", "time", "goals", "mood", "group"]
 
     static let shared = TestHooks()
@@ -119,8 +119,10 @@ final class TestHooks {
             return "ok"
         case "answer":
             guard let q = m.state.inference.pending.first else { return "error: no question" }
-            let map = ["yes": "q.yes", "no": "q.no", "skipped": "q.skipped", "sick": "q.sick", "no-school": "q.noSchool"]
-            m.answerQuestion(action: map[arg] ?? "q.yes", id: q.id, text: "")
+            let map: [String: NotificationAction] = ["yes": .questionYes, "skipped": .questionSkipped, "sick": .questionSick,
+                                                     "no-school": .questionNoSchool]
+            guard let action = map[arg.isEmpty ? "yes" : arg] else { return "error: answers are " + map.keys.sorted().joined(separator: ", ") }
+            m.answerQuestion(action, id: "track.qyes.\(q.id)", text: "")
             await settle(0.8)
             return "ok"
         case "dismiss":

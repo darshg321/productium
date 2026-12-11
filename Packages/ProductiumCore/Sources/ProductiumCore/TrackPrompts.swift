@@ -1,10 +1,10 @@
 import Foundation
 
-// v1.2 D4: "What are you up to?", timed by the tracking goal (no untracked waking stretch over 15 minutes). The first
-// prompt comes at 12 minutes untracked, so there's time to answer before the goal is missed, then every 30 while
-// nothing starts. Never in sleep, wind-down, a planned study block or school; after 2 ignored in a row, not again that
-// day (the stretch still counts against the goal). Time already past gets one question in the past tense.
-// A7: the morning "Slept about …?" when nothing measured the night.
+// "What are you up to?", timed by the tracking goal (no untracked waking stretch over `goalMinutes`). The first prompt
+// comes `firstAfter` minutes into the stretch, so there's time to answer before the goal is missed, then every `every`
+// while nothing starts. Never in quiet time (`isQuiet`) or time something covers (classes, plans); after `maxIgnored`
+// ignored in a row, not again that day. Time already past gets one question in the past tense.
+// The morning "Slept about …?" when nothing measured the night.
 
 /// What was asked and answered (for the back-off), kept a few days.
 public struct PromptLog: Codable, Hashable, Sendable {
@@ -72,19 +72,22 @@ public enum TrackPrompts {
     public static let every = 30
     public static let maxIgnored = 2
 
-    /// A moment nothing should ask: asleep, winding down, a planned study block (its own nudges cover it), before wake.
-    static func quiet(_ t: Date, _ x: TrackPromptInput) -> Bool {
-        if let b = x.plan.blocks.first(where: { $0.start <= t && t < $0.end }) {
-            switch b.kind {
-            case .sleep, .windDown, .work, .review: return true
-            default: break
-            }
+    /// Nothing asks from `quietFrom` until `quietUntil` (hours), whatever the plan says.
+    public static let quietFrom = 23, quietUntil = 6
+
+    /// A moment nothing should ask: asleep, winding down, before the planned wake, late at night, and with
+    /// `studyBlocks` in a planned study block too (its own nudges cover it).
+    public static func isQuiet(_ t: Date, plan: Plan, calendar cal: Calendar, studyBlocks: Bool) -> Bool {
+        if let b = plan.blocks.first(where: { $0.start <= t && t < $0.end }) {
+            if b.kind == .sleep || b.kind == .windDown { return true }
+            if studyBlocks && (b.kind == .work || b.kind == .review) { return true }
         }
-        let cal = x.calendar
-        if let w = x.plan.wakePlans.first(where: { cal.isDate($0.wake, inSameDayAs: t) }), t < w.wake { return true }
+        if let w = plan.wakePlans.first(where: { cal.isDate($0.wake, inSameDayAs: t) }), t < w.wake { return true }
         let h = cal.component(.hour, from: t)
-        return h < 6 || h >= 23
+        return h < quietUntil || h >= quietFrom
     }
+
+    static func quiet(_ t: Date, _ x: TrackPromptInput) -> Bool { isQuiet(t, plan: x.plan, calendar: x.calendar, studyBlocks: true) }
 
     /// Covered from `t` on by something that isn't a guess the prompt should fill: a running entry, your entries,
     /// the timetable, calendar, sensors, planned routines, and planned task sessions (their nudges cover them).
@@ -107,12 +110,13 @@ public enum TrackPrompts {
     public static func plan(_ x: TrackPromptInput) -> [PlannedNudge] {
         let cal = x.calendar, now = x.now
         var out: [PlannedNudge] = []
-        let hm = DateFormatter.local("H:mm", cal)
+        let hm = { TimeText.clock($0, cal) }
         let actions = Array(x.buttons.prefix(3))
         let today = Days.dayInterval(now, cal)
-        let slices = TimeLog.past(x.entries, in: DateInterval(start: today.start, end: now), now: now, book: x.book, homeArrivals: x.homeArrivals, calendar: cal)
+        let slices = TimeLog.past(.init(entries: x.entries, book: x.book, homeArrivals: x.homeArrivals),
+                                  in: DateInterval(start: today.start, end: now), now: now, calendar: cal)
 
-        // Past tense: closed untracked stretches today, ≥30 min, after wake, not asked yet. One question at a time.
+        // Past tense: closed untracked stretches today, ≥ `goalMinutes`, after wake, not asked yet. One question at a time.
         let wake = x.plan.wakePlans.first { cal.isDate($0.wake, inSameDayAs: now) }?.wake ?? today.start.addingTimeInterval(7 * 3600)
         let open = slices.last.map { $0.entry == nil && $0.end >= now.addingTimeInterval(-60) } ?? false
         let closed = TimeLog.untracked(open ? Array(slices.dropLast()) : slices, atLeast: goalMinutes)
@@ -120,12 +124,12 @@ public enum TrackPrompts {
         if let gap = closed.last(where: { g in !x.log.asked.contains { $0.past && abs($0.stretchStart.timeIntervalSince(g.start)) < 60 } }),
            !quiet(now, x) {
             out.append(PlannedNudge(id: "track.past", kind: .untracked, at: now.addingTimeInterval(60),
-                                    title: "Nothing logged \(hm.string(from: gap.start))–\(hm.string(from: gap.end))",
+                                    title: "Nothing logged \(hm(gap.start))–\(hm(gap.end))",
                                     body: "What was it? Tap one, or press and hold to type it.", actions: actions,
                                     window: DateInterval(start: gap.start, end: gap.end)))
         }
 
-        // Live: from when tracking stops (now, or when what covers now ends), at 25 minutes, then every 30.
+        // Live: from when tracking stops (now, or when what covers now ends), `firstAfter` minutes in, then every `every`.
         guard x.log.ignoredInARow(now: now, calendar: cal) < maxIgnored else { return out }
         var start: Date
         if open, let last = slices.last {
@@ -148,7 +152,7 @@ public enum TrackPrompts {
                 // Something planned or assumed between `start` and `t` would cover it: stop there.
                 if let c = coveredUntil(start.addingTimeInterval(60), x), c < .distantFuture, c > start.addingTimeInterval(120) { break }
                 out.append(PlannedNudge(id: "track.live.\(n)", kind: .untracked, at: t, title: "What are you up to?",
-                                        body: "Nothing's been tracked since \(hm.string(from: start)). Tap one, or press and hold to type it.",
+                                        body: "Nothing's been tracked since \(hm(start)). Tap one, or press and hold to type it.",
                                         actions: actions, window: DateInterval(start: start, end: t)))
                 n += 1
             } else if quiet(t, x) {
@@ -173,9 +177,9 @@ public enum TrackPrompts {
             || ($0.source == .sensor && $0.entry.note == "estimated from last phone use and first pickup") }) { return nil }
         guard let guess = occ.filter({ $0.source == .sensor }).max(by: { $0.minutes < $1.minutes })
             ?? occ.filter({ $0.source == .plan }).max(by: { $0.minutes < $1.minutes }) else { return nil }
-        let hm = DateFormatter.local("H:mm", cal)
+        let hm = { TimeText.clock($0, cal) }
         return PlannedNudge(id: "track.sleep", kind: .sleepConfirm, at: ten,
-                            title: "Slept about \(hm.string(from: guess.start))–\(hm.string(from: guess.end))?",
+                            title: "Slept about \(hm(guess.start))–\(hm(guess.end))?",
                             body: "Yes logs it. Change, or press and hold to type the right times.",
                             window: DateInterval(start: guess.start, end: guess.end))
     }

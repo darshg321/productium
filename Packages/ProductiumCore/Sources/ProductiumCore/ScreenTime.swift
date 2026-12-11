@@ -147,7 +147,7 @@ extension ScreenDay {
 
     public var mismatch: String? {
         guard !addsUp, let total = totalMinutes else { return nil }
-        return "the apps add up to \(ScreenReceipt.hm(appsTotal)) but the total says \(ScreenReceipt.hm(total))"
+        return "the apps add up to \(minutesLabel(appsTotal, .long)) but the total says \(minutesLabel(total, .long))"
     }
 
     /// Two screenshots of one day: the larger figure per app wins.
@@ -169,8 +169,6 @@ extension ScreenDay {
 }
 
 public enum ScreenReceipt {
-    static func clock(_ minutes: Int) -> String { String(format: "%d:%02d", minutes / 60, minutes % 60) }
-
     /// "6:42 AM", "06:42", "18:05" → minutes after midnight. Nil if it isn't a time.
     public static func parseClock(_ raw: String?) -> Int? {
         guard var t = raw?.trimmingCharacters(in: .whitespaces).lowercased(), !t.isEmpty else { return nil }
@@ -183,20 +181,16 @@ public enum ScreenReceipt {
         return h * 60 + m
     }
 
-    public static func hm(_ m: Int) -> String {
-        m >= 60 ? (m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60)") : "\(m) min"
-    }
-
     public static func line(_ d: ScreenDay, label: String) -> String {
         var s = label + ":"
-        if let t = d.totalMinutes { s += " \(hm(t)) total," }
+        if let t = d.totalMinutes { s += " \(minutesLabel(t, .long)) total," }
         let scrolling = (d.apps ?? []).filter(\.distracting).sorted { $0.minutes > $1.minutes }
-        s += " scrolling \(hm(d.distractingMinutes))"
-        if !scrolling.isEmpty { s += " (" + scrolling.map { "\($0.name) \(hm($0.minutes))" }.joined(separator: ", ") + ")" }
+        s += " scrolling \(minutesLabel(d.distractingMinutes, .long))"
+        if !scrolling.isEmpty { s += " (" + scrolling.map { "\($0.name) \(minutesLabel($0.minutes, .long))" }.joined(separator: ", ") + ")" }
         if d.partial == true { s += ", list cut off" }
         var extras: [String] = []
         if let p = d.pickups { extras.append("\(p) pickups") }
-        if let f = d.firstPickup { extras.append("first at \(clock(f))") }
+        if let f = d.firstPickup { extras.append("first at \(TimeText.clock(minutes: f))") }
         if let n = d.notifications { extras.append("\(n) notifications") }
         if !extras.isEmpty { s += "; " + extras.joined(separator: ", ") }
         return s

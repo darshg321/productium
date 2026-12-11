@@ -167,113 +167,157 @@ public enum BoxContext {
     public static let daysBack = 1, daysAhead = 7
 
     public static func make(_ c: BoxContextInput) -> String {
-        let cal = c.calendar, now = c.now, s = c.state
+        let w = Sections(c)
+        return (w.header() + w.series() + w.days() + w.tasks() + w.goals() + w.places() + w.rules() + w.categories())
+            .joined(separator: "\n")
+    }
+
+    /// The context's sections, in the order `make` writes them.
+    struct Sections {
+        let c: BoxContextInput
+        let cal: Calendar, now: Date, s: BoxState
+        let hm: DateFormatter, dayF: DateFormatter, dt: DateFormatter
+
+        init(_ c: BoxContextInput) {
+            self.c = c
+            cal = c.calendar
+            now = c.now
+            s = c.state
+            hm = DateFormatter.local("HH:mm", c.calendar)
+            dayF = DateFormatter.local("EEE yyyy-MM-dd", c.calendar)
+            dt = DateFormatter.local("EEE MM-dd HH:mm", c.calendar)
+        }
+
         func f(_ p: String) -> DateFormatter { DateFormatter.local(p, cal) }
-        let hm = f("HH:mm"), dayF = f("EEE yyyy-MM-dd"), dt = f("EEE MM-dd HH:mm")
         func parity(_ d: Date) -> String {
             let rotation = Rotation.day(d, entries: s.entries, tree: s.categories, book: s.dayRules, calendar: cal).map { ", Day \($0)" } ?? ""
             return (cal.component(.day, from: d) % 2 == 1 ? "odd date" : "even date") + rotation
         }
         func path(_ id: CategoryID) -> String { s.categories.pathText(id) }
         func task(_ id: UUID?) -> String { id.map { " task " + Ref.task($0) } ?? "" }
-        var l: [String] = []
-        l.append("Now: \(f("EEE yyyy-MM-dd HH:mm").string(from: now)) (\(cal.timeZone.identifier), \(parity(now)))")
-        if !c.settings.isEmpty { l.append("Settings: \(c.settings)") }
-        l.append("About the student: \(c.aboutMe.isEmpty ? "nothing yet" : c.aboutMe)")
-        if let r = TimeLog.running(s.entries) {
-            l.append("Running now: \(EntryRef.entry(r.id)) \"\(r.title)\" since \(hm.string(from: r.start)) · \(path(r.category))\(task(r.taskId))")
-        } else {
-            l.append("Running now: nothing")
+
+        func header() -> [String] {
+            var l: [String] = []
+            l.append("Now: \(f("EEE yyyy-MM-dd HH:mm").string(from: now)) (\(cal.timeZone.identifier), \(parity(now)))")
+            if !c.settings.isEmpty { l.append("Settings: \(c.settings)") }
+            l.append("About the student: \(c.aboutMe.isEmpty ? "nothing yet" : c.aboutMe)")
+            if let r = TimeLog.running(s.entries) {
+                l.append("Running now: \(EntryRef.entry(r.id)) \"\(r.title)\" since \(hm.string(from: r.start)) · \(path(r.category))\(task(r.taskId))")
+            } else {
+                l.append("Running now: nothing")
+            }
+            return l
         }
 
-        func clock(_ d: Date) -> TimeInterval { d.timeIntervalSince(cal.startOfDay(for: d)) }
-        let series = s.entries.filter { $0.repeats != nil }.sorted { (clock($0.start), $0.title) < (clock($1.start), $1.title) }
-        if !series.isEmpty {
-            l.append("Repeating (change the series by its ref; one day of it by ref@yyyy-MM-dd):")
-            for e in series {
-                let r = e.repeats!
-                var line = "- \(EntryRef.entry(e.id)) \(hm.string(from: e.start))–\((e.end).map { hm.string(from: $0) } ?? "?") \"\(e.title)\" \(r.days.text(cal))"
-                if let u = r.until { line += " until \(DayKeys.key(u, cal))" }
-                line += " · \(path(e.category))\(e.open ? " [open time]" : "")\(task(e.taskId))\(alert(e.alert))"
+        func series() -> [String] {
+            var l: [String] = []
+            func clock(_ d: Date) -> TimeInterval { d.timeIntervalSince(cal.startOfDay(for: d)) }
+            let series = s.entries.filter { $0.repeats != nil }.sorted { (clock($0.start), $0.title) < (clock($1.start), $1.title) }
+            if !series.isEmpty {
+                l.append("Repeating (change the series by its ref; one day of it by ref@yyyy-MM-dd):")
+                for e in series {
+                    let r = e.repeats!
+                    var line = "- \(EntryRef.entry(e.id)) \(hm.string(from: e.start))–\((e.end).map { hm.string(from: $0) } ?? "?") \"\(e.title)\" \(r.days.text(cal))"
+                    if let u = r.until { line += " until \(DayKeys.key(u, cal))" }
+                    line += " · \(path(e.category))\(e.open ? " [open time]" : "")\(task(e.taskId))\(BoxContext.alert(e.alert))"
+                    l.append(line)
+                }
+            }
+            return l
+        }
+
+        func days() -> [String] {
+            var l: [String] = []
+            let today = cal.startOfDay(for: now)
+            l.append("Days (past entries are assumed unless confirmed; planned = the planner's, moving one makes it yours):")
+            for i in -BoxContext.daysBack...BoxContext.daysAhead {
+                let day = cal.date(byAdding: .day, value: i, to: today)!
+                let occ = Days.on(day, s.entries + s.planned, now: now, book: s.dayRules, calendar: cal, includeSkipped: true)
+                    .filter { cal.isDate($0.start, inSameDayAs: day) }
+                let label = i == 0 ? " (today)" : i == 1 ? " (tomorrow)" : i == -1 ? " (yesterday)" : ""
+                l.append("\(dayF.string(from: day)), \(parity(day))\(label):\(occ.isEmpty ? " nothing" : "")")
+                for o in occ {
+                    var flags: [String] = []
+                    if o.mark == .skipped { flags.append("skipped") }
+                    if o.running { flags.append("running") }
+                    if o.source == .plan { flags.append("planned") }
+                    if o.source == .calendar { flags.append("calendar") }
+                    if o.source == .sensor { flags.append("sensor") }
+                    if o.entry.open { flags.append("open") }
+                    if o.end <= now && o.mark != .skipped && !o.running {
+                        if o.isPlannedSession { flags.append("not started") }
+                        else if o.assumed { flags.append("assumed") }
+                        else if o.mark == .confirmed { flags.append("confirmed") }
+                    }
+                    let cat = o.entry.repeats == nil ? " · \(path(o.category))" : ""
+                    l.append("  \(o.ref) \(hm.string(from: o.start))–\(o.running ? "now" : hm.string(from: o.end)) \(o.title)\(cat)\(task(o.taskId))\(flags.isEmpty ? "" : " [" + flags.joined(separator: ", ") + "]")")
+                }
+            }
+            return l
+        }
+
+        func tasks() -> [String] {
+            var l: [String] = []
+            let open = s.items.filter(\.isOpen).sorted { $0.due < $1.due }
+            l.append("Open tasks:\(open.isEmpty ? " none" : "")")
+            for t in open {
+                var line = "- \(Ref.task(t.id)) \"\(t.title)\" due \(dt.string(from: t.due)) · \(minutesLabel(t.estimateMinutes))"
+                let left = TaskProgress.remaining(t, entries: s.entries, now: now)
+                if left < t.estimateMinutes { line += " (about \(minutesLabel(left)) left)" }
+                line += " · \(t.kind.rawValue), difficulty \(t.difficulty), importance \(t.importance)"
+                if let m = t.maxMinutesPerDay { line += ", max \(minutesLabel(m))/day" }
+                if let m = t.sessionMinutes { line += ", sessions \(minutesLabel(m))" }
+                if let nb = t.notBefore { line += ", not before \(dt.string(from: nb))" }
+                if let c = t.category { line += " · \(path(c))" }
+                if let fs = t.firstStep { line += " · first step: \(fs)" }
+                if let parent = t.parentId { line += " · subtask of \(Ref.task(parent))" }
+                if t.source == .calendar { line += " · from Calendar" }
                 l.append(line)
             }
-        }
-
-        let today = cal.startOfDay(for: now)
-        l.append("Days (past entries are assumed unless confirmed; planned = the planner's, moving one makes it yours):")
-        for i in -daysBack...daysAhead {
-            let day = cal.date(byAdding: .day, value: i, to: today)!
-            let occ = Days.on(day, s.entries + s.planned, now: now, book: s.dayRules, calendar: cal, includeSkipped: true)
-                .filter { cal.isDate($0.start, inSameDayAs: day) }
-            let label = i == 0 ? " (today)" : i == 1 ? " (tomorrow)" : i == -1 ? " (yesterday)" : ""
-            l.append("\(dayF.string(from: day)), \(parity(day))\(label):\(occ.isEmpty ? " nothing" : "")")
-            for o in occ {
-                var flags: [String] = []
-                if o.mark == .skipped { flags.append("skipped") }
-                if o.running { flags.append("running") }
-                if o.source == .plan { flags.append("planned") }
-                if o.source == .calendar { flags.append("calendar") }
-                if o.source == .sensor { flags.append("sensor") }
-                if o.entry.open { flags.append("open") }
-                if o.end <= now && o.mark != .skipped && !o.running {
-                    if o.isPlannedSession { flags.append("not started") }
-                    else if o.assumed { flags.append("assumed") }
-                    else if o.mark == .confirmed { flags.append("confirmed") }
-                }
-                let cat = o.entry.repeats == nil ? " · \(path(o.category))" : ""
-                l.append("  \(o.ref) \(hm.string(from: o.start))–\(o.running ? "now" : hm.string(from: o.end)) \(o.title)\(cat)\(task(o.taskId))\(flags.isEmpty ? "" : " [" + flags.joined(separator: ", ") + "]")")
+            let recent = s.items.filter { !$0.isOpen && ($0.doneAt ?? .distantPast) > now.addingTimeInterval(-3 * 86400) }
+            if !recent.isEmpty {
+                l.append("Recently closed: " + recent.map { "\(Ref.task($0.id)) \"\($0.title)\" \($0.state.rawValue)" }.joined(separator: "; "))
             }
+            if !c.trackRecord.isEmpty { l.append("Track record: " + c.trackRecord.joined(separator: "; ")) }
+            return l
         }
 
-        let open = s.items.filter(\.isOpen).sorted { $0.due < $1.due }
-        l.append("Open tasks:\(open.isEmpty ? " none" : "")")
-        for t in open {
-            var line = "- \(Ref.task(t.id)) \"\(t.title)\" due \(dt.string(from: t.due)) · \(minutesLabel(t.estimateMinutes))"
-            let left = TaskProgress.remaining(t, entries: s.entries, now: now)
-            if left < t.estimateMinutes { line += " (about \(minutesLabel(left)) left)" }
-            line += " · \(t.kind.rawValue), difficulty \(t.difficulty), importance \(t.importance)"
-            if let m = t.maxMinutesPerDay { line += ", max \(minutesLabel(m))/day" }
-            if let m = t.sessionMinutes { line += ", sessions \(minutesLabel(m))" }
-            if let nb = t.notBefore { line += ", not before \(dt.string(from: nb))" }
-            if let c = t.category { line += " · \(path(c))" }
-            if let fs = t.firstStep { line += " · first step: \(fs)" }
-            if let parent = t.parentId { line += " · subtask of \(Ref.task(parent))" }
-            if t.source == .calendar { line += " · from Calendar" }
-            l.append(line)
-        }
-        let recent = s.items.filter { !$0.isOpen && ($0.doneAt ?? .distantPast) > now.addingTimeInterval(-3 * 86400) }
-        if !recent.isEmpty {
-            l.append("Recently closed: " + recent.map { "\(Ref.task($0.id)) \"\($0.title)\" \($0.state.rawValue)" }.joined(separator: "; "))
-        }
-        if !c.trackRecord.isEmpty { l.append("Track record: " + c.trackRecord.joined(separator: "; ")) }
-        if !s.goals.isEmpty {
-            l.append("Goals: " + s.goals.map { g in
-                let p = Goals.progress(g, entries: s.entries, tree: s.categories, items: s.items, now: now, book: s.dayRules, calendar: cal)
+        func goals() -> [String] {
+            guard !s.goals.isEmpty else { return [] }
+            return ["Goals: " + s.goals.map { g in
+                let p = Goals.progress(g, entries: s.entries, tree: s.categories, items: s.items, now: now, book: s.dayRules,
+                                       homeArrivals: s.homeArrivals, calendar: cal)
                 return "\(g.ref) \(p.line) (\(g.period.rawValue))"
-            }.joined(separator: "; "))
+            }.joined(separator: "; ")]
         }
-        let here = s.here.flatMap { s.places.place(for: $0) }
-        let named = s.places.places.filter { $0.name != nil || $0.id == here?.id }
-        if !named.isEmpty || s.here != nil {
-            l.append("Places: " + (named.map { "\($0.ref) \($0.title)\($0.id == here?.id ? " (here)" : "")" }
-                + (s.here != nil && here == nil ? ["(here: an unnamed spot)"] : [])).joined(separator: "; "))
+
+        func places() -> [String] {
+            let here = s.here.flatMap { s.places.place(for: $0) }
+            let named = s.places.places.filter { $0.name != nil || $0.id == here?.id }
+            guard !named.isEmpty || s.here != nil else { return [] }
+            return ["Places: " + (named.map { "\($0.ref) \($0.title)\($0.id == here?.id ? " (here)" : "")" }
+                + (s.here != nil && here == nil ? ["(here: an unnamed spot)"] : [])).joined(separator: "; ")]
         }
-        let rules = Rules.active(s.rules, at: now, calendar: cal)
-        if !rules.isEmpty {
-            l.append("Rules:")
-            for r in rules {
-                l.append("- \(r.ref) \(r.text)\(r.days.map { " (\($0.text(cal)))" } ?? "")\(r.until.map { " until \(DayKeys.key($0, cal))" } ?? "")")
+
+        func rules() -> [String] {
+            let rules = Rules.active(s.rules, at: now, calendar: cal)
+            guard !rules.isEmpty else { return [] }
+            return ["Rules:"] + rules.map { r in
+                "- \(r.ref) \(r.text)\(r.days.map { " (\($0.text(cal)))" } ?? "")\(r.until.map { " until \(DayKeys.key($0, cal))" } ?? "")"
             }
         }
-        l.append("Categories (id name):")
-        func walk(_ parent: CategoryID?, _ depth: Int) {
-            for n in s.categories.children(parent).sorted(by: { $0.name < $1.name }) {
-                l.append(String(repeating: "  ", count: depth) + "\(n.id) \(n.name)")
-                walk(n.id, depth + 1)
+
+        func categories() -> [String] {
+            var l = ["Categories (id name):"]
+            func walk(_ parent: CategoryID?, _ depth: Int) {
+                for n in s.categories.children(parent).sorted(by: { $0.name < $1.name }) {
+                    l.append(String(repeating: "  ", count: depth) + "\(n.id) \(n.name)")
+                    walk(n.id, depth + 1)
+                }
             }
+            walk(nil, 0)
+            return l
         }
-        walk(nil, 0)
-        return l.joined(separator: "\n")
     }
 
     static func alert(_ a: Alert?) -> String {
@@ -382,8 +426,7 @@ public enum BoxTurn {
               !entries.contains(where: { $0.source == .you && $0.repeats == nil && $0.start < now && ($0.end ?? now) > now })
         else { return nil }
         var fields = op.fields
-        let iso = ISO8601DateFormatter()
-        fields.start = iso.string(from: Date(timeIntervalSince1970: end.timeIntervalSince1970.rounded(.up)))
+        fields.start = Exporter.iso(Date(timeIntervalSince1970: end.timeIntervalSince1970.rounded(.up)))
         fields.end = "now"
         fields.repeats = nil
         return BoxOp(.entry, .add, fields)

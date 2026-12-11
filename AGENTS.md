@@ -29,48 +29,67 @@ and quiets scrolling. Claude interprets language and proposes changes; all sched
 
 ```
 Packages/ProductiumCore/   All logic (pure Swift, builds and tests on Linux). Sources/ProductiumCore, Tests/ProductiumCoreTests
-                           (Fixtures.swift: `Fx`, an America/Vancouver calendar, Monday 2026-11-16, school 8:30–15:00)
-App/                       The iOS app (SwiftUI, iOS 17+, XcodeGen): Model/ (AppModel and its extensions, Persistence in
-                           AppState.swift, ExportService, TestHooks), Services/ (Claude, Health, Calendar, Location, Motion,
-                           Notifications, alarms and background refresh, backups), Intents/, Views/. Views only render and
-                           call `AppModel`.
+                           (Fixtures.swift: `Fx`, an America/Vancouver calendar, Monday 2026-11-16, school 8:30–15:00).
+                           One file per job; docs/planner.md lists them by area.
+App/                       The iOS app (SwiftUI, iOS 17+, XcodeGen). Views only render and call `AppModel`.
+  Model/                   AppModel.swift (its stored properties), then one extension file per job: planning (`replan`),
+                           plan_effects, lifecycle_refresh, box_actions (`submit`), task_actions, tracking_actions,
+                           drafts_and_save (`commit`, `save`), sensor_refresh, insight_actions, …; persistence.swift
+                           (`Persistence`), ExportService, TestHooks
+  Services/                ClaudeClient, server_http (`ServerHTTP`: every request to the server), Health, Calendar,
+                           Location, Motion, Notifications, alarm_scheduler, background_refresh, backup_coordinator
+                           (`backupIfDue`; with BackupService, ServerBackup), running_activity, whiteboard_client
+  Views/                   today_view + today_cards, schedule_view, TasksView, ReviewView, settings_*.swift, …
+  Intents/                 App Intents (Shortcuts, scrolling automations)
 Widgets/                   The widget extension: the Now Live Activity and controls
-Shared/                    Code in both targets: RunningActivity (the activity's attributes), LocalStore, AppInfo
-server/                    productium-server (Python, FastAPI): leaderboard, sealed backups, Whiteboard; server/web is the
-                           Whiteboard page (Excalidraw, esbuild); server/deploy has install.sh, Caddy sites, the deploy hook
+Shared/                    Code in both targets: now_activity_attributes (`NowAttributes`), now_activity_intents
+                           (`NowActionIntent`, …), LocalStore (`LocalStore.Key`), AppInfo
+server/                    productium-server (Python, FastAPI): leaderboard, sealed backups, Whiteboard. server/web is the
+                           Whiteboard page (Excalidraw, esbuild); server/deploy has install.sh, site.caddy, the deploy hook
 scripts/test/              The dev-build test runner: sim.sh (CI simulator), device.sh (USB/Wi-Fi phone), smoke.txt
 scripts/inbox-eval/        Box evals against the real prompt (`run.sh`; `swift run -q InboxEval --v12-reference` offline)
-.github/workflows/         ios.yml (core tests, app compile, dev/main builds and releases), ui-test.yml, deploy.yml
+.github/                   workflows/ios.yml (core tests, app compile, dev/main builds and releases), ui-test.yml,
+                           deploy.yml; actions/app_setup (app identity, entitlements, xcodegen)
 project.yml, source.json   XcodeGen spec (app + widget targets); the SideStore source
 docs/                      Reference, read on demand (index below)
 ```
 
 ## Changing something: start here, verify with
 
+Tests are named by class (`--filter <Class>`); `grep -rn "class <Class>" Packages/ProductiumCore/Tests` finds one.
+
 | Changing | Start here | Verify with |
 |---|---|---|
-| Task Done / Clear / Reopen / Delete | `BoxOps.swift` (shared transitions), `TaskHistory.swift`; `App/Model/task_actions.swift` | `BoxOpsTests`, `TaskHistoryTests` |
-| Inbox, approvals, Undo | `AppModel.submit`, `Box.swift`, `BoxOps.swift`, `BoxSideOps.swift` (docs/box_ai.md) | `BoxOpsTests`; inbox evals for prompt changes |
-| Scheduling | `Planner.swift` → `Plan`; `PlanEntries` projects it (docs/planner.md) | `PlannerTests`, `PlannerEntryTests` |
-| Tracked time | `TimeLog.past` (pass `homeArrivals:`), `Days.expand` (docs/log_rings.md) | `TimeLogTests` |
-| Rings, score, Review | `DayRings.swift`, `Accountability.swift`, `weekly_review.swift`, `ReviewView.swift` | `DayRingsTests`, `ReviewDataTests` |
-| Categories | `Categories.swift` (`CategoryRetire` when one goes), `Taxonomy.swift`, `CategoryRules.swift` | `TaxonomyTests`, `categories_tests` |
-| Notifications, alarms | `Nudges.swift`, `TrackPrompts.swift`, `PromptSettings.swift`, `Alarms.swift`; `NotificationService` | `NudgeTests`, `AlarmTests` |
-| Stored data, exports, backups | `AppState.swift`, `Migrations.swift`, `Export.swift`; App `AppState.swift` (Persistence), `ExportService` (docs/data_model.md, docs/backup.md) | `MigrationTests`, `ExportTests` |
+| Task Done / Clear / Reopen / Delete | `box_ops_tasks.swift` (`removeTask`), `TaskHistory.swift`; App `task_actions.swift` | `BoxOpsTests`, `TaskHistoryTests` |
+| Inbox, approvals, Undo | `AppModel.submit` (`box_actions.swift`), `Box.swift`, `BoxOps.swift` (`BoxApplier`) and `box_ops_*.swift` per noun, `BoxSideOps.swift` (docs/box_ai.md) | `BoxOpsTests`, `BoxTests`; inbox evals for prompt changes |
+| Reading model replies | `ai_response.swift`, `loose_json.swift`, `structured_repair.swift`, `model_text.swift` | `AIResponseTests` |
+| Scheduling | `Planner.swift` (the passes), `planner_days.swift`, `planner_demands.swift` → `Plan`; `PlanEntries`; App `planning.swift`, `plan_effects.swift` (docs/planner.md) | `PlannerTests`, `PlannerGoldenTests`, `PlannerEntryTests` |
+| Tracked time | `TimeLog.past(state.logInput(in:), …)` (a `TimeLog.Input`), `Days.expand` (docs/log_rings.md) | `TimeLogTests` |
+| Rings, score, Review | `DayRings.swift`, `Accountability.swift`, `weekly_review.swift`, `work_done.swift`, `ReviewView.swift` | `DayRingsTests`, `ReviewDataTests`, `WorkDoneTests` |
+| Settings the Box and insight pass change | `knobs.swift` (`Registry`, `Knobs`), `behaviour_policy.swift`, `Dump.swift` | `KnobsTests` |
+| Routines, wake, sleep | `routines.swift`, `wake_planner.swift`, `SleepPolicy.swift`, `SleepNights.swift` | `LearningTests`, `SleepNightTests`, `PlannerTests` |
+| Categories | `Categories.swift` (`CategoryRetire` when one goes), `Taxonomy.swift`, `CategoryRules.swift` | `TaxonomyTests`, `CategoriesTests` |
+| Notifications, alarms | `Nudges.swift`, `nudge_filter.swift`, `TrackPrompts.swift`, `PromptSettings.swift`, `Alarms.swift`; App `NotificationService`, `alarm_scheduler.swift` | `NudgeTests`, `NudgeFilterTests`, `AlarmTests` |
+| Stored data, exports, backups | `AppState.swift`, `Migrations.swift`, `Export.swift`, `Backup.swift`; App `persistence.swift`, `ExportService`, `backup_coordinator.swift` (docs/data_model.md, docs/backup.md) | `MigrationTests`, `ExportTests` |
 | Group, leaderboard | `Leaderboard.swift`, `group_activity.swift`; `server/productium_server/board.py` | `LeaderboardTests`; server tests |
 | Whiteboard | `server/productium_server/whiteboard.py`, `server/web/src/main.jsx`; `App/Views/whiteboard_view.swift` | server tests (`test_whiteboard.py`) |
-| Server, deploy | `server/productium_server/app.py`, `server/deploy/install.sh` (docs/server.md) | server tests |
+| Server, deploy | `server/productium_server/app.py`, `defaults.py` (port, limits), `server/deploy/install.sh`, `site.caddy` (docs/server.md) | server tests |
+| CI, release | `.github/workflows/ios.yml`, `.github/actions/app_setup`, `scripts/adhoc_sign.sh` (docs/ci_release.md) | a push to `dev` |
 | iOS permissions, UI, intents | `App/Services`, `App/Views`, `App/Intents` (docs/ui.md) | the `ios-compile` CI job; `scripts/test` if needed |
+
+App code that changes state ends with `commit(.save | .replan, log:, toast:)` (`drafts_and_save.swift`): the log
+line, the toast, then a save or a replan (which saves). Don't pick `save()` / `replan()` by hand after a mutation.
 
 ## Commands (on pop-os)
 
 ```bash
-# Core (Linux): build and run every test, or one class
+# Core (Linux): build and run every test, or one class. Use the Swift version of ios.yml's core-tests container
+# (its toolchain is unpacked under ~/.local/swift).
 export PATH=$HOME/.local/swift/swift-6.2.1-RELEASE-ubuntu24.04/usr/bin:$PATH
 cd Packages/ProductiumCore && swift build --build-tests && swift test --skip-build [--filter BoxOpsTests]
 # A real export: READ_EXPORT=/path/save.json swift test --skip-build --filter MigrationTests (docs/backup.md)
 
-# Server
+# Server (Python version: server/.python-version, the Pi's)
 cd server && .venv/bin/python -m pytest tests        # first time: uv venv && uv pip install -r requirements.txt pytest
 
 # Box evals (offline reference answers; run.sh asks the model, against preview unless CS_URL says otherwise)
@@ -90,7 +109,8 @@ changed, then let `ios-compile` confirm.
 - Adding an enum case (`AIFeature`, `BlockKind`, …) means fixing every exhaustive `switch`, App included.
 - Avoid mutating captured `var`s inside `Task {}` in the App (Swift concurrency errors on CI).
 - Constants live in code; point to them, don't copy them: schema `AppState.schema`, setup `AppModel.setupVersion`,
-  nudge cap `NudgePlanner.dailyCap`, tracking goal `TrackPrompts.goalMinutes`, server limits in `server/` and Caddy.
+  nudge cap `NudgePlanner.dailyCap`, tracking goal `TrackPrompts.goalMinutes`, server port and body limits
+  `server/productium_server/defaults.py` (install.sh fills the Caddy site from it), Swift version ios.yml's container.
 
 ## Branches and releases
 
@@ -104,14 +124,14 @@ a separate app) and deploys the server to preview; merging to `main` releases th
 |---|---|
 | testing.md | The dev-build test runner and its commands, scenarios |
 | data_model.md | `AppState`, migrations, day rules and alarms |
-| planner.md | The planner, learning, beliefs, sleep |
+| planner.md | Core files by area; the planner, learning, beliefs, sleep |
 | log_rings.md | The log (`TimeLog.past`), rings, the Now activity, notifications and prompts |
 | box_ai.md | The Box, the insight pass, AI routing and cost |
 | sensing.md | Scrolling, Screen Time, places, inferences |
 | backup.md | Export, backups, restore; reading a user's server backup |
 | server.md | productium-server, Whiteboard, Caddy, deploy |
 | ci_release.md | CI, dev builds, releases, install |
-| ui.md | Screens and what's on them |
+| ui.md | Screens and what's on them; Whiteboard and Group in the app |
 | evidence.md | The research behind design choices |
 | history.md | What changed in each version (not current behaviour) |
 | paid_account.md | What a paid developer account would change |

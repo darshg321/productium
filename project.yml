@@ -86,7 +86,8 @@ targets:
     platform: iOS
     sources:
       - Widgets
-      - Shared/RunningActivity.swift
+      - Shared/now_activity_attributes.swift
+      - Shared/now_activity_intents.swift
       - Shared/AppInfo.swift
     settings:
       base:

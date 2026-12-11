@@ -174,7 +174,7 @@ final class EntryBuilderTests: XCTestCase {
         XCTAssertEqual(ids.count, 2)
         XCTAssertEqual(entries.first { $0.id == sleep.id }?.start, Fx.mon(0, 40, plusDays: 1), "sleep starts after the late pickup, not the 5am wake")
         let range = DateInterval(start: Fx.mon(22), end: Fx.mon(8, plusDays: 1))
-        let slices = TimeLog.past(entries, in: range, now: Fx.mon(8, plusDays: 1), calendar: cal)
+        let slices = TimeLog.past(.plain(entries), in: range, now: Fx.mon(8, plusDays: 1), calendar: cal)
         let totals = TimeLog.totals(slices)
         XCTAssertEqual(totals[CategoryTree.scrolling], 90 + 10, "the phone use shows as scrolling")
         XCTAssertEqual(totals[CategoryTree.sleep], 370)
@@ -201,5 +201,19 @@ final class EntryBuilderTests: XCTestCase {
         let glance = EntryBuilder.PhoneUse(start: Fx.mon(2, plusDays: 1), end: Fx.mon(2, plusDays: 1).addingTimeInterval(10))
         EntryBuilder.phoneAfterBedtime([glance], entries: &entries, now: Fx.mon(8, plusDays: 1))
         XCTAssertEqual(entries.first { $0.id == sleep.id }?.start, Fx.mon(23))
+    }
+
+    func testPhoneAfterBedtimeIsMergedAndSlicesAreDropped() {
+        let sleep = Entry(title: "Sleep", start: Fx.mon(23, 45), end: Fx.mon(7, 30, plusDays: 1), category: CategoryTree.sleep,
+                          alert: .wake, source: .plan)
+        func use(_ h: Int, _ m: Int, _ s: Double) -> EntryBuilder.PhoneUse {
+            let t = Fx.mon(h, m, plusDays: 1)
+            return .init(start: t, end: t.addingTimeInterval(s))
+        }
+        var es = [sleep]
+        EntryBuilder.phoneAfterBedtime([use(0, 19, 30), use(0, 25, 200), use(1, 7, 20), use(3, 0, 40)], entries: &es, now: Fx.mon(9, plusDays: 1))
+        let phone = es.filter { $0.title == "Phone" }
+        XCTAssertEqual(phone.count, 1, "0:19 and 0:25 are one; 1:07 and 3:00 are too short")
+        XCTAssertEqual(phone.first?.start, Fx.mon(0, 19, plusDays: 1))
     }
 }

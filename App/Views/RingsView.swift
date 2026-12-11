@@ -1,7 +1,7 @@
 import SwiftUI
 import ProductiumCore
 
-// v1.3 Part D: three rings drawn like Activity's: Work (red), Tracked (green), Limit (cyan; orange then red as it fills,
+// Three rings drawn like Activity's: Work (red), Tracked (green), Limit (cyan; orange then red as it fills,
 // since it's good when it's not closed). Thick, nearly touching, each arc shaded along its length with a darker
 // second lap past 100%. Each ring has its word and number beside it (never colour alone).
 

@@ -119,8 +119,7 @@ final class PlannerTests: XCTestCase {
         let items = (0..<6).map { WorkItem(title: "HW \($0)", kind: .assignment, due: Fx.mon(23, 0, plusDays: 6), estimateMinutes: 90) }
         let normal = Planner.plan(Fx.input(now: Fx.mon(7, 0), items: items))
         let adapted = Planner.plan(Fx.input(now: Fx.mon(7, 0), items: items, learned: learned))
-        func monday(_ p: Plan) -> Int { p.blocks(on: Fx.mon(12), calendar: cal).filter(\.isStudy).reduce(0) { $0 + $1.minutes } }
-        XCTAssertLessThan(monday(adapted), monday(normal))
+        XCTAssertLessThan(Fx.monday(adapted), Fx.monday(normal))
     }
 
     func testLowMoodAndShortSleepLightenToday() {
@@ -129,8 +128,7 @@ final class PlannerTests: XCTestCase {
         let sad = Planner.plan(Fx.input(now: Fx.mon(7, 0), items: items,
                                         moods: [MoodEntry(at: Fx.mon(6, 55), mood: 2)],
                                         health: [HealthDay(day: cal.startOfDay(for: Fx.mon(7)), sleepMinutes: 360)]))
-        func monday(_ p: Plan) -> Int { p.blocks(on: Fx.mon(12), calendar: cal).filter(\.isStudy).reduce(0) { $0 + $1.minutes } }
-        XCTAssertLessThan(monday(sad), monday(base))
+        XCTAssertLessThan(Fx.monday(sad), Fx.monday(base))
         XCTAssertTrue(sad.warnings.contains { $0.message.contains("Short night") })
     }
 
@@ -177,6 +175,39 @@ final class PlannerTests: XCTestCase {
         XCTAssertLessThan(start.duration(to: .now), .seconds(3), "40 tasks over 3 weeks in a debug build")
         XCTAssertFalse(plan.blocks.filter(\.isStudy).isEmpty)
     }
+
+    func testReleasedCapacityPullsNextWorkForwardWithinDailyCap() {
+        var moved = WorkItem(title: "Applications", kind: .application, due: Fx.mon(22, plusDays: 5), estimateMinutes: 120)
+        moved.notBefore = Fx.mon(0, plusDays: 3)
+        var next = WorkItem(title: "Timed write", kind: .essay, due: Fx.mon(22, plusDays: 5), estimateMinutes: 150)
+        next.sessionMinutes = 30
+        next.maxMinutesPerDay = 90
+        let now = Fx.mon(12)
+        var input = Fx.input(now: now, items: [moved, next], entries: [])
+        let regular = Planner.plan(input)
+        input.pullForwardMinutes = 90
+        let replanned = Planner.plan(input)
+        func today(_ plan: Plan) -> Int {
+            plan.study(for: next.id).filter { cal.isDate($0.start, inSameDayAs: now) }.reduce(0) { $0 + $1.minutes }
+        }
+        XCTAssertGreaterThan(today(replanned), today(regular))
+        XCTAssertLessThanOrEqual(today(replanned), 90)
+        XCTAssertTrue(replanned.study(for: moved.id).allSatisfy { $0.start >= moved.notBefore! })
+    }
+
+    func testSessionMinutesSetsEveryBlock() {
+        var item = WorkItem(title: "Prepare for Hamlet in-class write", kind: .essay, due: Fx.mon(12, plusDays: 4), estimateMinutes: 270)
+        item.sessionMinutes = 90
+        let plan = Planner.plan(Fx.input(now: Fx.mon(15, 30), items: [item]))
+        let blocks = plan.blocks.filter { $0.itemId == item.id && $0.isStudy }
+        XCTAssertGreaterThanOrEqual(blocks.count, 3, "the learned estimate factor may add one")
+        XCTAssertTrue(blocks.allSatisfy { $0.minutes == 90 }, "\(blocks.map(\.minutes))")
+        var s = BoxState(items: [WorkItem(id: item.id, title: item.title, kind: .essay, due: item.due, estimateMinutes: 90)])
+        _ = BoxApplier.apply([BoxOp(.task, .change, ref: Ref.task(item.id), BoxFields(minutes: 300, sessionMinutes: 90))], to: &s,
+                             now: Fx.mon(13), calendar: Fx.cal)
+        XCTAssertEqual(s.items[0].sessionMinutes, 90)
+        XCTAssertEqual(s.items[0].estimateMinutes, 300)
+    }
 }
 
 final class AtSchoolTests: XCTestCase {
@@ -185,8 +216,6 @@ final class AtSchoolTests: XCTestCase {
     func psych() -> WorkItem {
         WorkItem(title: "Ask psych teacher for recommendation", kind: .chore, due: Fx.mon(15), estimateMinutes: 10)
     }
-
-
 
     func testWarningMinutesAreInTheStudentsTerms() {
         let t = WorkItem(title: "Quick thing", kind: .chore, due: Fx.mon(15), estimateMinutes: 10)
@@ -261,14 +290,13 @@ final class WeekMarginTests: XCTestCase {
 
     func testAHardDayIsLighterOnlyWhenTheWeekHasRoom() {
         let rough = [MoodEntry(at: Fx.mon(6, 55), mood: 2)]
-        func monday(_ p: Plan) -> Int { p.blocks(on: Fx.mon(12), calendar: Fx.cal).filter(\.isStudy).reduce(0) { $0 + $1.minutes } }
         let roomy = (0..<6).map { WorkItem(title: "HW \($0)", kind: .assignment, due: Fx.mon(23, 0, plusDays: 6), estimateMinutes: 90) }
-        XCTAssertLessThan(monday(Planner.plan(Fx.input(now: Fx.mon(7), items: roomy, moods: rough))),
-                          monday(Planner.plan(Fx.input(now: Fx.mon(7), items: roomy))))
+        XCTAssertLessThan(Fx.monday(Planner.plan(Fx.input(now: Fx.mon(7), items: roomy, moods: rough))),
+                          Fx.monday(Planner.plan(Fx.input(now: Fx.mon(7), items: roomy))))
         let tight = [WorkItem(title: "HW", kind: .assignment, due: Fx.mon(22, 0), estimateMinutes: 150)]
         let base = Planner.plan(Fx.input(now: Fx.mon(7), items: tight))
         let hard = Planner.plan(Fx.input(now: Fx.mon(7), items: tight, moods: rough))
-        XCTAssertEqual(monday(hard), monday(base))
+        XCTAssertEqual(Fx.monday(hard), Fx.monday(base))
         XCTAssertEqual(hard.blocks.filter(\.usesFreeTime).count, base.blocks.filter(\.usesFreeTime).count)
         XCTAssertTrue(hard.warnings.contains { $0.message.contains("no room") })
     }
@@ -281,5 +309,35 @@ final class WeekMarginTests: XCTestCase {
                 .blocks(on: Fx.mon(12), calendar: Fx.cal).filter(\.isStudy).reduce(0) { $0 + $1.minutes }
         }
         XCTAssertGreaterThan(monday(upper: 1500), monday(upper: 400))
+    }
+}
+
+final class NeighborhoodTests: XCTestCase {
+    func testDoingBFirstOnlyChangesBsSessions() {
+        let a = WorkItem(title: "A", kind: .essay, due: Fx.mon(23, plusDays: 4), estimateMinutes: 240)
+        let b = WorkItem(title: "B", kind: .assignment, due: Fx.mon(23, plusDays: 3), estimateMinutes: 120)
+        let before = Planner.plan(Fx.input(now: Fx.mon(15, 30), items: [a, b]))
+        var input = Fx.input(now: Fx.mon(17), items: [a, b])
+        input.entries.append(Entry(title: "B", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.studying,
+                                   taskId: b.id, source: .you, createdAt: Fx.mon(17)))
+        input.previous = before.blocks.filter { $0.isStudy && $0.start >= input.now }
+        let after = Planner.plan(input)
+        func starts(_ p: Plan, _ id: UUID) -> [Date] { p.study(for: id).filter { $0.start >= input.now }.map(\.start) }
+        XCTAssertEqual(starts(after, a.id), starts(before, a.id))
+        XCTAssertEqual(after.minutes(for: b.id), 60)
+        XCTAssertTrue(Set(starts(after, b.id)).isSubset(of: starts(before, b.id)))
+        XCTAssertFalse(starts(after, b.id).contains(starts(before, b.id).min()!), "the nearest B session is the one freed")
+        XCTAssertLessThan(PlanChange.moved(from: before, to: after, now: input.now),
+                          PlanChange.moved(from: before, to: Planner.plan({ var i = input; i.previous = []; return i }()), now: input.now))
+    }
+
+    func testANewUrgentTaskIsntCrowdedOutByTheOldPlan() {
+        let a = WorkItem(title: "A", kind: .essay, due: Fx.mon(23, plusDays: 4), estimateMinutes: 600)
+        let before = Planner.plan(Fx.input(now: Fx.mon(15, 30), items: [a]))
+        let urgent = WorkItem(title: "Urgent", kind: .assignment, due: Fx.mon(22), estimateMinutes: 120, importance: 5)
+        var input = Fx.input(now: Fx.mon(15, 30), items: [a, urgent])
+        input.previous = before.blocks.filter(\.isStudy)
+        let fresh = Planner.plan({ var i = input; i.previous = []; return i }())
+        XCTAssertLessThanOrEqual(Planner.squeeze(Planner.plan(input)), Planner.squeeze(fresh))
     }
 }

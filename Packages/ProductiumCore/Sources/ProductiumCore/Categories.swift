@@ -107,7 +107,21 @@ public struct CategoryTree: Codable, Hashable, Sendable {
     /// The node itself or anything below it.
     public func isUnder(_ id: CategoryID, _ ancestor: CategoryID) -> Bool { path(id).contains { $0.id == ancestor } }
 
+    /// `isUnder` from ids alone, for code without a tree (a child's id starts with its parent's: "travel.walk").
+    public static func idIsUnder(_ id: CategoryID, _ ancestor: CategoryID) -> Bool { id == ancestor || id.hasPrefix(ancestor + ".") }
+
+    /// The root's id from an id alone, for code without a tree ("travel.walk" → "travel").
+    public static func rootId(_ id: CategoryID) -> CategoryID { id.split(separator: ".").first.map(String.init) ?? id }
+
     public func children(_ id: CategoryID?) -> [CategoryNode] { nodes.filter { $0.parentId == id } }
+
+    /// Every node depth-first, siblings by name: the order pickers and Settings list them in.
+    public func ordered() -> [CategoryNode] {
+        var out: [CategoryNode] = []
+        func walk(_ p: CategoryID?) { for n in children(p).sorted(by: { $0.name < $1.name }) { out.append(n); walk(n.id) } }
+        walk(nil)
+        return out
+    }
 
     /// Removes `id` from the tree; its children move under `into`. Callers remap what named it (`CategoryRetire`).
     public mutating func retire(_ id: CategoryID, into: CategoryID) {

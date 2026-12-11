@@ -77,7 +77,7 @@ public enum TaskRefinements {
     """
 
     public static func steps(of parent: WorkItem, in items: [WorkItem]) -> [WorkItem] {
-        items.filter { $0.parentId == parent.id && $0.isOpen }.sorted { ($0.createdAt, $0.due) < ($1.createdAt, $1.due) }
+        items.filter { $0.parentId == parent.id && $0.isOpen }.sorted(by: WorkItem.stepOrder)
     }
 
     /// Asks for one when a task gets two or more open steps and none was asked yet.
@@ -144,18 +144,14 @@ public enum TaskRefinements {
         }
         let parent = state.items[p]
         for n in r.newSteps ?? [] where !state.items.contains(where: { $0.parentId == parentId && $0.title.plainKey == n.title.plainKey }) {
-            var step = WorkItem(title: n.title, kind: parent.kind, subject: parent.subject, due: parent.due, estimateMinutes: n.minutes,
-                                importance: parent.importance, difficulty: parent.difficulty, parentId: parentId,
-                                notes: n.doneWhen.isEmpty ? nil : n.doneWhen, createdAt: now, color: parent.color)
-            step.category = parent.category
-            if let after = n.after, let at = state.items.first(where: { $0.id == after }) {
+            let at = n.after.flatMap { after in state.items.first { $0.id == after } }
+            var step = WorkItem.step(of: parent, title: n.title, minutes: n.minutes, after: at?.id ?? steps(of: parent, in: state.items).last?.id,
+                                     notes: n.doneWhen.isEmpty ? nil : n.doneWhen, createdAt: now)
+            if let at {
                 step.createdAt = at.createdAt.addingTimeInterval(0.5)
-                step.prerequisiteStep = after
-                for j in state.items.indices where state.items[j].prerequisiteStep == after && state.items[j].id != step.id {
+                for j in state.items.indices where state.items[j].prerequisiteStep == at.id && state.items[j].id != step.id {
                     state.items[j].prerequisiteStep = step.id
                 }
-            } else {
-                step.prerequisiteStep = steps(of: parent, in: state.items).last?.id
             }
             state.items.append(step)
             applied += 1

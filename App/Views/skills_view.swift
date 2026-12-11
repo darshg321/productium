@@ -5,7 +5,7 @@ struct SkillsProgressView: View {
     @Environment(AppModel.self) private var model
     @State private var editingGoals = false
 
-    /// v1.8 §7: one progress loop: finished tasks and steps add up to permanent milestones. Any order counts the
+    /// One progress loop: finished tasks and steps add up to permanent milestones. Any order counts the
     /// same; minutes logged, streaks and levels don't.
     var body: some View {
         let p = model.stepProgress

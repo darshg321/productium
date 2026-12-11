@@ -65,40 +65,84 @@ public enum SleepEstimator {
                           phoneUse: [Date], plannedWake: Date?, sleepNeedMinutes: Int, calendar cal: Calendar,
                           firstPickup: Date?, charging: Date?, awake: [Date] = []) -> SleepNight? {
         let dayStart = cal.startOfDay(for: day)
-        if let h = health, let wake = h.wake, let mins = h.sleepMinutes, h.sleepSource == nil || h.sleepSource == .health {
-            return SleepNight(day: dayStart, bedtime: h.bedtime ?? wake.addingTimeInterval(-Double(mins) * 60), wake: wake, source: .health)
+        if let n = fromHealth(health, dayStart) { return n }
+        let c = NightClues(dayStart: dayStart, markers: markers, still: MotionTimeline.overnightStill(motion, morningOf: dayStart, calendar: cal),
+                           phoneUse: phoneUse, firstPickup: firstPickup, charging: charging, awake: awake, sleepNeedMinutes: sleepNeedMinutes)
+        if let n = c.fromCheckIns() ?? c.fromWakeCheckIn() ?? c.fromPhoneGap() ?? c.fromStillness() ?? c.fromFirstPickup() { return n }
+        guard let w = plannedWake else { return nil }
+        return SleepNight(day: dayStart, bedtime: w.addingTimeInterval(-Double(sleepNeedMinutes) * 60), wake: w, source: .plan)
+    }
+
+    static func fromHealth(_ health: HealthDay?, _ dayStart: Date) -> SleepNight? {
+        guard let h = health, let wake = h.wake, let mins = h.sleepMinutes, h.sleepSource == nil || h.sleepSource == .health else { return nil }
+        return SleepNight(day: dayStart, bedtime: h.bedtime ?? wake.addingTimeInterval(-Double(mins) * 60), wake: wake, source: .health)
+    }
+
+    /// What a night without Health is estimated from, one source per method, tried in order.
+    struct NightClues {
+        let dayStart: Date
+        let from: Date, to: Date
+        let wakes: [CheckIn], beds: [CheckIn]
+        let still: MotionSpan?
+        let phoneUse: [Date]
+        let firstPickup: Date?
+        let charging: Date?
+        let awake: [Date]
+        let sleepNeedMinutes: Int
+
+        init(dayStart: Date, markers: [CheckIn], still: MotionSpan?, phoneUse: [Date], firstPickup: Date?, charging: Date?,
+             awake: [Date], sleepNeedMinutes: Int) {
+            self.dayStart = dayStart
+            let from = dayStart.addingTimeInterval(-6 * 3600), to = dayStart.addingTimeInterval(14 * 3600)
+            self.from = from
+            self.to = to
+            let window = markers.filter { $0.at >= from && $0.at < to }.sorted { $0.at < $1.at }
+            wakes = window.filter(SleepEstimator.isWake)
+            beds = window.filter(SleepEstimator.isBedtime)
+            self.still = still
+            self.phoneUse = phoneUse
+            self.firstPickup = firstPickup
+            self.charging = charging
+            self.awake = awake
+            self.sleepNeedMinutes = sleepNeedMinutes
         }
-        let from = dayStart.addingTimeInterval(-6 * 3600), to = dayStart.addingTimeInterval(14 * 3600)
-        let window = markers.filter { $0.at >= from && $0.at < to }.sorted { $0.at < $1.at }
-        let wakes = window.filter(isWake)
-        let beds = window.filter(isBedtime)
-        if let wake = wakes.first(where: { w in beds.contains { $0.at < w.at } }),
-           let bed = beds.last(where: { $0.at < wake.at }), wake.at.timeIntervalSince(bed.at) <= 16 * 3600 {
+
+        /// A bedtime check-in and the wake one after it.
+        func fromCheckIns() -> SleepNight? {
+            guard let wake = wakes.first(where: { w in beds.contains { $0.at < w.at } }),
+                  let bed = beds.last(where: { $0.at < wake.at }), wake.at.timeIntervalSince(bed.at) <= 16 * 3600 else { return nil }
             return SleepNight(day: dayStart, bedtime: bed.at, wake: wake.at, source: .checkIns)
         }
-        let still = MotionTimeline.overnightStill(motion, morningOf: dayStart, calendar: cal)
-        if let w = wakes.first, w.at > dayStart {
+
+        /// A wake check-in alone: the night starts with the stillness, else a full night before it.
+        func fromWakeCheckIn() -> SleepNight? {
+            guard let w = wakes.first, w.at > dayStart else { return nil }
             let bed = still.map { min($0.start, w.at) } ?? w.at.addingTimeInterval(-Double(sleepNeedMinutes) * 60)
             return SleepNight(day: dayStart, bedtime: bed, wake: w.at, source: still == nil ? .plan : .checkIns)
         }
-        let uses = Array(Set(phoneUse + (firstPickup.map { [$0] } ?? []))).sorted()
-        var gap: (Date, Date)?
-        var longest: TimeInterval = 0
-        let earliestWake = dayStart.addingTimeInterval(3 * 3600)
-        for (bed, wake) in zip(uses, uses.dropFirst()) {
-            let duration = wake.timeIntervalSince(bed)
-            guard bed >= from, wake > earliestWake, wake < to, duration >= 10_800, duration <= 50_400,
-                  duration > longest, !awake.contains(where: { $0 > bed && $0 < wake }) else { continue }
-            if let still, abs(still.end.timeIntervalSince(wake)) > 90 * 60 { continue }
-            gap = (bed, wake)
-            longest = duration
-        }
-        if let (bed, wake) = gap {
+
+        /// The longest overnight gap between phone uses (3–14 h) that nothing shows you awake in.
+        func fromPhoneGap() -> SleepNight? {
+            let uses = Array(Set(phoneUse + (firstPickup.map { [$0] } ?? []))).sorted()
+            var gap: (Date, Date)?
+            var longest: TimeInterval = 0
+            let earliestWake = dayStart.addingTimeInterval(3 * 3600)
+            for (bed, wake) in zip(uses, uses.dropFirst()) {
+                let duration = wake.timeIntervalSince(bed)
+                guard bed >= from, wake > earliestWake, wake < to, duration >= 10_800, duration <= 50_400,
+                      duration > longest, !awake.contains(where: { $0 > bed && $0 < wake }) else { continue }
+                if let still, abs(still.end.timeIntervalSince(wake)) > 90 * 60 { continue }
+                gap = (bed, wake)
+                longest = duration
+            }
+            guard let (bed, wake) = gap else { return nil }
             var night = SleepNight(day: dayStart, bedtime: bed, wake: wake, source: .motion)
             night.phoneGap = true
             return night
         }
-        if let s = still {
+
+        func fromStillness() -> SleepNight? {
+            guard let s = still else { return nil }
             // v1.6 A5: lying still while tracking work isn't asleep: the night starts after the last thing you tracked
             // in its first half, and after any phone use up to 30 min past it.
             let mid = s.start.addingTimeInterval(s.end.timeIntervalSince(s.start) / 2)
@@ -112,23 +156,23 @@ public enum SleepEstimator {
             // The first pickup of the day is never before you woke, so it can only pull the wake time earlier.
             let pickup = firstPickup.flatMap { $0 > bed ? $0 : nil }
             let wake = min(s.end, firstUse ?? s.end, pickup ?? s.end)
-            if wake > bed { return SleepNight(day: dayStart, bedtime: bed, wake: wake, source: .motion) }
+            return wake > bed ? SleepNight(day: dayStart, bedtime: bed, wake: wake, source: .motion) : nil
         }
-        if let p = firstPickup, p > dayStart.addingTimeInterval(3 * 3600), p < dayStart.addingTimeInterval(12 * 3600) {
+
+        /// A morning first pickup: the night started at the charger, else a full night before it.
+        func fromFirstPickup() -> SleepNight? {
+            guard let p = firstPickup, p > dayStart.addingTimeInterval(3 * 3600), p < dayStart.addingTimeInterval(12 * 3600) else { return nil }
             let bed = charging.flatMap { $0 < p.addingTimeInterval(-4 * 3600) && $0 > p.addingTimeInterval(-14 * 3600) ? $0 : nil }
                 ?? p.addingTimeInterval(-Double(sleepNeedMinutes) * 60)
             return SleepNight(day: dayStart, bedtime: bed, wake: p, source: .motion)
         }
-        guard let w = plannedWake else { return nil }
-        return SleepNight(day: dayStart, bedtime: w.addingTimeInterval(-Double(sleepNeedMinutes) * 60), wake: w, source: .plan)
     }
 
     /// Nights you logged or corrected yourself, by the morning they end on. They beat Health and every estimate.
     public static func yours(_ entries: [Entry], calendar cal: Calendar, now: Date) -> [Date: DateInterval] {
         var out: [Date: DateInterval] = [:]
-        for e in entries where e.source == .you && e.repeats == nil && e.category == CategoryTree.sleep && e.title.plainKey != "nap" {
-            guard let end = e.end, end <= now, end.timeIntervalSince(e.start) >= 3 * 3600,
-                  e.marks[DayKeys.key(e.start, cal)] != .skipped else { continue }
+        for e in entries where e.source == .you && SleepNights.isRealNight(e, now: now, calendar: cal) {
+            guard let end = e.end else { continue }
             let day = cal.startOfDay(for: end)
             if let o = out[day], o.duration >= end.timeIntervalSince(e.start) { continue }
             out[day] = DateInterval(start: e.start, end: end)

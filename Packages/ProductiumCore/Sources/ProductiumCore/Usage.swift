@@ -108,9 +108,9 @@ public struct UsageLedger: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        records = (try? c.decodeIfPresent([UsageRecord].self, forKey: .records)) ?? []
-        dailyBudget = (try? c.decodeIfPresent(Int.self, forKey: .dailyBudget)) ?? UsageLedger.defaultBudget
-        pauseBackgroundOverBudget = (try? c.decodeIfPresent(Bool.self, forKey: .pauseBackgroundOverBudget)) ?? true
+        records = c.lenient(.records, [])
+        dailyBudget = c.lenient(.dailyBudget, UsageLedger.defaultBudget)
+        pauseBackgroundOverBudget = c.lenient(.pauseBackgroundOverBudget, true)
     }
 
     public mutating func record(_ r: UsageRecord) {
@@ -214,9 +214,7 @@ public struct AICall: Codable, Hashable, Identifiable, Sendable {
     }
 
     public init(request r: AIRequest, feature: AIFeature, at: Date, attempt: Int = 1) {
-        let enc = JSONEncoder()
-        enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        let schema = r.answerSchema.flatMap { try? enc.encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
+        let schema = r.answerSchema.flatMap { try? ExportBundle.encoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
         self.init(at: at, feature: feature, requestedModel: r.model, system: r.system,
                   messages: r.messages.map { Message(role: $0.role, content: $0.content, images: $0.images.count) },
                   schema: schema, maxTokens: r.max_tokens, cacheTTL: r.cacheTTL, attempt: attempt)
@@ -233,7 +231,7 @@ public struct AICall: Codable, Hashable, Identifiable, Sendable {
     }
 
     public var transcript: String {
-        var out = ["\(feature.title) · \(ISO8601DateFormatter().string(from: at)) · \(model ?? requestedModel) · attempt \(attempt)",
+        var out = ["\(feature.title) · \(Exporter.iso(at)) · \(model ?? requestedModel) · attempt \(attempt)",
                    "HTTP \(status.map(String.init) ?? "-") · \(durationMs) ms · max_tokens \(maxTokens)"
                    + (tokens.map { " · in \($0.input) out \($0.output) cache r/w \($0.cacheRead)/\($0.cacheWrite)" } ?? "")]
         if let e = error { out.append("ERROR: \(e)") }

@@ -198,3 +198,42 @@ def test_a_failed_write_leaves_nothing_behind(tmp_path):
     store.put(owner, b"sealed")
     assert [p.name for p in folder.iterdir() if p.name.endswith(".tmp")] == []
     assert store.newest(owner)[1] == b"sealed"
+
+
+def test_every_group_route_reads_the_key_the_same_way(client):
+    from productium_server.app import bearer
+    from starlette.requests import Request
+
+    def req(auth: str) -> Request:
+        return Request({"type": "http", "headers": [(b"authorization", auth.encode())]})
+
+    assert bearer(req(f"Bearer {K}")) == bearer(req(f"bearer  {K} ")) == bearer(req(K)) == K
+    assert bearer(req("")) is None and bearer(req("Bearer ")) is None
+    assert client.put(f"/v1/g/{G}/m/{M}", json=POST, headers={"Authorization": f"bearer {K}"}).status_code == 200
+    for path in ("", "/activity", "/pick"):
+        url = f"/v1/g/{G}/m/{M}{path}"
+        assert client.put(url, json={}).json() == {"error": "missing key"}
+        assert client.put(url, json={}, headers={"Authorization": "Bearer no"}).status_code == 401, "not a valid id"
+        assert client.put(f"/v1/g/short/m/{M}{path}", json={}, headers={"Authorization": K}).status_code == 404
+    assert client.get(f"/v1/g/{G}/m/{M}/activity", headers={"Authorization": K}).status_code == 200
+
+
+def test_bodies_are_capped_and_parsed_in_one_place(client):
+    from productium_server.board import Board
+    auth = {"Authorization": f"Bearer {K}"}
+    pick = f"/v1/g/{G}/m/{M}/pick"
+    big = b"x" * (Board.MAX_PICK_BODY + 1)
+    assert client.put(pick, content=big, headers=auth).json() == {"error": "too big"}
+    assert client.put(pick, content=b"{", headers=auth).json() == {"error": "bad json"}
+    assert client.put(f"/v1/g/{G}/m/{M}/activity", content=b"{", headers=auth).status_code == 403, "members first"
+    assert client.put("/v1/backup", content=b"x" * 1001, headers={"x-api-key": GOOD}).json() == {"error": "too big"}
+    assert client.get("/v1/backup/list").json() == {"error": "invalid or missing API key"}
+
+
+def test_caddy_limits_never_undercut_the_server():
+    from productium_server import defaults
+    from productium_server.whiteboard import Whiteboard
+    upstream, backup, wb = defaults.site("PRODUCTIUM_SERVER_PORT=8791\n# PRODUCTIUM_SERVER_MAX_BACKUP=1\n")
+    assert (upstream, backup) == ("127.0.0.1:8787", "40MiB")
+    assert wb == "12MiB" and max(Whiteboard.MAX_FILE_BYTES, Whiteboard.MAX_PUSH_BYTES) == 12 << 20
+    assert defaults.site("PRODUCTIUM_SERVER_MAX_BACKUP=1000")[1] == "1000"

@@ -85,8 +85,7 @@ final class AlarmTests: XCTestCase {
     }
 
     func testTimeZoneComesFromTheAppCalendar() {
-        var toronto = Calendar(identifier: .gregorian)
-        toronto.timeZone = TimeZone(identifier: "America/Toronto")!
+        let toronto = Fx.toronto
         let now = toronto.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 20))!
         let a = wakes(desired(at: now, nudges: false, calendar: toronto))
         XCTAssertEqual(hm(a[0].at, toronto), "07:20")
@@ -169,7 +168,6 @@ final class AlarmTests: XCTestCase {
         XCTAssertTrue(d.add.isEmpty)
     }
 
-
     func testRingingAlarmIsNeverCancelledAndFailedAddsRetry() {
         let now = Fx.mon(20)
         var dev = FakeDevice()
@@ -221,7 +219,7 @@ final class EntryAlarmTests: XCTestCase {
         XCTAssertTrue(ok.problems.isEmpty, "\(ok.problems)")
         let a = AlarmPlanner.entryAlarms(s.entries, now: Fx.mon(20), allowed: true, wake: true, calendar: cal)
         XCTAssertEqual(a.map(\.at), [Fx.mon(6, 40, plusDays: 1)])
-        XCTAssertEqual(TimeLog.past(s.entries, in: Days.dayInterval(Fx.mon(0, plusDays: 1), cal), now: Fx.mon(8, plusDays: 1), calendar: cal)
+        XCTAssertEqual(TimeLog.past(.plain(s.entries), in: Days.dayInterval(Fx.mon(0, plusDays: 1), cal), now: Fx.mon(8, plusDays: 1), calendar: cal)
             .filter { $0.entry != nil }.count, 0, "a moment counts no time")
     }
 

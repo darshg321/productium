@@ -44,18 +44,17 @@ public struct QuickStart: Codable, Hashable, Identifiable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? def }
         id = try c.decode(UUID.self, forKey: .id)
         title = try c.decode(String.self, forKey: .title)
-        category = v(.category, CategoryTree.other)
-        topics = v(.topics, [])
-        createdAt = v(.createdAt, Date(timeIntervalSince1970: 0))
-        removed = v(.removed, false)
-        origin = v(.origin, .you)
-        symbol = v(.symbol, nil)
-        pin = v(.pin, nil)
-        edited = v(.edited, false)
-        aliases = v(.aliases, [])
+        category = c.lenient(.category, CategoryTree.other)
+        topics = c.lenient(.topics, [])
+        createdAt = c.lenient(.createdAt, Date(timeIntervalSince1970: 0))
+        removed = c.lenient(.removed, false)
+        origin = c.lenient(.origin, .you)
+        symbol = c.lenient(.symbol, nil)
+        pin = c.lenient(.pin, nil)
+        edited = c.lenient(.edited, false)
+        aliases = c.lenient(.aliases, [])
     }
 
     enum CodingKeys: String, CodingKey { case id, title, category, topics, createdAt, removed, origin, symbol, pin, edited, aliases }
@@ -234,7 +233,7 @@ public struct QuickStarts: Codable, Hashable, Sendable {
         }
     }
 
-    /// Pins a tile to `slot` (nil unpins). Another tile pinned there moves to the next free slot.
+    /// Pins a tile to `slot`, or the next free slot after it if that one is taken (nil unpins).
     public mutating func pin(_ id: UUID, at slot: Int?) {
         guard let i = buttons.firstIndex(where: { $0.id == id }) else { return }
         buttons[i].pin = nil
@@ -272,10 +271,54 @@ public struct QuickStarts: Codable, Hashable, Sendable {
         guard !live.isEmpty else { return Ranked(row: [], more: []) }
         let from = cal.date(byAdding: .day, value: -84, to: cal.startOfDay(for: now)) ?? now
         let past = entries.filter { $0.repeats == nil && $0.source != .plan && $0.start >= from && $0.start < now }
-        let byKey = Dictionary(grouping: past, by: { ActivityIdentity.key($0.title) })
-        let hourNow = Double(cal.component(.hour, from: now)) + Double(cal.component(.minute, from: now)) / 60
-        let weekday = cal.component(.weekday, from: now)
+        let scorer = TileScorer(past: past, now: now, place: place, kinds: DayKinds(book: book, schoolDays: schoolDays, calendar: cal))
+        let order = { (b: QuickStart) in QuickStartTemplate.order[b.key] ?? Int.max }
+        let scored = live.map { ($0, scorer.score($0)) }.sorted {
+            if $0.1 != $1.1 { return $0.1 > $1.1 }
+            if order($0.0) != order($1.0) { return order($0.0) < order($1.0) }
+            return $0.0.title < $1.0.title
+        }
+        let lastUse = lastUse(past)
+        let row = Self.fill(size: size, pinned: live.filter(\.isPinned), by: scored.map(\.0)) { Self.isStale($0, lastUse: lastUse, now: now) }
+        let used = Set(row.map(\.id))
+        let more = scored.map(\.0).filter { !used.contains($0.id) }.sorted { $0.title < $1.title }
+        return Ranked(row: row, more: more)
+    }
+
+    /// Pinned tiles in their slots, then the best-scored ones that aren't stale in the slots left.
+    static func fill(size: Int, pinned: [QuickStart], by scored: [QuickStart], stale: (QuickStart) -> Bool) -> [QuickStart] {
+        var slots = [QuickStart?](repeating: nil, count: size)
+        for b in pinned { if let p = b.pin, p < size, slots[p] == nil { slots[p] = b } }
+        var used = Set(slots.compactMap { $0?.id })
+        var queue = scored.filter { !stale($0) && !used.contains($0.id) }[...]
+        for i in slots.indices where slots[i] == nil {
+            guard let b = queue.popFirst() else { break }
+            slots[i] = b
+            used.insert(b.id)
+        }
+        return slots.compactMap { $0 }
+    }
+
+    /// Not started in `unusedDays` (templates only once they've been used).
+    static func isStale(_ b: QuickStart, lastUse: [UUID: Date], now: Date) -> Bool {
+        guard b.origin != .template || lastUse[b.id] != nil else { return false }
+        let last = max(lastUse[b.id] ?? .distantPast, b.createdAt)
+        return now.timeIntervalSince(last) > Double(unusedDays) * 86400
+    }
+
+    /// The kind of day a date is ("school", "free+exam"), cached per day.
+    final class DayKinds {
+        let book: DayRuleBook
+        let schoolDays: Set<Int>
+        let cal: Calendar
         var kinds: [String: String] = [:]
+
+        init(book: DayRuleBook, schoolDays: Set<Int>, calendar: Calendar) {
+            self.book = book
+            self.schoolDays = schoolDays
+            cal = calendar
+        }
+
         func kind(_ d: Date) -> String {
             let k = DayKeys.key(d, cal)
             if let s = kinds[k] { return s }
@@ -285,30 +328,58 @@ public struct QuickStarts: Codable, Hashable, Sendable {
             kinds[k] = s
             return s
         }
-        let kindNow = kind(now)
-        // What was just finished (in the last 30 minutes), and what usually follows it.
-        let justDone = past.filter { ($0.end ?? now) <= now && ($0.end ?? now) > now.addingTimeInterval(-30 * 60) }
-            .max { ($0.end ?? now) < ($1.end ?? now) }
-        var follows: [String: Int] = [:]
-        if let j = justDone {
+    }
+
+    /// A tile's score now from its past starts (see `ranked`).
+    struct TileScorer {
+        let now: Date
+        let place: UUID?
+        let kinds: DayKinds
+        let byKey: [String: [Entry]]
+        let hourNow: Double
+        let weekday: Int
+        let kindNow: String
+        /// What usually follows what was just finished (in the last 30 minutes).
+        let follows: [String: Int]
+
+        init(past: [Entry], now: Date, place: UUID?, kinds: DayKinds) {
+            let cal = kinds.cal
+            self.now = now
+            self.place = place
+            self.kinds = kinds
+            byKey = Dictionary(grouping: past, by: { ActivityIdentity.key($0.title) })
+            hourNow = Double(cal.component(.hour, from: now)) + Double(cal.component(.minute, from: now)) / 60
+            weekday = cal.component(.weekday, from: now)
+            kindNow = kinds.kind(now)
+            follows = Self.follows(past, now: now)
+        }
+
+        static func follows(_ past: [Entry], now: Date) -> [String: Int] {
+            let justDone = past.filter { ($0.end ?? now) <= now && ($0.end ?? now) > now.addingTimeInterval(-30 * 60) }
+                .max { ($0.end ?? now) < ($1.end ?? now) }
+            var follows: [String: Int] = [:]
+            guard let j = justDone else { return follows }
             let jk = ActivityIdentity.key(j.title)
             let sorted = past.sorted { $0.start < $1.start }
             for (a, b) in zip(sorted, sorted.dropFirst()) where ActivityIdentity.key(a.title) == jk
                 && b.start.timeIntervalSince(a.end ?? a.start) < 45 * 60 {
                 follows[ActivityIdentity.key(b.title), default: 0] += 1
             }
+            return follows
         }
+
         func score(_ b: QuickStart) -> Double {
+            let cal = kinds.cal
             var s = 0.0
             for e in b.identities.flatMap({ byKey[$0] ?? [] }) {
                 let h = Double(cal.component(.hour, from: e.start)) + Double(cal.component(.minute, from: e.start)) / 60
                 var d = abs(h - hourNow)
                 d = min(d, 24 - d)
                 var w = exp(-(d * d) / (2 * 0.75 * 0.75))
-                if kind(e.start) != kindNow { w *= 0.25 }
+                if kinds.kind(e.start) != kindNow { w *= 0.25 }
                 if cal.component(.weekday, from: e.start) == weekday { w *= 1.2 }
                 if let p = place, e.placeId == p { w *= 2 }
-                w *= pow(0.5, now.timeIntervalSince(e.start) / 86400 / Self.halfLifeDays)
+                w *= pow(0.5, now.timeIntervalSince(e.start) / 86400 / QuickStarts.halfLifeDays)
                 s += w
             }
             s += Double(b.identities.reduce(0) { $0 + (follows[$1] ?? 0) }) * 0.8
@@ -316,30 +387,6 @@ public struct QuickStarts: Codable, Hashable, Sendable {
             if b.origin != .template, now.timeIntervalSince(b.createdAt) < 2 * 86400 { s += 0.3 }
             return s
         }
-        let lastUse = lastUse(past)
-        let stale = { (b: QuickStart) in
-            guard b.origin != .template || lastUse[b.id] != nil else { return false }
-            let last = max(lastUse[b.id] ?? .distantPast, b.createdAt)
-            return now.timeIntervalSince(last) > Double(Self.unusedDays) * 86400
-        }
-        let order = { (b: QuickStart) in QuickStartTemplate.order[b.key] ?? Int.max }
-        let scored = live.map { ($0, score($0)) }.sorted {
-            if $0.1 != $1.1 { return $0.1 > $1.1 }
-            if order($0.0) != order($1.0) { return order($0.0) < order($1.0) }
-            return $0.0.title < $1.0.title
-        }
-        var slots = [QuickStart?](repeating: nil, count: size)
-        for b in live where b.isPinned { if let p = b.pin, p < size, slots[p] == nil { slots[p] = b } }
-        var used = Set(slots.compactMap { $0?.id })
-        var queue = scored.filter { !stale($0.0) && !used.contains($0.0.id) }.map(\.0)[...]
-        for i in slots.indices where slots[i] == nil {
-            guard let b = queue.popFirst() else { break }
-            slots[i] = b
-            used.insert(b.id)
-        }
-        let row = slots.compactMap { $0 }
-        let more = scored.map(\.0).filter { !used.contains($0.id) }.sorted { $0.title < $1.title }
-        return Ranked(row: row, more: more)
     }
 
     /// Title keys a task or a planned habit covers today: their buttons hide (the task row's Start is the way in).
@@ -388,17 +435,17 @@ public enum Habits {
             // One per day: the first of the day.
             let firsts = Dictionary(grouping: es, by: { cal.startOfDay(for: $0.start) }).compactMap { $0.value.min { $0.start < $1.start } }
             guard firsts.count >= needed else { continue }
-            let mins = firsts.map { cal.component(.hour, from: $0.start) * 60 + cal.component(.minute, from: $0.start) }.sorted()
-            let median = mins[mins.count / 2]
+            let mins = firsts.map { cal.component(.hour, from: $0.start) * 60 + cal.component(.minute, from: $0.start) }
+            guard let median = mins.median else { continue }
             let near = firsts.filter { e in
                 let m = cal.component(.hour, from: e.start) * 60 + cal.component(.minute, from: e.start)
                 return abs(m - median) <= spread
             }
             guard near.count >= needed else { continue }
-            let lengths = near.map { $0.minutes() }.sorted()
+            let lengths = near.map { $0.minutes() }
             let latest = near.max { $0.start < $1.start }!
             out.append(Habit(title: latest.title, category: latest.category, start: TimeOfDay(minutes: median),
-                             minutes: max(5, lengths[lengths.count / 2]), days: near.count))
+                             minutes: max(5, lengths.median ?? 0), days: near.count))
         }
         return out.sorted { $0.start < $1.start }
     }

@@ -60,17 +60,13 @@ public enum NextActions {
         if doneToday >= 5 { return "\(minutesLabel(doneToday)) done today, pick up where you left off" }
         if let next = anchors.first, now.addingTimeInterval(Double(minutes) * 60) <= next.start,
            next.start.timeIntervalSince(now) < 90 * 60 {
-            return "fits before \(next.title) at \(next.start.hm(cal))"
+            return "fits before \(next.title) at \(TimeText.clock(next.start, cal))"
         }
         let hours = item.due.timeIntervalSince(now) / 3600
-        if cal.isDate(item.due, inSameDayAs: now) { return "due today at \(item.due.hm(cal))" }
+        if cal.isDate(item.due, inSameDayAs: now) { return "due today at \(TimeText.clock(item.due, cal))" }
         if let tomorrow = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(item.due, inSameDayAs: tomorrow) { return "due tomorrow" }
         if let block, block.start <= now { return "planned now" }
         if hours < 24 * 6 { return "due \(DateFormatter.local("EEEE", cal).string(from: item.due)), keeps the week even" }
         return "a head start on \(DateFormatter.local("MMM d", cal).string(from: item.due))"
     }
-}
-
-private extension Date {
-    func hm(_ cal: Calendar) -> String { DateFormatter.local("HH:mm", cal).string(from: self) }
 }

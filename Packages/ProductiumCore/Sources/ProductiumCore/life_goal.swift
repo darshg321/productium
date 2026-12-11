@@ -1,5 +1,6 @@
 import Foundation
 
+/// A long-term goal or its milestone (`parentId`); a `Goal` is a measurable target that can count toward one.
 public struct LifeGoal: Codable, Identifiable, Hashable, Sendable {
     public var id = UUID()
     public var title: String

@@ -1,8 +1,8 @@
 import Foundation
 
-/// The timetable as Entries (v1.2 step 6): one repeating entry per class period under School › <class> (source `you`,
-/// topic = class; spares and lunch are `open`), and one repeating entry per other commitment. Onboarding and Settings
-/// write these (`write` takes a `Commitment`, the shape setup edits); the planner, the timeline and the box read them.
+/// The timetable as Entries: one repeating entry per class period under School › <class> (source `you`, topic =
+/// class; spares and lunch are `open`), and one repeating entry per other commitment. `write` turns a `Commitment`
+/// into them (fixtures and evals); the planner, the timeline and the box read them.
 public enum Timetable {
     static let openWords = ["spare", "lunch", "free period", "study hall", "break", "recess"]
 

@@ -98,8 +98,7 @@ public struct TaskHistory: Codable, Hashable, Sendable {
         let recent = Array(rs.suffix(8))
         let dropped = recent.filter { $0.outcome != .done }.count
         let putOff = recent.isEmpty ? 0 : Double(recent.reduce(0) { $0 + $1.putOff }) / Double(recent.count)
-        let hours = recent.compactMap(\.hour).sorted()
-        let median = hours.isEmpty ? nil : hours[hours.count / 2]
+        let median = recent.compactMap(\.hour).median
         return Rate(dropped: dropped, of: recent.count, usualPutOff: putOff, lateHour: median.flatMap { $0 >= 21 ? $0 : nil })
     }
 

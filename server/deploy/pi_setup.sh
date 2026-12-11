@@ -61,7 +61,7 @@ fi
 
 # 5. The first preview deploy (dev's newest commit).
 /usr/local/sbin/productium-deploy preview "$(git -C "$SRC" rev-parse origin/dev)"
-note "Deployed preview on 127.0.0.1:8791"
+note "Deployed preview"
 
 echo
 echo "Done:"; printf '  - %s\n' "${done_list[@]}"

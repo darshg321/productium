@@ -8,23 +8,20 @@ struct OnboardingView: View {
     var updating = false
     @State private var page: Page = .welcome
     @State private var serverKey = ClaudeClient.shared.apiKey ?? ""
-    @State private var serverState: ServerState = .untested
     @State private var permissionsDone = false
     @State private var workingPermissions = false
     @State private var showGuide = false
-    /// A1: templates you unticked (title keys).
+    /// Templates you unticked (title keys).
     @State private var unticked: Set<String> = []
     /// The apps you scroll on (ticked on the Less Scrolling page).
     @State private var studentType = "High school"
     @State private var hasTimetable = true
     @State private var scrollApps: Set<String> = []
     @State private var otherApp = ""
-    /// H2: a backup found in the folder remembered from before a reinstall.
+    /// A backup found in the folder remembered from before a reinstall.
     @State private var offer: RestorePreview?
     @State private var importing = false
     @State private var restoreError: String?
-
-    enum ServerState { case untested, testing, ok, badKey, failed }
 
     enum Page: Int, CaseIterable {
         case welcome, claude, week, lifeGoals, activities, sleep, permissions, scrolling, keepAlive
@@ -156,7 +153,7 @@ struct OnboardingView: View {
         }
     }
 
-    /// A1: the activity grid starts full; untick what doesn't apply.
+    /// The activity grid starts full; untick what doesn't apply.
     private var activities: some View {
         VStack(alignment: .leading, spacing: 16) {
             IconTile(symbol: "square.grid.3x3.fill", color: .orange, size: 56)
@@ -191,17 +188,10 @@ struct OnboardingView: View {
             Text("Productium talks to Claude through the Productium server (\(ProductiumServer.host)). Add the API key you were given (it starts with cs_).")
                 .lineSpacing(3)
             field("API key (starts with cs_)", text: $serverKey)
-            HStack(spacing: 16) {
-                Button(serverState == .testing ? "Checking…" : "Check Connection") { test() }
-                    .buttonStyle(.bordered)
-                    .disabled(serverState == .testing)
-                switch serverState {
-                case .ok: Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                case .badKey: Text("The server is there, but it didn't accept that key.").foregroundStyle(Theme.alert).font(.subheadline)
-                case .failed: Text("No answer. Are you online, and is the address right?").foregroundStyle(Theme.alert).font(.subheadline)
-                default: EmptyView()
-                }
-            }
+            SaveAndTest(title: "Check Connection", service: "the server",
+                        save: { ClaudeClient.shared.apiKey = serverKey.trimmingCharacters(in: .whitespaces) },
+                        verify: { await ClaudeClient.shared.verify() })
+                .buttonStyle(.bordered)
             Text("You can skip this and add it later in Settings. Tracking, tasks and the plan work without it; only typing into the Inbox and the Whiteboard's suggestions need Claude.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
@@ -267,7 +257,7 @@ struct OnboardingView: View {
             Text("Teens need 8 to 10 hours. Your bedtime gets worked back from when you have to be up, which comes from your first class and how long it takes you to get there.")
                 .lineSpacing(3)
             Stepper(value: $m.state.prefs.sleepNeedMinutes, in: 480...600, step: 15) {
-                Text("About \(durationLabel(model.state.prefs.sleepNeedMinutes)) a night").font(.headline)
+                Text("About \(minutesLabel(model.state.prefs.sleepNeedMinutes, .long)) a night").font(.headline)
             }
             Text("For next Monday: up at \(wake.wake.hm) and in bed by \(wake.wake.addingTimeInterval(-Double(model.state.prefs.sleepNeedMinutes) * 60).hm).")
                 .foregroundStyle(.secondary)
@@ -395,19 +385,6 @@ struct OnboardingView: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text("\(n)").font(.subheadline.weight(.bold).monospacedDigit()).foregroundStyle(Color.accentColor).frame(width: 16)
             Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func test() {
-        ClaudeClient.shared.apiKey = serverKey.trimmingCharacters(in: .whitespaces)
-        serverState = .testing
-        Task {
-            switch await ClaudeClient.shared.verify() {
-            case .ok: serverState = .ok
-            case .badKey: serverState = .badKey
-            case .unreachable: serverState = .failed
-            }
-            model.serverOnline = serverState != .failed
         }
     }
 

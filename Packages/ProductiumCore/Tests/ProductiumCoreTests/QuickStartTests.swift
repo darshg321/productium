@@ -5,11 +5,6 @@ import XCTest
 final class QuickStartTests: XCTestCase {
     let cal = Fx.cal
 
-    func told(_ title: String, _ cat: CategoryID, day: Int, _ h: Int, _ m: Int = 0, minutes: Int = 30, place: UUID? = nil) -> Entry {
-        Entry(title: title, start: Fx.mon(h, m, plusDays: day), end: Fx.mon(h, m, plusDays: day).addingTimeInterval(Double(minutes) * 60),
-              category: cat, placeId: place, source: .you, createdAt: Fx.mon(h, m, plusDays: day))
-    }
-
     func buttons(_ titles: [(String, CategoryID)], at: Date = Fx.mon(0, plusDays: -20)) -> QuickStarts {
         var q = QuickStarts()
         for (t, c) in titles { q.noteStart(Entry(title: t, start: at, end: nil, category: c, source: .you), at: at) }
@@ -32,9 +27,9 @@ final class QuickStartTests: XCTestCase {
         let q = buttons([("Shower", "essentials.shower"), ("Gaming", CategoryTree.free), ("Walk", CategoryTree.travel)])
         var log: [Entry] = []
         for d in -10 ..< 0 {
-            log.append(told("Shower", "essentials.shower", day: d, 21, 30, minutes: 15))
-            log.append(told("Walk", CategoryTree.travel, day: d, 7, 40, minutes: 20))
-            log.append(told("Gaming", CategoryTree.free, day: d, 16, 0, minutes: 60))
+            log.append(Fx.told("Shower", "essentials.shower", day: d, 21, 30, minutes: 15))
+            log.append(Fx.told("Walk", CategoryTree.travel, day: d, 7, 40, minutes: 20))
+            log.append(Fx.told("Gaming", CategoryTree.free, day: d, 16, 0, minutes: 60))
         }
         XCTAssertEqual(q.ranked(entries: log, now: Fx.mon(21, 15), calendar: cal).row.first?.title, "Shower")
         XCTAssertEqual(q.ranked(entries: log, now: Fx.mon(7, 30), calendar: cal).row.first?.title, "Walk")
@@ -46,8 +41,8 @@ final class QuickStartTests: XCTestCase {
         let q = buttons([("Volleyball", CategoryTree.extracurricular), ("Homework", CategoryTree.studying)])
         var log: [Entry] = []
         for d in -8 ..< 0 {
-            log.append(told("Volleyball", CategoryTree.extracurricular, day: d, 16, place: gym))
-            log.append(told("Homework", CategoryTree.studying, day: d, 16, 15, place: library))
+            log.append(Fx.told("Volleyball", CategoryTree.extracurricular, day: d, 16, place: gym))
+            log.append(Fx.told("Homework", CategoryTree.studying, day: d, 16, 15, place: library))
         }
         XCTAssertEqual(q.ranked(entries: log, now: Fx.mon(16), place: gym, calendar: cal).row.first?.title, "Volleyball")
         XCTAssertEqual(q.ranked(entries: log, now: Fx.mon(16), place: library, calendar: cal).row.first?.title, "Homework")
@@ -56,7 +51,7 @@ final class QuickStartTests: XCTestCase {
     func testUnusedFor21DaysGoesToMore() {
         var q = buttons([("Piano", CategoryTree.extracurricular)], at: Fx.mon(0, plusDays: -40))
         q.noteStart(Entry(title: "Shower", start: Fx.mon(9), end: nil, category: "essentials.shower", source: .you), at: Fx.mon(9))
-        let log = [told("Piano", CategoryTree.extracurricular, day: -25, 17), told("Shower", "essentials.shower", day: -1, 21)]
+        let log = [Fx.told("Piano", CategoryTree.extracurricular, day: -25, 17), Fx.told("Shower", "essentials.shower", day: -1, 21)]
         let r = q.ranked(entries: log, now: Fx.mon(17), calendar: cal)
         XCTAssertEqual(r.row.map(\.title), ["Shower"])
         XCTAssertEqual(r.more.map(\.title), ["Piano"])
@@ -75,13 +70,13 @@ final class QuickStartTests: XCTestCase {
 
     func testHabitsFromFourOfSevenDaysGetAPlannedSlot() {
         var log = Fx.timetable
-        for d in [-6, -5, -3, -2, -1] { log.append(told("Shower", CategoryTree.extracurricular, day: d, 21, 20 + d * -2, minutes: 15)) }
-        log.append(told("Gaming", CategoryTree.free, day: -6, 16))
-        log.append(told("Gaming", CategoryTree.free, day: -4, 20))
-        log.append(told("Gaming", CategoryTree.free, day: -2, 12))
-        log.append(told("Gaming", CategoryTree.free, day: -1, 17))
-        for d in [-6, -5, -3, -2, -1] { log.append(told("TikTok", CategoryTree.scrolling, day: d, 22, 0)) }
-        for d in [-6, -5, -3, -2, -1] { log.append(told("Hanging out", CategoryTree.free, day: d, 16, 0)) }
+        for d in [-6, -5, -3, -2, -1] { log.append(Fx.told("Shower", CategoryTree.extracurricular, day: d, 21, 20 + d * -2, minutes: 15)) }
+        log.append(Fx.told("Gaming", CategoryTree.free, day: -6, 16))
+        log.append(Fx.told("Gaming", CategoryTree.free, day: -4, 20))
+        log.append(Fx.told("Gaming", CategoryTree.free, day: -2, 12))
+        log.append(Fx.told("Gaming", CategoryTree.free, day: -1, 17))
+        for d in [-6, -5, -3, -2, -1] { log.append(Fx.told("TikTok", CategoryTree.scrolling, day: d, 22, 0)) }
+        for d in [-6, -5, -3, -2, -1] { log.append(Fx.told("Hanging out", CategoryTree.free, day: d, 16, 0)) }
         let habits = Habits.detect(log, tree: CategoryTree(), now: Fx.mon(12), calendar: cal)
         XCTAssertEqual(habits.map(\.title), ["Shower"], "gaming is too scattered; v1.7.6: free time and scrolling aren't planned")
         XCTAssertEqual(habits[0].minutes, 15)
@@ -126,12 +121,12 @@ final class QuickStartTests: XCTestCase {
             let school = (2...6).contains(weekday)
             // School days: commute at 7:45, homework at 16:30; weekends: gaming at 16:30. One odd day of reading at 16:40.
             if school {
-                log.append(told("Commute", CategoryTree.travel, day: d, 7, 45))
-                log.append(told("Homework", CategoryTree.studying, day: d, 16, 30, minutes: 60))
+                log.append(Fx.told("Commute", CategoryTree.travel, day: d, 7, 45))
+                log.append(Fx.told("Homework", CategoryTree.studying, day: d, 16, 30, minutes: 60))
             } else {
-                log.append(told("Gaming", CategoryTree.free, day: d, 16, 20, minutes: 90))
+                log.append(Fx.told("Gaming", CategoryTree.free, day: d, 16, 20, minutes: 90))
             }
-            if d == -2 { log.append(told("Reading", CategoryTree.studying, day: d, 16, 40)) }
+            if d == -2 { log.append(Fx.told("Reading", CategoryTree.studying, day: d, 16, 40)) }
         }
         let monday = q.ranked(entries: log, now: Fx.mon(16, 25), calendar: cal)
         XCTAssertEqual(monday.row.first?.title, "Studying", "Homework is Studying's alias")
@@ -148,8 +143,8 @@ final class QuickStartTests: XCTestCase {
     func testRecentDaysOutweighOldOnes() {
         let q = buttons([("Piano", CategoryTree.extracurricular), ("Guitar", CategoryTree.extracurricular)], at: Fx.mon(0, plusDays: -80))
         var log: [Entry] = []
-        for d in -70 ..< -50 { log.append(told("Piano", CategoryTree.extracurricular, day: d, 17)) }
-        for d in -10 ..< -1 where d % 2 == 0 { log.append(told("Guitar", CategoryTree.extracurricular, day: d, 17)) }
+        for d in -70 ..< -50 { log.append(Fx.told("Piano", CategoryTree.extracurricular, day: d, 17)) }
+        for d in -10 ..< -1 where d % 2 == 0 { log.append(Fx.told("Guitar", CategoryTree.extracurricular, day: d, 17)) }
         XCTAssertEqual(q.ranked(entries: log, now: Fx.mon(17), calendar: cal).row.first?.title, "Guitar")
     }
 
@@ -159,7 +154,7 @@ final class QuickStartTests: XCTestCase {
         let shower = q.button(for: "Shower")!
         q.pin(shower.id, at: 0)
         var log: [Entry] = []
-        for d in -10 ..< 0 { log.append(told("Homework", CategoryTree.studying, day: d, 16, 30)) }
+        for d in -10 ..< 0 { log.append(Fx.told("Homework", CategoryTree.studying, day: d, 16, 30)) }
         let r = q.ranked(entries: log, now: Fx.mon(16, 30), calendar: cal)
         XCTAssertEqual(r.row.first?.title, "Shower")
         XCTAssertEqual(r.row[1].title, "Studying")
@@ -173,8 +168,8 @@ final class QuickStartTests: XCTestCase {
         st.quickStarts.noteStart(Entry(title: "Lunch", start: Fx.mon(12, plusDays: -3), end: nil, category: CategoryTree.meals, source: .you),
                                  at: Fx.mon(12, plusDays: -3))
         for d in -5 ..< 0 {
-            st.entries.append(told("Bus home", CategoryTree.travel, day: d, 15, 10))
-            st.entries.append(told("Lunch", CategoryTree.meals, day: d, 12))
+            st.entries.append(Fx.told("Bus home", CategoryTree.travel, day: d, 15, 10))
+            st.entries.append(Fx.told("Lunch", CategoryTree.meals, day: d, 12))
         }
         let practice = st.quickStarts.button(for: "Practice")!
         st.quickStarts.rename(practice.id, to: "Piano")
@@ -247,6 +242,17 @@ final class QuickStartTests: XCTestCase {
         XCTAssertEqual(added.map(\.title), ["Math study"])
         XCTAssertEqual(tree.pathText(added[0].category), "Work › Studying › Math")
         XCTAssertTrue(q.seedSubjects(tree: &tree, at: Fx.mon(0)).isEmpty, "once")
+    }
+
+    func testAButtonNamedForAFinishedTaskIsHidden() {
+        var q = QuickStarts()
+        q.buttons = [QuickStart(title: "Reading frankenstein", category: CategoryTree.studying, createdAt: Fx.mon(0)),
+                     QuickStart(title: "Gaming", category: CategoryTree.free, createdAt: Fx.mon(0))]
+        var t = WorkItem(title: "Read Frankenstein", kind: .reading, due: Fx.mon(23))
+        XCTAssertEqual(q.hideFinishedTaskButtons(items: [t]), 0, "still open")
+        t.state = .done
+        XCTAssertEqual(q.hideFinishedTaskButtons(items: [t]), 1)
+        XCTAssertEqual(q.live.map(\.title), ["Gaming"])
     }
 }
 

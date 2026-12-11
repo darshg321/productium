@@ -120,7 +120,7 @@ enum World {
         Days.on(at(day, 12), s.entries, now: now, book: s.dayRules, calendar: cal).filter { cal.isDate($0.start, inSameDayAs: at(day, 12)) }
     }
 
-    static func hm(_ d: Date) -> String { DateFormatter.local("H:mm", cal).string(from: d) }
+    static func hm(_ d: Date) -> String { TimeText.clock(d, cal) }
 }
 
 /// Small helpers so checks read like the expectation.
@@ -365,7 +365,7 @@ enum V12 {
                 reference: [[BoxOp(.entry, .skip, ref: nil)]],
                 check: { s in
                     var e = Expect()
-                    let day = TimeLog.past(s.entries, in: Days.dayInterval(W.at(18, 12), W.cal), now: W.at(18, 23, 59), calendar: W.cal)
+                    let day = TimeLog.past(.init(entries: s.entries, book: DayRuleBook(), homeArrivals: []), in: Days.dayInterval(W.at(18, 12), W.cal), now: W.at(18, 23, 59), calendar: W.cal)
                     e.that(!day.contains { $0.entry?.title.lowercased().contains("valorant") == true }, "no Valorant in today's log")
                     e.that(day.contains { $0.entry?.taskId == W.brag && $0.minutes == 117 }, "the brag sheet 21:59–23:56 is untouched")
                     return e.fails

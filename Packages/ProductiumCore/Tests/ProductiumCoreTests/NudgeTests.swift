@@ -228,6 +228,19 @@ final class NudgeTests: XCTestCase {
         let again = merged.merging(measured: [ScreenDay(day: Fx.mon(0, plusDays: 1), distractingMinutes: 35, source: "shortcuts")], calendar: cal)
         XCTAssertEqual(again.map(\.distractingMinutes), [120, 35])
     }
+
+    func testSleepOutranksLeavingAndTheLiveActivityTakesStarts() {
+        let cal = Fx.cal
+        func n(_ id: String, _ k: NudgeKind, _ h: Int) -> PlannedNudge { PlannedNudge(id: id, kind: k, at: Fx.mon(h), title: id, body: "") }
+        let xs = [n("wind", .windDown, 22), n("bed", .bedtime, 23), n("sleep", .sleepConfirm, 10), n("leave10", .leaveSoon, 8),
+                  n("go", .leaveNow, 9), n("s1", .start, 16), n("s2", .start, 18)]
+        let (kept, _) = NudgePlanner.capped(xs, cap: 4, calendar: cal)
+        XCTAssertEqual(Set(kept.map(\.id)), ["wind", "bed", "sleep", "go"])
+        let (la, _) = NudgePlanner.capped(xs, cap: 5, liveActivity: true, calendar: cal)
+        XCTAssertFalse(la.contains { $0.kind == .start })
+        let (ending, _) = NudgePlanner.capped(xs, cap: 5, liveActivity: true, liveUntil: Fx.mon(17), calendar: cal)
+        XCTAssertEqual(ending.filter { $0.kind == .start }.map(\.id), ["s2"], "after the Live Activity ends, starts are sent")
+    }
 }
 
 final class TaskBoardTests: XCTestCase {
@@ -401,10 +414,6 @@ final class TrackPromptTests: XCTestCase {
                     loadFactor: 1, wakePlans: [wake])
     }
 
-    func told(_ t: String, _ a: Date, _ b: Date?) -> Entry {
-        Entry(title: t, start: a, end: b, category: CategoryTree.free, source: .you, createdAt: b ?? a)
-    }
-
     func x(_ now: Date, _ entries: [Entry], log: PromptLog = PromptLog()) -> TrackPromptInput {
         TrackPromptInput(now: now, calendar: cal, entries: Fx.timetable.filter { $0.title == "School" } + entries, plan: plan(), log: log,
                          buttons: ["Shower", "Gaming", "Homework", "Walk"])
@@ -425,14 +434,14 @@ final class TrackPromptTests: XCTestCase {
         XCTAssertEqual(TrackPrompts.plan(x(Fx.mon(13), [])).filter { $0.id.hasPrefix("track.live") }.map(\.at),
                        [Fx.mon(15, 12), Fx.mon(15, 42)])
         // Gaming 18:00–18:40, then the planned essay at 19:00 and wind-down: nothing to ask at 19:05 (study) or 21:40.
-        let p = TrackPrompts.plan(x(Fx.mon(18, 50), [told("Gaming", Fx.mon(18), Fx.mon(18, 40))]))
+        let p = TrackPrompts.plan(x(Fx.mon(18, 50), [Fx.told("Gaming", Fx.mon(18), Fx.mon(18, 40))]))
         XCTAssertTrue(p.filter { $0.id.hasPrefix("track.live") }.allSatisfy { !(Fx.mon(19)..<Fx.mon(19, 45)).contains($0.at) })
-        let late = TrackPrompts.plan(x(Fx.mon(21, 20), [told("TV", Fx.mon(20), Fx.mon(21, 30))]))
+        let late = TrackPrompts.plan(x(Fx.mon(21, 20), [Fx.told("TV", Fx.mon(20), Fx.mon(21, 30))]))
         XCTAssertTrue(late.filter { $0.id.hasPrefix("track.live") }.isEmpty, "wind-down and sleep are quiet")
     }
 
     func testRunningEntryMeansNoPromptAndStartingCancels() {
-        let p = TrackPrompts.plan(x(Fx.mon(16), [told("Gaming", Fx.mon(15, 30), nil)]))
+        let p = TrackPrompts.plan(x(Fx.mon(16), [Fx.told("Gaming", Fx.mon(15, 30), nil)]))
         XCTAssertTrue(p.filter { $0.id.hasPrefix("track.live") }.isEmpty)
     }
 
@@ -447,7 +456,7 @@ final class TrackPromptTests: XCTestCase {
     }
 
     func testPastStretchIsAskedOnceInThePastTense() {
-        let es = [told("Homework", Fx.mon(16, 30), Fx.mon(17, 30))]
+        let es = [Fx.told("Homework", Fx.mon(16, 30), Fx.mon(17, 30))]
         let p = TrackPrompts.plan(x(Fx.mon(17, 40), es))
         let past = p.first { $0.id == "track.past" }
         XCTAssertEqual(past?.title, "Nothing logged 15:00–16:30")

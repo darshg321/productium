@@ -27,7 +27,7 @@ enum BackupService {
 
     /// Without a picked folder the backups go to Files → On My iPhone → Productium → Backups. That survives a bad
     /// update or a broken state, but not deleting the app; a folder in iCloud Drive survives that too.
-    static let defaultFolderName = "Backups"
+    nonisolated static let defaultFolderName = "Backups"
     static var defaultFolder: URL {
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(defaultFolderName, isDirectory: true)
@@ -88,69 +88,5 @@ enum BackupService {
             if let data, let b = try? ExportBundle.read(data) { return b }
         }
         return nil
-    }
-}
-
-extension AppModel {
-    /// H1: twice a day (background refresh, and on launch if the last is over 12 h old); v1.6.1: also to the server.
-    func backupIfDue(force: Bool = false) async {
-        // v1.6 G2: one write at a time; taps while it writes are the same backup.
-        guard !backingUp, state.onboarded else { return }
-        let now = Date()
-        let localDue = force || BackupFiles.isDue(last: state.backup.lastWrite, now: now)
-        let serverDue = ClaudeClient.shared.serverConfigured
-            && (force || (BackupFiles.isDue(last: ServerBackup.lastAt, now: now)
-                          && now.timeIntervalSince(ServerBackup.lastTry ?? .distantPast) > 3600))
-        guard localDue || serverDue else { return }
-        backingUp = true
-        defer { backingUp = false }
-        let data: Data
-        do {
-            data = try await backupData()
-        } catch {
-            recordBackupError(error)
-            save()
-            return
-        }
-        if localDue {
-            do {
-                let name = try BackupService.write(data, now: Date(), calendar: cal)
-                lastBackupBytes = data.count
-                state.backup.lastWrite = Date()
-                state.backup.lastFile = name
-                state.backup.lastError = nil
-                log(.storage, "backup_written", ["file": name, "bytes": "\(data.count)"])
-            } catch {
-                recordBackupError(error)
-            }
-        }
-        if serverDue { await uploadServerBackup(data) }
-        save()
-    }
-
-    private func recordBackupError(_ error: Error) {
-        state.backup.lastError = error.localizedDescription
-        state.backup.lastErrorAt = Date()
-        log(.storage, "backup_failed", level: .error, ["error": "\(error)"])
-    }
-
-    /// Settings → Backup and onboarding: the folder the daily file goes to.
-    func chooseBackupFolder(_ url: URL) {
-        do {
-            state.backup.folderName = try BackupService.choose(url)
-            state.backup.lastError = nil
-            log(.storage, "backup_folder", ["name": state.backup.folderName ?? ""])
-            Task { await backupIfDue(force: true) }
-        } catch {
-            state.backup.lastError = error.localizedDescription
-            state.backup.lastErrorAt = Date()
-        }
-        save()
-    }
-
-    /// H2: a fresh install that can still reach the old backup folder.
-    func backupToOffer() -> RestorePreview? {
-        guard !state.onboarded, BackupService.hasFolder, let b = BackupService.newest() else { return nil }
-        return RestorePreview(exportedAt: b.exportedAt, summary: BackupFiles.offer(b, now: Date(), calendar: cal), bundle: b)
     }
 }

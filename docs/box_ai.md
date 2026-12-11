@@ -2,27 +2,36 @@
 
 Language in, ops out; all scheduling stays deterministic code.
 
-## 4. The box (Part 0, O6–O8)
+## 4. The box
+
+`Box.swift` (prompt, context, schema), `BoxOps.swift` (`BoxOp`, `BoxApplier`, risk) with one `box_ops_*.swift` file per
+noun, `BoxSideOps.swift` (settings, screens), `refs.swift` (`Ref`); App `box_actions.swift`. Replies are read by
+`AIResponse` (`ai_response.swift`): the tool's input, else JSON repaired from the text (`StructuredRepair`,
+`LooseJSON`); `ModelText` cleans text the user sees.
 
 - `AppModel.submit` saves each message (including screenshots) to the outbox before sending it to Claude. Offline
   messages can be retried from the Inbox and retry on launch and refresh; duplicate failed sends reuse the item.
   Subscription limits defer sending until reset. Start buttons still work offline. `BoxReceipt.honest` reports failed
   and partial changes. A correction can set `revise_previous`: undo the preceding turn, then apply the replacement ops.
-- Sonnet: `BoxPrompt.system()` (fixed, < 6,900 characters, cached), `BoxContext.make` (Settings, About Me, the
+- Sonnet: `BoxPrompt.system()` (fixed so the server's cache holds; `BoxTests` caps its size), `BoxContext.make` (Settings, About Me, the
   running entry, the series, yesterday … +7 days with refs and flags, open tasks, track record, goals, places, rules,
-  the category tree and recent streak days with untracked minutes), forced tool `BoxSchema.result` (`ops`, `reply`, `gap`, `queries`, `facts`), lenient
+  the category tree and recent days with untracked minutes), forced tool `BoxSchema.result` (`ops`, `reply`, `gap`, `queries`, `facts`), lenient
   `BoxResult.read`. Later turns send a context delta (`ConversationPolicy`).
 - Ops include `quick_start.add`, `category.move` (also files same-title logs), `schedule.tidy`, and subtasks on
   `task.add` / `task.change`. The box can change `assumeRoutines` or `planSleep` after approval. Cancelling a task
   session in its first minute leaves the task open. Refs `e…`, `e…@day`, `t…`, `u…`, `g…`, `p…`, category ids. Editing a planned block
-  makes it yours; one in the future is still a planned session (`DayEntry.isPlannedSession`) until it's tracked. v1.6:
+  makes it yours; one in the future is still a planned session (`DayEntry.isPlannedSession`) until it's tracked.
   `entry.start` named like an open task starts the task (`TaskMatch`: stems, typos); `task.add` that repeats an open
-  task due the same day is added to it (`TaskMatch.twin`, "Added to Data Test"; v1.7.3: not when under 2/3 of the words
+  task due the same day is added to it (`TaskMatch.twin`, "Added to Data Test"; not when under 2/3 of the words
   match and each title has a word the other lacks, "ASIC reel" ≠ "Film Icey reel"); task work is filed under Work ›
   Studying › subject (`CategoryTree.studyNode`); "dinner" is a setting (routines.dinnerTime). Manual task entry
   keeps an exact title/due-day check; inferred tasks use `TaskMatch.twin`. `BoxApplier.risk` holds (never refuses) removing a whole series, ≥1 h of your own logged time, or
   a new alarm: one Approve / Decline (`AppState.approvals`). Receipts are day by day; Undo restores the snapshot.
-- Queries (F): `TimeQuery` run on the phone; `{q1.total}` etc. filled by code; `ChartCard`; Pin to Review re-runs live.
+- Queries: `TimeQuery` run on the phone; `{q1.total}` etc. filled by code from `QueryResult` (raw minutes kept, so
+  `avgPerDay` divides once); `ChartCard` draws one.
+- `task.add` subtasks are steps (`WorkItem.step(of:…)`): each takes the parent's topics and Not Before and follows the
+  one before it (`prerequisiteStep`). `task.remove` on a parent removes its steps too (`removeTask`; Undo brings them
+  back). A date-only `due` is the end of that day (`Days.endOfDay`).
 - Evals (`scripts/inbox-eval/run.sh`): `--v12` real prompts + everyday, A1–A3, nouns, warnings, K1
   actions and exceptions; filter `v177` for the new short messages and corrections. `--v12-reference` checks
   the reference ops offline; `--v12-nothing` checks that doing nothing fails. Also: `--v12q` 6 query cases; `--taxonomy`; `--insight`.
@@ -37,8 +46,8 @@ Language in, ops out; all scheduling stays deterministic code.
   line) is applied at once and logged with reason, evidence, from → to and model. Settings → What Productium Thinks
   → Changes lists them with **Revert**, **Never Change This** (pin) and **Allow** (undo a pin). Safety is in code:
   Registry ranges and max steps, ≤1 change per target per 7 days, ≤3 per run, never sleep need/floor/trade-offs,
-  never `(you)` lines or student-written data, no retry for 30 days after a revert. v1.0 `proposals` migrate
-  (approved → applied, rejected → declined).
+  never `(you)` lines or student-written data, no retry for 30 days after a revert; pins and reverts are per target
+  (each belief group is its own).
 - `Avoidance`: `WorkItem.deferralLog` events (snoozed, cantToday, skipped, neverStarted, dueMoved with the
   student's words); "Put off 3×" on rows and in the box context.
 - `BehaviourPolicy` (Tier 2 values): maxBlockMinutes, capacityMultiplier, freeTimeMultiplier,
@@ -47,18 +56,19 @@ Language in, ops out; all scheduling stays deterministic code.
 ## 9. AI routing, cost, server
 
 - Server: claude-server on the Raspberry Pi (separate, general-purpose repo `../claude-server`), reached through the
-  Productium server at `https://productium.darsh.app` (§9a; `ClaudeClient.defaultURL`, `ProductiumServer`). It's the
-  only address (v1.6.1): Settings → Claude and onboarding ask only for the API key. Anthropic-compatible `/v1/messages` with images, `output_config.effort`,
+  Productium server at `https://productium.darsh.app` (docs/server.md; `ClaudeClient.defaultURL`, `ProductiumServer`). It's the
+  only address: Settings → Claude and onboarding ask only for the API key. Anthropic-compatible `/v1/messages` with images, `output_config.effort`,
   `cache_control ttl 1h`, `/v1/subscription`, `/v1/usage` (with the key's token limits, shown in Settings → AI Usage).
   `ClaudeClient` (App) sends, retries once, logs every call (`AICall`) to `AICallLog` (kept in full).
-- The category tidy-up (`TaxonomyPass`, v1.5): at most every 4 hours (foreground or background refresh) when 3+
+- The category tidy-up (`TaxonomyPass`): at most every 4 hours (foreground or background refresh) when 3+
   things you logged went into Other or new / thin leaves, else weekly; ops merge / rename / move / create and `file`
   (a title in Other → an existing node, its entries move and `CategoryRules` learns it). Splits only where you'd
-  compare (study per subject); ways of getting somewhere are one Travel. Its runs are revertible.
+  compare (study per subject); ways of getting somewhere are one Travel. At most `TaxonomyPass.maxOps` ops a run (the
+  prompt says the same). Only the newest run can be reverted.
 - `AIFeature.route`: box, project steps (breakdown), the weekly note / insight pass and the category tidy-up → Sonnet /
   low effort. Only output tokens count toward the daily budget (`UsageLedger`, default 10k); over budget, background
   AI waits (the box always works). Screenshots ≤1280 px.
-- v1.7.4 Hack Club AI: Settings → AI Usage → Provider picks the Productium server or Hack Club AI
+- Hack Club AI: Settings → AI Usage → Provider picks the Productium server or Hack Club AI
   (`AIProvider`, standard defaults `ai.provider`; its key in the Keychain as `hackclub.key`, checked against
   `/proxy/v1/stats`). Requests are built as Anthropic Messages and translated by `HackClubAI.body` to
   `/proxy/v1/chat/completions` (system with `cache_control`, images as data URLs, tool use ↔ `tool_calls` / `tool`

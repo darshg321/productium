@@ -4,56 +4,70 @@ Views only render and call `AppModel`; logic is in core.
 
 ## 11. UI structure (iOS design language, no custom chrome)
 
-Four tabs: Today · Schedule · Tasks · Review; Settings is behind Review's gear. The AI usage meter is top right.
-- **Today** (`HomeView.swift`), top to bottom: what Claude is doing in the background, the running entry (or a paused
-  session) as one row above the Box, the Box (compose field and thread: receipts, Approve / Decline, Undo, charts),
-  alerts (Heads Up, Past Due), approvals and the question card; then "How far along?" after you stop unfinished task
-  work (`ProgressAskCard`), Next (`NextCard`, `.id("upnext")`: one recommended task with its reason and up to two
-  alternates), Start / Switch To (`StartList`, `"grid"`), mood, and Catch Up (`"gaps"`: untracked stretches and "Did
-  these happen?"). Toolbar: Whiteboard (full screen) and Group. Tap the running timer to change when it started
-  (`StartTimeSheet`); long press a start button for "5 · 10 · 15 · 30 min ago · Pick a Time".
-- **Schedule** (`WeekView.swift`): week strip + the day on an hour grid: Planned (left: the plan, series and calendar,
-  overlaps in lanes) and What happened (right: every `TimeLog.past` slice). Past = tinted, assumed = paler, planned =
-  dashed, untracked = dashed gray (tap to fill in), red now line. Swipe for days, pinch to zoom (`schedule.zoom`).
-  Tap a block for the entry sheet; long press: It Happened / Everything Until Here / Start / Edit / Didn't Happen.
-- **Tasks:** smart list with Add Task (`TaskEditor`) and Edit; swipes Done / Start / Clear (asks why) / Delete; a task
-  sheet (first step, steps, the track-record warning) with Start / Done / Clear / Delete. The Box adds tasks too.
+Four tabs (`RootView`): Today · Schedule · Tasks · Review; Settings is behind Review's gear. Day titles say Today,
+Tomorrow or Yesterday, else the date; clock and duration text come from core (`TimeText`: "9:05"; `minutesLabel(m, .long)`:
+"1 hr 30 min").
+- **Today** (`today_view.swift`, cards in `today_cards.swift` and `today_next.swift`), top to bottom: the date line
+  with what Claude is doing in the background (`AppModel.aiWorking`), the running entry (or a paused session) as one
+  row, the Box (compose field and thread: receipts, Approve / Decline, Undo, charts), the alert card (`AlertCard`, one
+  at a time: setup problems with Fix · Not Now, Refresh Needed in the 2 days before the build's signature expires,
+  then Heads Up deadline decisions, `FitDecisionView`), approvals and inference questions; then "How far along?" after
+  you stop unfinished task work (`ProgressAskCard`), Next (`NextCard`, `"upnext"`: one recommended task with its
+  reason and up to two alternates; Not Now hides one for the day), Start / Switch To (`StartList`, `"grid"`), mood
+  (`MoodButtons`), and Catch Up (`CatchUpCard`, `"gaps"`: untracked stretches and "Did these happen?"). Toolbar:
+  Whiteboard (full screen) and Group. Tap the running timer to change when it started (`StartTimeSheet`); long press a
+  start button for "5 · 10 · 15 · 30 min ago · Pick a Time".
+- **Schedule** (`schedule_view.swift`, the grid in `day_grid.swift`): week strip + the day on an hour grid: Planned
+  (left: the plan, series and calendar, overlaps in lanes) and What happened (right: every `TimeLog.past` slice).
+  Past = tinted, assumed = paler, planned = dashed, untracked = dashed gray (tap to fill in), red now line. Swipe for
+  days, pinch to zoom (`schedule.zoom`), drag an upcoming task session's handles in five-minute steps. Tap a block for
+  the entry sheet; long press: It Happened / Everything Until Here / Start / Edit / Didn't Happen.
+- **Tasks** (`TasksView.swift`): the Past Due card (Tomorrow · Done · Drop), a smart list with Add Task (`TaskEditor`,
+  `task_editor.swift`) and Edit; swipes Done / Start / Clear (asks why, `ClearSheet`) / Delete; a task sheet
+  (`TaskDetailView`: first step, steps, the track-record warning) with Start / Done / Clear / Delete. Toolbar:
+  Whiteboard; Review Whiteboard Selections when the board sent some. The Box adds tasks too.
 - **Review** (`ReviewView.swift`): the week's finding, what changed and one optional experiment (`WeekReviewCard`,
-  `"week"`), the Weekly Note (`"note"`: the insight pass's headline, wins, suggestions, patterns, and alarm proposals to
-  Allow), Progress (`"progress"`: finished tasks and steps toward milestones, `SkillsProgressView`), Over Time (`"time"`:
-  Day / Week / Month and Where Your Time Went with how it's known; tap a category for its entries, `DrillSheet`), Goals
-  (`"goals"`), Mood (`"mood"`), Partner (`"group"`). There are no rings, scores, streaks, levels or recap on Review.
-- **Entry sheet (C4 / O11):** title, times, category picker (+ New), topics, note, place; Yes / No for assumed time;
-  delete; "also move similar".
-- **Settings (K4):** Claude · Past Prompts · AI Usage | Sleep · Screen Time · Notifications (every prompt kind with its
-  severity, Alarms Allowed, how much to interrupt, your alarms) | Goals · Categories · Celebrations | Connections ·
-  Shortcuts · Places (where the week went, named places) · What Productium Thinks (Changes with evidence and Revert,
-  tidy-ups, routines) · About You | Backup & Restore (the daily folder, export, restore, feedback) · Keeping It
-  Installed. There's no Debug screen: the telemetry and diagnostics are in every export.
-  There's no Privacy screen.
-- Colour is never the only cue: each category has a symbol and a word; each ring has its word and number; forecast /
-  planned time is faint.
+  `"week"`), the Weekly Note (`WeeklyNoteCard`, `"note"`: the insight pass's headline, wins, suggestions and patterns, and alarm proposals to
+  Allow), Progress
+  (`"progress"`: finished tasks and steps toward milestones, `SkillsProgressView`), Over Time (`"time"`: Day / Week /
+  Month and Where Your Time Went with how it's known; tap a category for its entries, `DrillSheet`), Goals (`"goals"`,
+  each over its calendar week or month), Mood (`"mood"`), Partner (`"group"`). There are no rings, scores, streaks, levels or
+  recap on Review.
+- **Entry sheet** (`EntrySheet.swift`): title, times, category picker (+ New), topics, note, place; Yes / No for
+  assumed time; delete; "also move similar".
+- **Settings** (`settings_root.swift`, one `settings_*.swift` file per screen): Claude (tokens or dollars used today;
+  provider, key, AI usage) · Past Prompts | Sleep · Screen Time · Notifications (every prompt kind with its severity,
+  Alarms Allowed, how much to interrupt, your alarms) | Goals · Categories · Activities (look-alike names to merge) ·
+  Celebrations | Connections · Shortcuts & Automations · Places (where the week or month went by calendar week /
+  month, named places) · What Productium Thinks (Changes with evidence and Revert, tidy-ups, routines) · About You |
+  Backup & Restore (server recovery, the export folder, export, restore, feedback) · Keeping It Installed. The AI usage
+  meter is in Settings' toolbar. There's no Debug or Privacy screen: telemetry and diagnostics are in every export.
+- **Whiteboard** (`whiteboard_view.swift`, full screen from Today or Tasks): the server's Excalidraw page in a web
+  view, one synced canvas per device key; a browser pairs with a one-use code from the phone. Selections sent from
+  the board become task approvals (`TaskApproval.save`) the phone reviews; receipts go back to the board. Server side:
+  docs/server.md.
+- **Group** (`group_view.swift`, from Today's toolbar or Review → Partner): below.
+- Colour is never the only cue: each category has a symbol and a word; planned time is faint.
 
-## 11b. Follow-through, good hours and the leaderboard
+## 11b. Follow-through, good hours and the group
 
 - `AdherenceLearner` (in `Personalization.swift`) reads each finished day once (`LearnedModel.learnedThrough`): every
   planned work session in `planHistory` against the time logged on its task that day (handed out to the task's
   sessions in order, so a different order isn't a miss) → done (≥80%) / partial / skipped → `adherence`, `focusMinutes`.
   The hour learns from how much happened in the session's window (30 min early to 2 h late, `onTimeScore`); work at
   hours nothing was planned for adds success to those hours (`recordWork`). `goodHours()` feeds the planner's
-  energy curve, the weekly note's context ("Most reliable hours", adherence) and Review → How You Work.
-- Leaderboard: `Leaderboard.swift` (payload, ranking, invite links) and productium-server's `board.py` (§9a, the same
-  API the Cloudflare Worker had before 1.6.1; groups and invites that name the Worker are read as the server,
-  `ProductiumServer.current`). A group is a random id carried by the invite link
-  (`productium://join?s=&g=&n=`); each member writes only their own row (random key, SHA-256 stored); rows expire
-  after 60 days. Shared: a display name and, per day for 7 days, score, tracked %, work minutes, deadlines met /
-  missed, scrolling minutes, plus your usual (median score of the 4 weeks before). Measures: Score, vs Usual, Work,
-  Tracked, Least Scrolling. Posts when changed, at most every 15 min, with a daily keepalive.
-- Group (from Today’s toolbar): membership automatically shares today's rings, current and last activity, and resolved schedule
-  (titles, categories and times). Calendar and sensor titles are reduced to category names. No raw entries, places,
-  notes or task metadata. This snapshot uses a separate, member-authenticated endpoint, expires at the member's
-  local midnight, and is deleted on leave. Writes are rate-limited to one every 30 s per member. v1.7.3: it also
-  carries the day's Planned column (`GroupActivity.planned`, `DayEntry.showsAsPlanned`), and a member's day is drawn
-  like Schedule (Planned | What happened, `GroupDayGrid`). v1.7.6: the server also keeps each member's last post of
-  each day for 14 days (`group_activity_days`; `GET …/activity?at=<epoch>` returns each member's day containing it),
-  and the Group view swipes back through them.
+  energy curve and the weekly note's context ("Most reliable hours", adherence).
+- Groups: `Leaderboard.swift` (posts, invite links), `group_activity.swift` (`GroupActivity`, `GroupPick`,
+  `GroupQuest`) and productium-server's `board.py`. A group is a random id carried by the invite link
+  (`productium://join?s=&g=&n=`; groups that name the retired Worker are read as the server,
+  `ProductiumServer.current`); each member writes only their own row (random key, SHA-256 stored); rows expire after
+  `Board.TTL`. Each member posts a display name and, per day for 7 days, the day's score parts (`BoardDay`) and their
+  usual score, when changed, at most every 15 min, with a daily keepalive; nothing is ranked.
+- The Group view shows each member's day like Schedule (Planned | What happened, `GroupDayGrid`), what's running and
+  their pick: once a day a member picks a task for another (`GroupPickSheet`; the first pick stands), it shows on that
+  member's Today with whether it fits, and finished picks fill the group's weekly quest ("N of M picked tasks done").
+  Membership shares today's resolved schedule (titles, categories and times; calendar and sensor titles reduced to
+  category names), current and last activity, and the day's Planned column. No raw entries, places, notes or task
+  metadata. The snapshot uses a member-authenticated endpoint, expires at the member's local midnight, and is deleted
+  on leave; writes are rate-limited to one every 30 s per member. The server keeps each member's last post of each day
+  for `Board.HISTORY_DAYS` (`GET …/activity?at=<epoch>`), and the Group view swipes back through them.

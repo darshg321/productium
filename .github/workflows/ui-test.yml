@@ -16,23 +16,16 @@ on:
         description: The app's time zone
         default: America/Toronto
 
-env:
-  BUNDLE_PREFIX: ${{ vars.BUNDLE_PREFIX || 'com.example' }}
-  APP_ID: ${{ format('{0}.productium.dev', vars.BUNDLE_PREFIX || 'com.example') }}
-  APP_NAME: Productium Dev
-  APP_SCHEME: productium-dev
-  APP_ICON: AppIconDev
-
 jobs:
   simulator:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: maxim-lobanov/setup-xcode@v1
-        with: { xcode-version: latest-stable }
-      - run: command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
-      - run: xcodegen generate
+      - uses: ./.github/actions/app_setup
+        with:
+          dev: "true"
+          bundle-prefix: ${{ vars.BUNDLE_PREFIX }}
       - name: Pick and boot an iPhone simulator
         id: sim
         run: |

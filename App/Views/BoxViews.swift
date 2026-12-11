@@ -15,7 +15,7 @@ struct DumpBox: View {
     var body: some View {
         Card {
             CardHeader(title: "Inbox", symbol: "tray.and.arrow.down.fill", color: .blue, detail: phase)
-            // v1.6 G10: an old reply that never went out is yours to send or drop.
+            // An old reply that never went out is yours to send or drop.
             ForEach(model.state.outbox.pending(now: Date()), id: \.id) { item in
                 VStack(alignment: .leading, spacing: 4) {
                     let label = item.text.isEmpty ? "Screenshot" : item.text
@@ -25,7 +25,7 @@ struct DumpBox: View {
                         Button("Retry") { model.resendOutbox(item.id) }
                         Button("Delete", role: .destructive) { model.discardOutbox(item.id) }
                     }
-                    .font(.subheadline).buttonStyle(.borderless).disabled(model.busy.contains("dump"))
+                    .font(.subheadline).buttonStyle(.borderless).disabled(model.busy.contains(.dump))
                 }
             }
             TextField("What's due, what happened, what changed?", text: $text, axis: .vertical)
@@ -59,7 +59,7 @@ struct DumpBox: View {
                 }
                 .accessibilityLabel("Add screenshots")
                 Spacer()
-                if model.busy.contains("dump") {
+                if model.busy.contains(.dump) {
                     ProgressView()
                 } else {
                     Button(action: send) {
@@ -149,7 +149,7 @@ struct ThreadView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        // v1.8: only the latest receipt; past prompts and their details are in Settings → Past Prompts.
+        // Only the latest receipt; past prompts and their details are in Settings → Past Prompts.
         let turns = model.state.conversation.turns
         VStack(alignment: .leading, spacing: 12) {
             Divider()

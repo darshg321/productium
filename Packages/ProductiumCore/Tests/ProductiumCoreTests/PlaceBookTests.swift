@@ -90,34 +90,43 @@ final class PlaceBookTests: XCTestCase {
         t.points[2] = TracePoint(at: Fx.mon(15, 20), latitude: 44.9, longitude: -79.4, accuracy: -1)
         XCTAssertEqual(t.stays(since: Fx.mon(0)).count, 1)
     }
+
+    func testForegroundFixesMakeAStay() {
+        var t = LocationTrace()
+        let school = (43.58, -79.65), home = (43.556, -79.709)
+        for (h, m, at) in [(9, 0, school), (10, 20, school), (12, 35, school), (15, 10, home), (15, 12, home)] {
+            t.add(TracePoint(at: Fx.mon(h, m), latitude: at.0, longitude: at.1, accuracy: 30))
+        }
+        let stays = t.stays(since: Fx.mon(0))
+        XCTAssertEqual(stays.count, 1, "home for 2 minutes isn't a stay")
+        XCTAssertEqual(stays.first?.arrival, Fx.mon(9))
+        XCTAssertEqual(stays.first?.departure, Fx.mon(12, 35))
+    }
 }
 
-final class NeighborhoodTests: XCTestCase {
-    func testDoingBFirstOnlyChangesBsSessions() {
-        let a = WorkItem(title: "A", kind: .essay, due: Fx.mon(23, plusDays: 4), estimateMinutes: 240)
-        let b = WorkItem(title: "B", kind: .assignment, due: Fx.mon(23, plusDays: 3), estimateMinutes: 120)
-        let before = Planner.plan(Fx.input(now: Fx.mon(15, 30), items: [a, b]))
-        var input = Fx.input(now: Fx.mon(17), items: [a, b])
-        input.entries.append(Entry(title: "B", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.studying,
-                                   taskId: b.id, source: .you, createdAt: Fx.mon(17)))
-        input.previous = before.blocks.filter { $0.isStudy && $0.start >= input.now }
-        let after = Planner.plan(input)
-        func starts(_ p: Plan, _ id: UUID) -> [Date] { p.study(for: id).filter { $0.start >= input.now }.map(\.start) }
-        XCTAssertEqual(starts(after, a.id), starts(before, a.id))
-        XCTAssertEqual(after.minutes(for: b.id), 60)
-        XCTAssertTrue(Set(starts(after, b.id)).isSubset(of: starts(before, b.id)))
-        XCTAssertFalse(starts(after, b.id).contains(starts(before, b.id).min()!), "the nearest B session is the one freed")
-        XCTAssertLessThan(PlanChange.moved(from: before, to: after, now: input.now),
-                          PlanChange.moved(from: before, to: Planner.plan({ var i = input; i.previous = []; return i }()), now: input.now))
+final class PlaceMathTests: XCTestCase {
+    func testDistanceAndOneHomeLookup() {
+        XCTAssertEqual(PlaceTime.distance(49.25, -123.1, 49.25, -123.1), 0)
+        XCTAssertEqual(PlaceTime.distance(49.25, -123.1, 49.26, -123.1), 1112, accuracy: 2, "0.01° of latitude")
+        var book = PlaceBook()
+        let visits = [PlaceVisit(latitude: 49.25, longitude: -123.1, arrival: Fx.mon(19), departure: Fx.mon(23)),
+                      PlaceVisit(latitude: 49.30, longitude: -123.2, arrival: Fx.mon(10), departure: Fx.mon(12))]
+        book.cluster(visits, now: Fx.mon(23))
+        let pinned = SavedPlace(id: "home", name: "Home", latitude: 49.2501, longitude: -123.1)
+        let atPin = book.home(pinned)
+        XCTAssertEqual(atPin.map { PlaceTime.distance($0.latitude, $0.longitude, 49.25, -123.1) < 50 }, true)
+        XCTAssertNil(book.home(nil), "no pin and nothing named Home")
+        let other = book.place(for: visits[1])!.id
+        book.name(other, "Home")
+        XCTAssertEqual(book.home(nil)?.id, other)
+        var state = AppState()
+        state.places = [pinned]
+        XCTAssertEqual(state.savedHome, pinned)
     }
 
-    func testANewUrgentTaskIsntCrowdedOutByTheOldPlan() {
-        let a = WorkItem(title: "A", kind: .essay, due: Fx.mon(23, plusDays: 4), estimateMinutes: 600)
-        let before = Planner.plan(Fx.input(now: Fx.mon(15, 30), items: [a]))
-        let urgent = WorkItem(title: "Urgent", kind: .assignment, due: Fx.mon(22), estimateMinutes: 120, importance: 5)
-        var input = Fx.input(now: Fx.mon(15, 30), items: [a, urgent])
-        input.previous = before.blocks.filter(\.isStudy)
-        let fresh = Planner.plan({ var i = input; i.previous = []; return i }())
-        XCTAssertLessThanOrEqual(Planner.squeeze(Planner.plan(input)), Planner.squeeze(fresh))
+    func testTracePointUsable() {
+        XCTAssertTrue(TracePoint(at: Fx.mon(9), latitude: 0, longitude: 0, accuracy: 65).isUsable)
+        XCTAssertFalse(TracePoint(at: Fx.mon(9), latitude: 0, longitude: 0, accuracy: -1).isUsable)
+        XCTAssertFalse(TracePoint(at: Fx.mon(9), latitude: 0, longitude: 0, accuracy: 500).isUsable)
     }
 }

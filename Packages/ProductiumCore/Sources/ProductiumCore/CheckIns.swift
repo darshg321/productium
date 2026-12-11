@@ -1,7 +1,7 @@
 import Foundation
 
-/// The log as instants (v1.2 step 9): a `CheckIn` says something started or ended at a moment; it is never stored.
-/// `derive` feeds the estimators that work on instants (sleep, meals, routine lengths).
+/// The log as instants: a `CheckIn` says something started or ended at a moment; it is never stored. `derive` feeds
+/// the estimators that work on instants (`SleepEstimator`'s markers, `AppModel.recentCheckIns`).
 public enum CheckIns {
     static func markerSource(_ s: EntrySource) -> MarkerSource {
         switch s {

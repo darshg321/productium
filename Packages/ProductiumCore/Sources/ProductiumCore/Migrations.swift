@@ -72,7 +72,7 @@ public enum Migrations {
 
     static func step9(_ state: inout AppState, _ now: Date) {
         EntryBuilder.repairPlaces(&state.entries, trace: state.trace, book: state.placeBook,
-                                  home: state.places.first { $0.id == "home" }, tree: state.categories, now: now)
+                                  home: state.savedHome, tree: state.categories, now: now)
     }
 
     static func step10(_ state: inout AppState, _: Date) {
@@ -116,7 +116,7 @@ public enum Migrations {
     /// The schema stored data was written with (0: unreadable), read without decoding the rest.
     public static func storedSchema(_ data: Data) -> Int {
         struct Head: Decodable { var schema: Int? }
-        return (try? JSONDecoder().decode(Head.self, from: data))?.schema ?? 0
+        return (try? ExportBundle.decoder().decode(Head.self, from: data))?.schema ?? 0
     }
 
     /// Runs the steps from `stored` up to the current schema. Returns the schemas it migrated through.

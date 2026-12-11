@@ -42,7 +42,8 @@ struct DayAccountFacts {
 
     init(_ day: Date, asked: [UUID: Int], entries: [Entry], items: [WorkItem], tree: CategoryTree,
          now: Date, book: DayRuleBook, homeArrivals: [Date], calendar cal: Calendar) {
-        let slices = TimeLog.past(entries, in: Days.dayInterval(day, cal), now: now, book: book, homeArrivals: homeArrivals, calendar: cal)
+        let slices = TimeLog.past(.init(entries: entries, book: book, homeArrivals: homeArrivals), in: Days.dayInterval(day, cal),
+                                  now: now, calendar: cal)
         self.slices = slices
         account = Accountability.account(day, asked: asked, slices: slices, items: items, now: now, calendar: cal)
         wakingMinutes = slices.filter { $0.entry == nil || !tree.isUnder($0.category, CategoryTree.sleep) }.reduce(0) { $0 + $1.minutes }
@@ -64,9 +65,10 @@ struct DayAccountFacts {
 
 public enum Accountability {
     public static func day(_ day: Date, asked: [UUID: Int], entries: [Entry], items: [WorkItem], now: Date,
-                           book: DayRuleBook = DayRuleBook(), calendar cal: Calendar) -> DayAccount {
-        account(day, asked: asked, slices: TimeLog.past(entries, in: Days.dayInterval(day, cal), now: now, book: book, calendar: cal),
-                items: items, now: now, calendar: cal)
+                           book: DayRuleBook = DayRuleBook(), homeArrivals: [Date] = [], calendar cal: Calendar) -> DayAccount {
+        let slices = TimeLog.past(.init(entries: entries, book: book, homeArrivals: homeArrivals), in: Days.dayInterval(day, cal),
+                                  now: now, calendar: cal)
+        return account(day, asked: asked, slices: slices, items: items, now: now, calendar: cal)
     }
 
     static func account(_ day: Date, asked: [UUID: Int], slices: [LogSlice], items: [WorkItem], now: Date,

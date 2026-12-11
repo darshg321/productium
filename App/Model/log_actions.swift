@@ -13,7 +13,7 @@ extension AppModel {
         let r = applyBoxOps(ops, now: Date(), approved: true)
         log(.log, "ui", ["what": what, "lines": r.lines.joined(separator: " | "), "problems": r.problems.joined(separator: " | ")])
         if !quiet { if let p = r.problems.first { toast = p } else if let l = r.lines.last { toast = l } }
-        replan()
+        commit(.replan)
         return r
     }
 
@@ -45,13 +45,13 @@ extension AppModel {
         guard state.entries[i].marks[key] == .skipped else { return }
         state.entries[i].marks[key] = nil
         afterLogChange()
-        replan()
+        commit(.replan)
     }
 
     func confirmAll(in range: DateInterval) {
         let now = Date()
         let slices = state.past(in: range, now: now, calendar: cal)
-        confirmAll(TimeLog.confirmationQueue(slices, now: now, tree: state.categories, schoolDay: isSchoolDay(range.start)))
+        confirmAll(state.confirmationQueue(slices, now: now, on: range.start, calendar: cal))
     }
 
     func confirmAll(_ entries: [DayEntry]) {
@@ -59,6 +59,12 @@ extension AppModel {
         applyUI(entries.map { BoxOp(.entry, .confirm, ref: $0.ref) }, what: "confirm all", quiet: true)
         toast = "Confirmed \(entries.count)"
         Haptics.success()
+    }
+
+    /// E2: "None of These" on Did These Happen?: every one of them didn't happen, in one change.
+    func rejectAll(_ ds: [DayEntry]) {
+        applyUI(ds.map { BoxOp(.entry, .skip, ref: $0.ref) }, what: "reject all (\(ds.count))", quiet: true)
+        Haptics.tap()
     }
 
     func movePlannedSession(_ entry: DayEntry, by minutes: Int, within day: DateInterval) {
@@ -99,7 +105,7 @@ extension AppModel {
             for i in state.entries.indices where changed.contains(state.entries[i].id) && state.entries[i].category == category {
                 state.entries[i].filedByYou = true
             }
-            save()
+            commit(.save)
         }
     }
 
@@ -115,8 +121,7 @@ extension AppModel {
             n += 1
         }
         state.categoryRules.learn(title, category, byYou: true, at: Date())
-        log(.log, "move_similar", ["title": title, "count": "\(n)"])
-        replan()
+        commit(.replan, log: LogLine(.log, "move_similar", ["title": title, "count": "\(n)"]))
         return n
     }
 
@@ -142,23 +147,16 @@ extension AppModel {
 
     var goalsAll: [Goal] { Goals.all(state.goals) }
 
-    func progress(_ g: Goal, at day: Date? = nil) -> GoalProgress {
-        let r = Goals.range(g.period, now: day ?? Date(), calendar: cal)
-        return Goals.progress(g, entries: state.entries, tree: state.categories, items: state.items, now: Date(), book: state.dayRules,
-                              homeArrivals: state.homeArrivals(in: r), calendar: cal, at: day)
-    }
+    func progress(_ g: Goal) -> GoalProgress { state.goalProgress(g, now: Date(), calendar: cal) }
 
-    var suggestedGoals: [Goal] {
-        Goals.suggest(entries: state.entries, tree: state.categories, existing: state.goals, now: Date(), book: state.dayRules, calendar: cal)
-    }
+    var suggestedGoals: [Goal] { state.suggestedGoals(now: Date(), calendar: cal) }
 
     func addGoal(_ g: Goal) {
         var g = g
         g.origin = g.origin == .builtIn ? .you : g.origin
         state.goals.removeAll { $0.measure == g.measure && $0.period == g.period && $0.direction == g.direction }
         state.goals.append(g)
-        log(.log, "goal_added", ["title": g.title, "target": "\(g.target)", "origin": g.origin.rawValue])
-        save()
+        commit(.save, log: LogLine(.log, "goal_added", ["title": g.title, "target": "\(g.target)", "origin": g.origin.rawValue]))
     }
 
     func removeGoal(_ id: UUID) { state.goals.removeAll { $0.id == id }; save() }
@@ -202,8 +200,7 @@ extension AppModel {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         state.feedback.append(Feedback(at: Date(), text: t, appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String))
-        log(.lifecycle, "feedback", ["chars": "\(t.count)"])
-        save()
+        commit(.save, log: LogLine(.lifecycle, "feedback", ["chars": "\(t.count)"]))
     }
 
     /// Edits a note's text (its date and version stay); an empty text deletes it.
@@ -211,12 +208,12 @@ extension AppModel {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let i = state.feedback.firstIndex(where: { $0.id == id }) else { return }
         if t.isEmpty { state.feedback.remove(at: i) } else { state.feedback[i].text = t }
-        save()
+        commit(.save)
     }
 
     func deleteFeedback(_ id: UUID) {
         state.feedback.removeAll { $0.id == id }
-        save()
+        commit(.save)
     }
 }
 
