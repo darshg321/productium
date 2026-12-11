@@ -244,6 +244,7 @@ final class V16CalendarTests: XCTestCase {
 final class V16SetupTests: XCTestCase {
     func testProblemsAfterAReinstallShowOnceADay() {
         var x = SetupProblems.Input(now: Fx.mon(9))
+        x.hasFolder = true
         x.locationWanted = true
         x.location = "whenInUse"
         x.appLiteralSeen = Fx.mon(8)
@@ -356,13 +357,19 @@ final class V16LeftoverPlanTests: XCTestCase {
     func testTaskWorkUnderAClassIsRefiled() {
         var tree = CategoryTree()
         let english = tree.add("English", under: CategoryTree.school)!.id
-        var items = [WorkItem(title: "Hamlet", kind: .essay, due: Fx.mon(12, plusDays: 3))]
-        items[0].category = english
+        var items = [WorkItem(title: "Hamlet", kind: .reading, due: Fx.mon(12, plusDays: 3)),
+                     WorkItem(title: "Hamlet essay", kind: .essay, due: Fx.mon(12, plusDays: 3)),
+                     WorkItem(title: "Ask Ms. Lee about the rubric", kind: .other, due: Fx.mon(12, plusDays: 1))]
+        for i in items.indices { items[i].category = english }
         var es = [Entry(title: "Hamlet", start: Fx.mon(16), end: Fx.mon(17), category: english, taskId: items[0].id, source: .you),
-                  Entry(title: "P3 English", start: Fx.mon(10), end: Fx.mon(11), category: english, repeats: .weekly([2]), source: .you)]
-        XCTAssertEqual(tree.refileStudy(entries: &es, items: &items), 2)
+                  Entry(title: "P3 English", start: Fx.mon(10), end: Fx.mon(11), category: english, repeats: .weekly([2]), source: .you),
+                  Entry(title: "Hamlet essay", start: Fx.mon(18), end: Fx.mon(19), category: english, taskId: items[1].id, source: .you),
+                  Entry(title: "Ask Ms. Lee", start: Fx.mon(12), end: Fx.mon(12, 5), category: english, taskId: items[2].id, source: .you)]
+        XCTAssertEqual(tree.refileStudy(entries: &es, items: &items), 6)
         XCTAssertEqual(tree.pathText(es[0].category), "Work › Studying › English")
         XCTAssertEqual(es[1].category, english, "the class stays")
+        XCTAssertEqual(tree.pathText(es[2].category), "Work › Projects", "v1.8: writing isn't studying")
+        XCTAssertEqual(es[3].category, CategoryTree.essentials, "v1.8: asking a teacher is an errand")
     }
 
     func testTheSessionCardNamesTheFirstStepAndDue() {

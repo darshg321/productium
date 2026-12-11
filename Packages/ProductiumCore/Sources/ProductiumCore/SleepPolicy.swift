@@ -5,6 +5,8 @@ public enum SleepPolicy {
     public static let maxNightsPerWeek = 2
     public static let maxHoursAheadOfDeadline: TimeInterval = 72 * 3600
     public static let shortNightThreshold = 90
+    /// v1.8: no choice or setting plans a night shorter than 5.5 hours.
+    public static let hardFloorMinutes = 330
 
     public struct NightContext: Sendable {
         public var dayIndex: Int
@@ -25,9 +27,9 @@ public enum SleepPolicy {
         }
     }
 
+    /// v1.8: only what you chose for this task in a doesn't-fit decision; never automatic.
     public static func allowance(item: WorkItem, now: Date, night: NightContext, prefs: Preferences) -> Int {
-        guard prefs.allowSleepTradeoffs else { return 0 }
-        guard item.kind.isProduction, item.importance >= 4 else { return 0 }
+        guard let chosen = item.sleepCutMinutes, chosen > 0 else { return 0 }
         guard item.due.timeIntervalSince(now) <= maxHoursAheadOfDeadline else { return 0 }
         guard night.workEnd < item.due else { return 0 }
         guard !night.memoryDueNextDay else { return 0 }
@@ -37,8 +39,8 @@ public enum SleepPolicy {
         if others.contains(night.dayIndex - 1) || others.contains(night.dayIndex + 1) { return 0 }
         if night.alreadyBorrowed == 0 && others.count >= maxNightsPerWeek { return 0 }
 
-        let headroom = max(0, prefs.sleepNeedMinutes - prefs.sleepFloorMinutes)
-        return max(0, min(maxBorrowPerNight, headroom) - night.alreadyBorrowed)
+        let headroom = max(0, prefs.sleepNeedMinutes - hardFloorMinutes)
+        return max(0, min(chosen, maxBorrowPerNight, headroom) - night.alreadyBorrowed)
     }
 
     public static func recoveryAdvice(minutes: Int) -> String {

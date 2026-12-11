@@ -50,6 +50,8 @@ public struct CategoryTree: Codable, Hashable, Sendable {
     public static let scrolling: CategoryID = "unproductive.scrolling"
     /// v1.3: a gap under 5 minutes between two things (`TimeLog.past`).
     public static let transition: CategoryID = "essentials.transition"
+    /// v1.8: several short things after getting home (`TimeLog.mixedHome`).
+    public static let homeTime: CategoryID = "essentials.hometime"
     /// v1.3: messaging apps from the "Opened an App" automation (Discord, Messages, WhatsApp…).
     public static let messaging: CategoryID = "free.messaging"
     public static let other: CategoryID = "other"
@@ -72,6 +74,7 @@ public struct CategoryTree: Codable, Hashable, Sendable {
         CategoryNode(id: gettingReady, name: "Getting Ready", parentId: essentials, symbol: "tshirt", colour: "mint", group: .essential),
         CategoryNode(id: windDown, name: "Wind Down", parentId: essentials, symbol: "moon.haze", colour: "indigo", group: .essential),
         CategoryNode(id: transition, name: "Transition", parentId: essentials, symbol: "arrow.left.arrow.right", colour: "mint", group: .essential),
+        CategoryNode(id: homeTime, name: "Mixed Home Time", parentId: essentials, symbol: "house", colour: "mint", group: .essential),
         CategoryNode(id: travel, name: "Travel", symbol: "figure.walk", colour: "brown", group: .essential),
         CategoryNode(id: free, name: "Free Time", symbol: "sun.max", colour: "yellow", group: .rest),
         CategoryNode(id: messaging, name: "Messaging", parentId: free, symbol: "message", colour: "green", group: .rest),
@@ -106,21 +109,39 @@ public struct CategoryTree: Codable, Hashable, Sendable {
 
     public func children(_ id: CategoryID?) -> [CategoryNode] { nodes.filter { $0.parentId == id } }
 
-    /// v1.6 B3: task work and tasks filed under a class (School › English) move to Work › Studying › English. What
-    /// you filed yourself stays. Returns how many moved.
+    /// v1.6 B3 / v1.8: task work and tasks filed by code go where their purpose says (`purposeNode`). What you filed
+    /// yourself stays. Returns how many moved.
     @discardableResult
     public mutating func refileStudy(entries: inout [Entry], items: inout [WorkItem]) -> Int {
         var n = 0
         for i in items.indices {
             guard let c = items[i].category else { continue }
-            let to = studyNode(for: c)
+            let to = purposeNode(for: c, item: items[i])
             if to != c { items[i].category = to; n += 1 }
         }
+        let byId = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for i in entries.indices where entries[i].taskId != nil && entries[i].repeats == nil && !entries[i].filedByYou {
-            let to = studyNode(for: entries[i].category)
+            let to = purposeNode(for: entries[i].category, item: entries[i].taskId.flatMap { byId[$0] })
             if to != entries[i].category { entries[i].category = to; n += 1 }
         }
         return n
+    }
+
+    /// v1.8: a subject says what the work is about, not that it was studying. Tests, reading, practice and homework
+    /// are Studying › subject; essays, projects and applications are Work › Projects; chores and errands ("ask my
+    /// teacher") are Essentials. Only categories code chose (a class, Studying) move; anything else stays.
+    public mutating func purposeNode(for id: CategoryID, item: WorkItem?) -> CategoryID {
+        guard let item else { return studyNode(for: id) }
+        let codeChosen = isUnder(id, Self.school) || isUnder(id, Self.studying)
+        switch TaskPurpose(item) {
+        case .study:
+            return studyNode(for: id)
+        case .project:
+            guard codeChosen else { return id }
+            return add("Projects", under: Self.work)?.id ?? Self.work
+        case .errand:
+            return codeChosen ? Self.essentials : id
+        }
     }
 
     /// v1.6 B3: study time has one tree. A class's subject (School › Math) as the home of task work is
@@ -186,5 +207,23 @@ public struct CategoryTree: Codable, Hashable, Sendable {
         if isUnder(id, Self.essentials) { return .routine }
         if isUnder(id, Self.unproductive) { return .screen }
         return .free
+    }
+}
+
+/// v1.8: what a task's time is for, from its kind and (for errands) its first word.
+public enum TaskPurpose: Sendable {
+    case study, project, errand
+
+    static let errandVerbs: Set<String> = ["ask", "email", "tell", "talk", "message", "text", "call", "print", "buy", "pick",
+                                           "drop", "return", "sign", "book", "hand"]
+
+    public init(_ item: WorkItem) {
+        if item.kind == .chore || CategoryRules.key(item.title).split(separator: " ").first.map({ Self.errandVerbs.contains(String($0)) }) == true {
+            self = .errand
+        } else if [.project, .essay, .application].contains(item.kind) {
+            self = .project
+        } else {
+            self = .study
+        }
     }
 }

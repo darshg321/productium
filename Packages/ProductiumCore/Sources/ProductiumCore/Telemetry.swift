@@ -99,7 +99,7 @@ public enum Diagnostics {
         d["categories"] = "\(s.categories.nodes.count)"
         for back in 0..<3 {
             guard let day = cal.date(byAdding: .day, value: -back, to: cal.startOfDay(for: now)) else { continue }
-            let slices = TimeLog.past(s.entries, in: Days.dayInterval(day, cal), now: now, book: s.dayRules, calendar: cal)
+            let slices = s.past(in: Days.dayInterval(day, cal), now: now, calendar: cal)
             let untracked = slices.filter { $0.entry == nil }.reduce(0) { $0 + $1.minutes }
             let assumed = slices.filter(\.assumed).reduce(0) { $0 + $1.minutes }
             let total = slices.reduce(0) { $0 + $1.minutes }

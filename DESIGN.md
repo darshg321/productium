@@ -33,8 +33,9 @@ Read the migration rule below, then jump to the relevant area. The rest is refer
   && swift build --build-tests && swift test --skip-build [--filter X]`. The App only compiles on CI (no Mac).
 - Box evals without network: `cd scripts/inbox-eval && swift run -q H --v12-reference`.
 - Productium server: `server/` (see §9a). Tests: `cd server && uv venv && uv pip install -r requirements.txt pytest &&
-  .venv/bin/python -m pytest tests`. A push to `main` deploys it on the Pi (`pi-deploy`, `/etc/pi-deploy/productium.conf`); by hand:
-  `rsync -a server/ pi:/tmp/productium-server-src/ && ssh pi sudo /tmp/productium-server-src/deploy/install.sh`.
+  .venv/bin/python -m pytest tests`. The `deploy` workflow runs the tests, then deploys on the Pi's self-hosted runner: a push to `dev` to
+  preview.productium.darsh.app (`install.sh preview`: own user, data, service, port 8791), to `main` to productium.darsh.app.
+  By hand: `rsync -a server/ pi:/tmp/productium-server-src/ && ssh pi sudo /tmp/productium-server-src/deploy/install.sh [preview]`.
 - Dev app on the phone: Productium Dev (`com.darshg321.productium.dev.573BBB2JRN` once signed). Install / update over
   USB: download the `dev-build` IPA, sign with `flatpak run --filesystem=<dir> --command=plumesign
   dev.khcrysalis.PlumeImpactor sign --package <ipa> --apple-id --output <signed.ipa>` (the saved account and key are
@@ -181,15 +182,24 @@ Deterministic earliest-deadline-first allocation into real free time. Steps: `bu
 work) → `finish` (adds wind-down, sleep, free/gap blocks, warnings, shortfalls).
 - Tests/quizzes (`isMemoryBased`) become spaced retrieval sessions at expanding offsets (1,2,3,5,7,10,14,21 days
   before); long work is paced chunks released over days with a buffer before the due date.
-- Estimates are multiplied by the learned per-kind factor (`LearnedModel.estimateFactor`). `remainingMinutes`
-  floors at 10 (15 if unfinished). `Planner.shownMinutes` converts back to the student's terms for warnings.
+- The allocator uses `TaskProgress.remaining`: the latest time-left answer less subsequent logged work, or the
+  likely estimate less logged work. An open task that exhausts its estimate keeps a small follow-up session.
+  `EstimateBounds` stores optional low/high totals beside the likely estimate in `WorkItem`. A shadow run uses
+  higher estimates for deadlines within seven calendar days and records aggregate shortfalls, without replacing
+  the plan. `TaskHistory` stores actual minutes and both the first estimate (if revised) and the final estimate.
+- v1.8 week margin (`Planner.plan`): sessions of the last plan (`PlannerInput.previous`) are kept where they still fit,
+  latest first, so work done early frees the nearest session; a fresh plan replaces it only if it squeezes less
+  (`squeeze`: shortfall + sleep + free-time minutes). Work released to later days may start earlier (`Demand.floor`)
+  only once its window's crunch fails. Low mood/short sleep lighten today only if that adds no squeeze. Work the
+  high-estimate run (`conservative`) can only fit with free time, sleep or a shortfall is pulled into today's spare
+  capacity (`margin`).
 - Hard work scores into the student's real peak hours (`EnergyModel` alertness × learned hour reliability).
 - Block length ≤ `BehaviourPolicy.maxBlockMinutes`; a break (`study.breakMinutes`) follows each block.
 - v1.5 C1–C2: sessions are titled with the task's name only (no "· 2 of 3"). No session is cut shorter than
   `Planner.minSession` (30 min, reading 25) except a leftover; a second session of a task on the same day scores much
   lower; `mergeAdjacent` joins two sessions of a task with only a break between (up to 75 min or the day's rule cap).
-- C5: a task that doesn't fit gets one warning (`PlanWarning.shortfall`, dismissed per task, not per wording) with
-  Shorten (estimate − shortfall) · Move Due (+1 day) · Keep.
+- `FitDecisions` groups shortfalls by project and previews Cut Scope · Move Due a Day · Shorter Meals · Sleep Less.
+  Acknowledgement is per deadline and severity band; snoozing lasts until the next day.
 - B5 / v1.6 A6: Done or Clear (app or box) removes every untracked session of the task, planned or placed at a time
   (`Sessions.clearPlanned`, `isUnworkedPlan`), so Schedule keeps only what you tracked.
 - v1.6 A1: `PlanEntries.replace` drops a past or running session nobody worked on when the plan moved it (its task is
@@ -199,8 +209,9 @@ work) → `finish` (adds wind-down, sleep, free/gap blocks, warnings, shortfalls
   teacher word) are not study: `placeErrands` puts one `.event` block (with `itemId`) inside school hours (a
   Lunch/break period if the timetable has one, else 10 min after school starts), before the due time, and
   `NudgePlanner` sends an "At school: …" reminder.
-- Sleep is never traded for tests; small capped trades only for deadline-critical production work
-  (`SleepPolicy.allowance`, `Preferences.allowSleepTradeoffs`, floor `sleepFloorMinutes`).
+- Sleep is only shortened by an explicit decision (`WorkItem.sleepCutMinutes`, `SleepPolicy.allowance`).
+  The minimum planned night is 5.5 hours. Extra work still has to fit before the deadline, around commitments,
+  and within the user's session and quiet-hour limits.
 - `Planner.merge` keeps today's past blocks. Block ids are stable hashes (`stableUUID`) so replans don't churn.
 - v1.7.3: after midnight and before today's wake, the plan still has last night's wind-down and Sleep (`lastNight`,
   yesterday's ids), and `PlanEntries.replace` adds that Sleep even once its start has passed unless a night is logged.

@@ -7,6 +7,9 @@ struct TasksView: View {
     @AppStorage("tasks.showDone") private var showDone = false
     @State private var query = ""
     @State private var clearing: WorkItem?
+    @State private var adding = false
+    @State private var showingWhiteboard = false
+    @State private var reviewingWhiteboard = false
 
     var body: some View {
         NavigationStack {
@@ -15,7 +18,24 @@ struct TasksView: View {
                 let sections = TaskBoard.sections(items: model.state.items, grouping: grouping, query: query,
                                                   showDone: showDone, now: now, calendar: model.cal)
                 List {
-                    if query.isEmpty { Section { TaskSummaryCard(now: now) } }
+                    if query.isEmpty {
+                        Section { TaskSummaryCard(now: now) }
+                        if model.state.items.contains(where: { $0.isOpen && $0.due < now }) {
+                            Section { PastDueCard(now: now) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                        }
+                        Section {
+                            NavigationLink { SkillsProgressView().navigationTitle("Goals and Progress") } label: {
+                                let p = model.stepProgress
+                                LabeledContent("Goals and Progress", value: "\(p.thisWeek) done this week")
+                            }
+                        }
+                        if let board = model.whiteboardBoard, board == WhiteboardClient()?.board {
+                            let count = model.whiteboardPending.filter { model.state.taskApprovalReceipts[$0.source(on: board).key] == nil }.count
+                            if count > 0 {
+                                Button("Review Whiteboard Selections (\(count))", systemImage: "list.bullet.rectangle") { reviewingWhiteboard = true }
+                            }
+                        }
+                    }
                     ForEach(sections) { s in
                         Section {
                             ForEach(s.items) { item in TaskRow(item: item, now: now, onClear: { clearing = $0 }) }
@@ -29,7 +49,7 @@ struct TasksView: View {
                                 ContentUnavailableView {
                                     Label("No Tasks", systemImage: "checklist")
                                 } description: {
-                                    Text("Tell the box on Today, like “bio quiz thursday on cells”, or send a screenshot of the assignment.")
+                                    Text("Add a task here, or use the Box on Today to capture an assignment.")
                                 }
                             } else {
                                 ContentUnavailableView.search(text: query)
@@ -53,9 +73,17 @@ struct TasksView: View {
                         Label("View Options", systemImage: "line.3.horizontal.decrease.circle")
                     }
                 }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("Whiteboard", systemImage: "rectangle.dashed") { showingWhiteboard = true }
+                    Button("Add Task", systemImage: "plus") { adding = true }
+                }
             }
             .streakToolbar()
             .sheet(item: $clearing) { ClearSheet(item: $0) }
+            .sheet(isPresented: $adding) { TaskEditor() }
+            .sheet(isPresented: $reviewingWhiteboard) { WhiteboardRequests() }
+            .fullScreenCover(isPresented: $showingWhiteboard) { WhiteboardView() }
+            .task { await model.refreshWhiteboard() }
         }
     }
 
@@ -81,7 +109,7 @@ struct TaskSummaryCard: View {
 
     var body: some View {
         let s = TaskBoard.summary(items: model.state.items, plan: model.state.plan,
-                                  factor: { _ in 1 }, now: now, calendar: model.cal)
+                                  factor: { _ in 1 }, now: now, calendar: model.cal, entries: model.state.entries)
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 10) {
                 stat("Open", "\(s.open)", Theme.focus)
@@ -125,8 +153,8 @@ struct TaskRow: View {
 
     var body: some View {
         let steps = model.state.items.filter { $0.parentId == item.id }
-        let left = TaskBoard.minutesLeft(item, steps: steps, factor: 1)
-        let total = max(1, item.estimateMinutes)
+        let left = TaskBoard.minutesLeft(item, steps: steps, factor: 1, entries: model.state.entries)
+        let logged = TaskProgress.logged(item.id, entries: model.state.entries, now: Date())
         let next = TaskBoard.nextSession(for: item, steps: steps, plan: model.state.plan, now: now)
         let short = (model.state.plan.shortfalls[item.id] ?? 0) > 0
         NavigationLink { TaskDetailView(itemId: item.id) } label: {
@@ -173,8 +201,8 @@ struct TaskRow: View {
                         if left > 0 {
                             Text(durationLabel(left)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
-                        if steps.isEmpty && item.completedMinutes > 0 {
-                            ProgressView(value: min(1, Double(item.completedMinutes) / Double(total)))
+                        if steps.isEmpty && logged > 0 {
+                            ProgressView(value: min(1, Double(logged) / Double(max(1, logged + left))))
                                 .frame(width: 44).tint(Theme.focus)
                         }
                     }

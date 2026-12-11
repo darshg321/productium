@@ -26,3 +26,6 @@ test-runs/
 __pycache__/
 .pytest_cache/
 server/.venv/
+# Whiteboard page: built from server/web by server/deploy/install.sh (or `cd server/web && npm ci && npm run build`)
+server/web/node_modules/
+server/productium_server/web/

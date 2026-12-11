@@ -30,7 +30,9 @@ public enum CapacityLearner {
     static func set(_ b: inout Beliefs, _ id: String, observed: Double, n: Int, bounds: ClosedRange<Double>,
                     evidence: String, now: Date) {
         guard n > 0, var x = b[id] else { return }
-        x.value = shrink(prior: x.prior, observed: observed, n: n, bounds: bounds)
+        let value = shrink(prior: x.prior, observed: observed, n: n, bounds: bounds)
+        if abs(value - x.value) >= 1 { x.before = x.value }
+        x.value = value
         x.samples = n
         x.source = "learner"
         x.updatedAt = now

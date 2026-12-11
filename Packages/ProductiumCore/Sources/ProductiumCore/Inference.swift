@@ -405,7 +405,7 @@ public enum InferenceEngine {
               let v = x.signals.last(where: { $0.kind == .visit && $0.end == nil && $0.start > x.now.addingTimeInterval(-30 * 60) }),
               let pid = v.placeId, let p = x.book.places.first(where: { $0.id == pid }) else { return [] }
         let there = x.entries.filter { $0.placeId == pid && $0.repeats == nil && $0.source == .you }
-        let byTitle = Dictionary(grouping: there, by: { CategoryRules.key($0.title) })
+        let byTitle = Dictionary(grouping: there, by: { ActivityIdentity.key($0.title) })
         guard let top = byTitle.max(by: { $0.value.count < $1.value.count }), top.value.count >= 4 else { return [] }
         let share = Double(top.value.count) / Double(there.count)
         let latest = top.value.max { $0.start < $1.start }!

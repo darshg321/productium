@@ -15,13 +15,25 @@ extension AppModel {
         save()
     }
 
-    /// Work that just stopped while the app isn't in front asks its focus by notification instead of on Today.
-    func askFocusIfAway() {
-        let now = Date()
-        guard UIApplication.shared.applicationState != .active,
-              let e = TimeLog.unratedWork(state.entries, tree: state.categories, now: now),
-              now.timeIntervalSince(e.end ?? e.start) < 120 else { return }
-        NotificationService.askFocus(e.title, entryId: e.id)
+    // MARK: v1.8: how much is left, after stopping task work
+
+    var progressToAsk: (entry: Entry, item: WorkItem)? {
+        guard let e = TaskProgress.toAsk(entries: state.entries, items: state.items, now: Date()), let id = e.taskId,
+              let item = state.items.first(where: { $0.id == id }) else { return nil }
+        return (e, item)
+    }
+
+    /// A choice, a typed time left, or neither (skipped: not asked again for this session).
+    func answerProgress(_ id: UUID, choice: TaskProgress.Choice? = nil, left: Int? = nil) {
+        guard let i = state.items.firstIndex(where: { $0.id == id }) else { return }
+        let before = state.items[i].estimateMinutes
+        TaskProgress.answer(&state.items[i], choice: choice, left: left, entries: state.entries, now: Date())
+        let item = state.items[i]
+        log(.log, "progress_answered", ["task": item.title, "choice": choice?.rawValue ?? (left == nil ? "skip" : "left"),
+                                        "left": item.progress?.minutes.map(String.init) ?? "", "estimate": "\(before)→\(item.estimateMinutes)"])
+        if let m = item.progress?.minutes { toast = "\(item.title): about \(minutesLabel(m)) left" }
+        Haptics.tap()
+        replan()
     }
 
     // MARK: D: the rings
@@ -65,7 +77,7 @@ extension AppModel {
     /// Today's resolved log (Today's cards share one computation per minute).
     func todaySlices(_ now: Date) -> [LogSlice] {
         memo("todaySlices", now: now) {
-            TimeLog.past(state.entries, in: Days.dayInterval(now, cal), now: now, book: state.dayRules, calendar: cal)
+            state.past(in: Days.dayInterval(now, cal), now: now, calendar: cal)
         }
     }
 

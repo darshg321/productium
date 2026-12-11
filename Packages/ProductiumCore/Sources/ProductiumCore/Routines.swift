@@ -64,6 +64,13 @@ public struct Routine: Codable, Identifiable, Hashable, Sendable {
 
     public var isLearned: Bool { !samples.isEmpty }
 
+    /// v1.8: the usual range (20th–80th percentile) once there are enough reliable samples.
+    public var range: ClosedRange<Int>? {
+        guard samples.count >= Self.samplesToTrust else { return nil }
+        let s = samples.sorted()
+        return s[Int(Double(s.count - 1) * 0.2)]...s[Int((Double(s.count - 1) * 0.8).rounded())]
+    }
+
     @discardableResult
     public mutating func observe(_ m: Int) -> Bool {
         guard m >= 1, m <= 240 else { return false }
@@ -77,7 +84,7 @@ public struct Routine: Codable, Identifiable, Hashable, Sendable {
     }
 
     public static let defaults: [Routine] = [
-        Routine(id: "get_ready", name: "Get ready", anchor: .afterWake, category: .routine, defaultMinutes: 40),
+        Routine(id: "get_ready", name: "Getting ready", anchor: .afterWake, category: .routine, defaultMinutes: 40),
         Routine(id: "to_school", name: "To school", anchor: .beforeFirstCommitment, anchorKind: .school, category: .commute, defaultMinutes: 20),
         Routine(id: "from_school", name: "Home from school", anchor: .afterLastCommitment, anchorKind: .school, category: .commute, defaultMinutes: 20),
     ]
@@ -109,10 +116,13 @@ extension Routine {
             let school = occ.filter { tree.isUnder($0.category, CategoryTree.school) }
             guard let first = school.map(\.start).min(), let last = school.map(\.end).max() else { continue }
             let travel = told.filter { tree.isUnder($0.category, CategoryTree.travel) }
-            if let t = travel.last(where: { $0.end >= first.addingTimeInterval(-45 * 60) && $0.end <= first.addingTimeInterval(10 * 60) }) {
+            // v1.8: a trip the phone recorded with its direction counts that way even outside the usual window.
+            if let t = travel.last(where: { $0.entry.note == "To school" && $0.end <= first.addingTimeInterval(10 * 60) })
+                ?? travel.last(where: { $0.end >= first.addingTimeInterval(-45 * 60) && $0.end <= first.addingTimeInterval(10 * 60) }) {
                 out[idx("to_school")].observe(t.minutes)
             }
-            if let t = travel.first(where: { $0.start >= last.addingTimeInterval(-5 * 60) && $0.start <= last.addingTimeInterval(30 * 60) }) {
+            if let t = travel.first(where: { $0.entry.note == "From school" && $0.start >= last.addingTimeInterval(-5 * 60) })
+                ?? travel.first(where: { $0.start >= last.addingTimeInterval(-5 * 60) && $0.start <= last.addingTimeInterval(30 * 60) }) {
                 out[idx("from_school")].observe(t.minutes)
             }
         }

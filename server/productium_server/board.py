@@ -113,6 +113,10 @@ class Board:
         self._db.execute("""CREATE TABLE IF NOT EXISTS group_activity_days (
             grp TEXT NOT NULL, member TEXT NOT NULL, day_start INTEGER NOT NULL, day_end INTEGER NOT NULL,
             row TEXT NOT NULL, updated REAL NOT NULL, expires REAL NOT NULL, PRIMARY KEY (grp, member, day_start))""")
+        # v1.8: one task a day another member picks for you; binding for the group's shared quest.
+        self._db.execute("""CREATE TABLE IF NOT EXISTS group_picks (
+            grp TEXT NOT NULL, member TEXT NOT NULL, day TEXT NOT NULL, by_member TEXT NOT NULL, title TEXT NOT NULL,
+            done INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL, PRIMARY KEY (grp, member, day))""")
         self._db.commit()
 
     def _prune(self) -> None:
@@ -120,6 +124,7 @@ class Board:
         self._db.execute("DELETE FROM members WHERE expires < ?", (now,))
         self._db.execute("DELETE FROM group_activity WHERE expires <= ?", (now,))
         self._db.execute("DELETE FROM group_activity_days WHERE expires <= ?", (now,))
+        self._db.execute("DELETE FROM group_picks WHERE at < ?", (now - self.HISTORY_DAYS * 86400,))
 
     def members(self, group: str) -> list[dict]:
         with self._lock, self._db:
@@ -158,6 +163,13 @@ class Board:
                 rows = self._db.execute("""SELECT m.member, m.row, a.row, a.updated FROM members m
                     LEFT JOIN group_activity_days a ON a.grp=m.grp AND a.member=m.member AND a.day_start <= ? AND ? < a.day_end
                     WHERE m.grp=? ORDER BY m.member LIMIT ?""", (at, at, group, self.MAX_MEMBERS)).fetchall()
+            picks = self._db.execute("SELECT member, day, by_member, title, done FROM group_picks WHERE grp=? ORDER BY day",
+                                     (group,)).fetchall()
+            names = dict(self._db.execute("SELECT member, row FROM members WHERE grp=?", (group,)).fetchall())
+        by_target: dict[str, list[dict]] = {}
+        for target, day, by, title, done in picks:
+            by_name = json.loads(names[by])["name"] if by in names else "A former member"
+            by_target.setdefault(target, []).append({"day": day, "by": by, "byName": by_name, "title": title, "done": bool(done)})
         now = time.time()
         out = []
         for member, public, private, updated in rows:
@@ -166,8 +178,33 @@ class Board:
                 live["updatedAt"] = int(updated)
                 if now - updated > 2 * 3600 or live["dayEnd"] <= now:
                     live["current"] = None
-            out.append({"id": member, "name": json.loads(public)["name"], "activity": live})
+            out.append({"id": member, "name": json.loads(public)["name"], "activity": live, "picks": by_target.get(member, [])})
         return out
+
+    def pick(self, group: str, by: str, key_hash: str, target: str, day: str, title: str) -> int:
+        """`by` picks `target`'s task for `day`. The first pick stands; its picker can change it until it's done."""
+        with self._lock, self._db:
+            self._prune()
+            owner = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, by)).fetchone()
+            if not owner or owner[0] != key_hash:
+                return 403
+            if by == target or not self._db.execute("SELECT 1 FROM members WHERE grp=? AND member=?", (group, target)).fetchone():
+                return 400
+            old = self._db.execute("SELECT by_member, done FROM group_picks WHERE grp=? AND member=? AND day=?",
+                                   (group, target, day)).fetchone()
+            if old and (old[0] != by or old[1]):
+                return 409
+            self._db.execute("INSERT OR REPLACE INTO group_picks VALUES (?,?,?,?,?,0,?)", (group, target, day, by, title, time.time()))
+        return 200
+
+    def pick_done(self, group: str, member: str, key_hash: str, day: str, done: bool) -> int:
+        with self._lock, self._db:
+            owner = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
+            if not owner or owner[0] != key_hash:
+                return 403
+            cur = self._db.execute("UPDATE group_picks SET done=? WHERE grp=? AND member=? AND day=?",
+                                   (1 if done else 0, group, member, day))
+            return 200 if cur.rowcount else 404
 
     def put_activity(self, group: str, member: str, key_hash: str, post: dict) -> int:
         with self._lock, self._db:
@@ -194,4 +231,5 @@ class Board:
             self._db.execute("DELETE FROM members WHERE grp=? AND member=?", (group, member))
             self._db.execute("DELETE FROM group_activity WHERE grp=? AND member=?", (group, member))
             self._db.execute("DELETE FROM group_activity_days WHERE grp=? AND member=?", (group, member))
+            self._db.execute("DELETE FROM group_picks WHERE grp=? AND (member=? OR by_member=?)", (group, member, member))
             self._db.commit()

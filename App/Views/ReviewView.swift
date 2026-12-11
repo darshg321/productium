@@ -15,9 +15,11 @@ struct ReviewView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
+                    // v1.8 §7: a finding, what changed and one optional experiment first; then progress, the time
+                    // breakdown with how it's known, and Partner. Rings, scores, the recap and pinned charts are retired.
                     VStack(alignment: .leading, spacing: 22) {
-                        TodaySummaryCard(day: $day).id("today")
-                        GroupRow().id("group")
+                        WeekReviewCard().id("week")
+                        ProgressRow().id("progress")
                         VStack(alignment: .leading, spacing: 12) {
                             SectionHeader("Over Time")
                             Picker("Period", selection: $period) {
@@ -29,15 +31,9 @@ struct ReviewView: View {
                         }
                         .id("time")
                         WhereTimeWentCard(period: period)
-                        GlanceGrid(day: day).id("stats")
-                        ScreenTimeCard().id("screen")
                         GoalsCard().id("goals")
-                        RecapBanner().id("recap")
-                        MetricsSection(period: period).id("metrics")
                         MoodTrendCard().id("mood")
-                        HowYouWorkCard().id("work")
-                        PinnedList().id("pinned")
-                        WeeklyNoteCard().id("note")
+                        GroupRow().id("group")
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 32)
@@ -48,7 +44,6 @@ struct ReviewView: View {
             .refreshable {
                 // v1.6 G8: the data first (Health, calendar, the log, screen time), then the Weekly Note.
                 await model.pullToRefresh()
-                Task { await model.insightPass(force: true) }
             }
             .navigationTitle("Review")
             .toolbar {
@@ -57,8 +52,6 @@ struct ReviewView: View {
                 }
             }
             .navigationDestination(isPresented: $showSettings) { SettingsView() }
-            .usageMeter()
-            .streakToolbar()
             .fullScreenCover(isPresented: $m.showRecap) { RecapView() }
             .sheet(isPresented: $m.showShortcutsGuide) { ShortcutsGuideView(inSheet: true) }
         }
@@ -66,6 +59,30 @@ struct ReviewView: View {
 }
 
 // MARK: - Group (also in a sheet from Today)
+
+/// v1.8: progress lives in Review, not its own tab.
+struct ProgressRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        NavigationLink { SkillsProgressView().navigationTitle("Progress") } label: {
+            HStack(spacing: 12) {
+                IconTile(symbol: "chart.bar.xaxis", color: .blue, size: 36)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Progress").font(.headline)
+                    Text("\(model.stepProgress.thisWeek) done this week · \(model.stepProgress.toNext) to the next milestone")
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
 
 struct GroupRow: View {
     @Environment(AppModel.self) private var model
@@ -76,7 +93,7 @@ struct GroupRow: View {
             HStack(spacing: 12) {
                 IconTile(symbol: "person.2.fill", color: .green, size: 36)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Group").font(.headline)
+                    Text("Partner").font(.headline)
                     Text(groups.isEmpty ? "Start or join a group" : groups.map(\.name).joined(separator: ", "))
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -238,6 +255,7 @@ struct WhereTimeWentCard: View {
                 LabeledNumber(label: "Tracked", value: minutesLabel(ring.trackedMinutes))
                 LabeledNumber(label: "Untracked", value: minutesLabel(ring.untrackedMinutes))
             }
+            SourceConfidenceLine(range: shown)
             let categories = ring.categories.filter { $0.minutes > 0 }.sorted { $0.minutes > $1.minutes }
             if !categories.isEmpty || selected != nil {
                 TimeUseChart(period: period, range: range, now: now, selected: $selected)
@@ -292,7 +310,7 @@ struct ScreenTimeCard: View {
         let week = ScreenSeries.summary(ScreenSeries.daily(screen: model.state.screen, averages: model.state.screenAverages, days: days, calendar: cal))
         let groups = group(apps)
         TitledCard("Screen Time") {
-            Text("Today uses the Shortcuts open and close automations, by kind of app. The daily average can also come from a Screen Time screenshot.")
+            Text("From the Shortcuts open and close automations, by kind of app.")
                 .font(.caption).foregroundStyle(.secondary)
             if let seen = model.appLiteralSeen, Date().timeIntervalSince(seen) < 2 * 86400 {
                 Button("Screen Time needs new automations · Fix") { model.showShortcutsGuide = true }

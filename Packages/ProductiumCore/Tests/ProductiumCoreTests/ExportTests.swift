@@ -8,7 +8,12 @@ final class ExportTests: XCTestCase {
         s.onboarded = true
         s.prefs.sleepNeedMinutes = 560
         let task = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(23, plusDays: 4), completedMinutes: 30)
-        s.items = [task]
+        var linked = task
+        let source = TaskSourceLink(board: "board", request: "op-example", elementIds: ["requirement"], text: "Essay due Friday")
+        linked.sourceLinks = [source]
+        linked.deadline = TaskDeadline(date: task.due, timeZone: Fx.cal.timeZone, sourceKey: source.key, quote: "due Friday")
+        s.items = [linked]
+        s.taskApprovalReceipts = [source.key: TaskApprovalReceipt(task: linked)]
         s.entries = Fx.timetable
         s.moods = [MoodEntry(at: now, mood: 4)]
         s.progress = [ProgressEntry(at: now, itemId: task.id, minutes: 30, from: 0, to: 30, source: .task)]
@@ -73,6 +78,7 @@ final class ExportTests: XCTestCase {
         s.backup = BackupState(folderName: "Productium Backups", lastWrite: now, lastFile: "Productium-2026-11-16.json")
         s.feedback = [Feedback(at: now, text: "The grid could be brighter.", appVersion: "1.3.0")]
         s.paused = PausedSession(taskId: task.id, title: "Essay", category: CategoryTree.studying, pausedAt: now, left: 600)
+        s.experiment = ReviewExperiment(kind: .lastMinute, text: "Start three days early.", startedAt: now, baseline: 0.6)
         return s
     }
 

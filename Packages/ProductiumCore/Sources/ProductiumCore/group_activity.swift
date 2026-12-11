@@ -44,7 +44,7 @@ public struct GroupActivity: Codable, Hashable, Sendable {
                 return block(e.entry, start: s.start, end: s.end)
             }
         }
-        let past = scheduled(TimeLog.past(state.entries, in: day, now: now, book: state.dayRules, calendar: cal))
+        let past = scheduled(state.past(in: day, now: now, calendar: cal))
         let upcoming = DateInterval(start: now, end: day.end)
         let occurrences = Days.expand(state.entries, in: upcoming, now: now, book: state.dayRules, calendar: cal)
             .filter { !$0.running && ($0.source == .plan || $0.start >= now) }
@@ -66,7 +66,50 @@ public struct GroupActivityBoard: Codable, Sendable {
         public let id: String
         public let name: String
         public let activity: GroupActivity?
+        /// v1.8: tasks other members picked for this member, by day (the last two weeks).
+        public let picks: [GroupPick]?
     }
 
     public let members: [Member]
+}
+
+/// v1.8 §7: one task a day another member picks for you. It's binding for the group's shared quest: it counts once
+/// it's done, whoever finished first.
+public struct GroupPick: Codable, Hashable, Sendable {
+    public let day: String
+    public let by: String
+    public let byName: String
+    public let title: String
+    public let done: Bool
+
+    public init(day: String, by: String, byName: String, title: String, done: Bool) {
+        self.day = day
+        self.by = by
+        self.byName = byName
+        self.title = title
+        self.done = done
+    }
+}
+
+public struct GroupQuest: Hashable, Sendable {
+    public let done: Int
+    public let picked: Int
+
+    public init(done: Int, picked: Int) {
+        self.done = done
+        self.picked = picked
+    }
+
+    /// Picks done this week across the group (Monday on, by the pick's day).
+    public static func make(_ board: GroupActivityBoard, now: Date, calendar cal: Calendar) -> GroupQuest {
+        let week = cal.dateInterval(of: .weekOfYear, for: now) ?? Days.dayInterval(now, cal)
+        let f = DateFormatter.local("yyyy-MM-dd", cal)
+        let picks = board.members.flatMap { $0.picks ?? [] }.filter { f.date(from: $0.day).map(week.contains) ?? false }
+        return GroupQuest(done: picks.filter(\.done).count, picked: picks.count)
+    }
+
+    public static func today(_ member: GroupActivityBoard.Member, now: Date, calendar cal: Calendar) -> GroupPick? {
+        let day = DateFormatter.local("yyyy-MM-dd", cal).string(from: now)
+        return member.picks?.first { $0.day == day }
+    }
 }

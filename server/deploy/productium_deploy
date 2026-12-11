@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# The only command the GitHub runner on the Pi may run as root (sudoers). Installed once, root-owned:
+#   sudo install -m 755 server/deploy/productium_deploy /usr/local/sbin/productium-deploy
+# Deploys a commit only if it's on the branch for that target on GitHub, from a root-owned checkout, so the runner can't
+# get root for anything else.  Usage: productium-deploy prod|preview <commit sha>
+set -euo pipefail
+TARGET="${1:-}" SHA="${2:-}"
+case "$TARGET" in
+  prod) BRANCH=main ;;
+  preview) BRANCH=dev ;;
+  *) echo "usage: productium-deploy prod|preview <sha>" >&2; exit 2 ;;
+esac
+[[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "need a full commit sha" >&2; exit 2; }
+SRC=/srv/productium-src/$TARGET
+if [[ ! -d "$SRC/.git" ]]; then
+  install -d -m 755 /srv/productium-src
+  git clone -q https://github.com/darshg321/productium "$SRC"
+fi
+git -C "$SRC" fetch -q --prune origin "$BRANCH"
+git -C "$SRC" merge-base --is-ancestor "$SHA" "origin/$BRANCH" || { echo "$SHA isn't on $BRANCH" >&2; exit 1; }
+git -C "$SRC" checkout -q --force --detach "$SHA"
+git -C "$SRC" clean -qfdx -e server/web/node_modules
+exec "$SRC/server/deploy/install.sh" "$TARGET"

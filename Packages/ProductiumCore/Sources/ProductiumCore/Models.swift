@@ -111,7 +111,13 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
     public var title: String
     public var kind: TaskKind
     public var subject: String?
-    public var due: Date
+    public var due: Date {
+        didSet { if due != oldValue { deadline = nil } }
+    }
+    public var deadline: TaskDeadline?
+    public var sourceLinks: [TaskSourceLink]?
+    public var prerequisiteStep: UUID?
+    public var requirement: TaskRequirement?
     public var estimateMinutes: Int
     public var completedMinutes: Int
     public var importance: Int
@@ -138,6 +144,17 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
     public var firstStep: String?
     /// v1.6 B5: every session is this long ("each Hamlet session 1.5 hours exactly"); nil lets the planner choose.
     public var sessionMinutes: Int?
+    /// v1.8: chosen in a doesn't-fit decision: up to this much less sleep a night before it's due (never under 5.5 h).
+    public var sleepCutMinutes: Int?
+    /// v1.8: chosen in a doesn't-fit decision: meals planned this long on days before it's due.
+    public var mealMinutes: Int?
+    /// v1.8: your last answer to "how much is left?" after stopping work on it (`TaskProgress`).
+    public var progress: ProgressReport?
+    /// v1.8: the estimate before your first revision, kept for calibration.
+    public var originalEstimate: Int?
+    public var estimateBounds: EstimateBounds?
+    /// v1.8: a background second look at its steps (`TaskRefinements`).
+    public var refinement: TaskRefinement?
 
     public var isDone: Bool {
         get { state == .done }

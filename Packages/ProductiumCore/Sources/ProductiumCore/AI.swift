@@ -309,6 +309,8 @@ public enum Prompts {
                 .joined(separator: "; "))
         }
         if !plan.warnings.isEmpty { lines.append("Planner warnings: " + plan.warnings.map(\.message).joined(separator: " | ")) }
+        let fit = FitDecisions.make(plan: plan, items: items, now: now)
+        if !fit.isEmpty { lines.append("Doesn't fit: " + fit.map { $0.message(now: now, calendar: cal) }.joined(separator: " | ")) }
         if let s = summary {
             let mins = s.averageMinutes.filter { $0.value > 0 }.map { "\($0.key.rawValue) \($0.value)m" }.sorted().joined(separator: ", ")
             lines.append("Last \(s.days) days, average per day: \(mins)")

@@ -54,7 +54,6 @@ struct ScheduleView: View {
                     }
                 }
             }
-            .usageMeter()
             .streakToolbar()
         }
     }
@@ -164,7 +163,7 @@ struct ScheduleDayData {
     init(_ state: AppState, span: DateInterval, now: Date, calendar cal: Calendar) {
         rows = Days.expand(state.entries, in: span, now: now, book: state.dayRules, calendar: cal, keepWorkedPlans: true)
         let planned = rows.filter(\.showsAsPlanned)
-        let slices = TimeLog.past(state.entries, in: span, now: now, book: state.dayRules, calendar: cal)
+        let slices = state.past(in: span, now: now, calendar: cal)
         var youByTask: [UUID: [LogSlice]] = [:]
         for s in slices { if let t = s.entry?.taskId, s.entry?.source == .you { youByTask[t, default: []].append(s) } }
         worked = Set(planned.filter { p in

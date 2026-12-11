@@ -71,6 +71,8 @@ public enum TaskMatch {
         let live = buttons.filter { !$0.removed }
         let key = CategoryRules.key(phrase)
         if let exact = live.first(where: { $0.keys.contains(key) }) { return exact }
+        let id = ActivityIdentity.key(phrase)
+        if let same = live.first(where: { $0.identities.contains(id) }) { return same }
         if let meal = live.first(where: { $0.category == CategoryTree.meals && $0.origin == .template
             && $0.topics.contains(where: { CategoryRules.key($0) == key }) }) { return meal }
         let p = words(phrase)

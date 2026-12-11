@@ -42,9 +42,12 @@ extension AppModel {
         let input = InferenceInput(now: now, calendar: cal, signals: sig, entries: state.entries, tree: state.categories,
                                    book: state.placeBook, dayRules: state.dayRules, learner: state.inference.learner,
                                    done: Set(state.inference.done.keys))
+        // v1.8: while automatic logs are kept less than 95% of the time, sure inferences are asked, not logged.
+        let audit = AutoLogAudit.make(state.entries, since: now.addingTimeInterval(-30 * 86400))
+        let trusted = (audit.precision ?? 1) >= AutoLogAudit.target
         let found = InferenceEngine.run(input)
-        for i in found where i.band == .auto { applyInference(i, answer: nil) }
-        let asks = found.filter { $0.band == .ask }
+        for i in found where i.band == .auto && trusted { applyInference(i, answer: nil) }
+        let asks = found.filter { $0.band == .ask || ($0.band == .auto && !trusted && $0.question != nil) }
         let today = asks.filter { $0.isToday(now, cal) }
         let older = asks.filter { !$0.isToday(now, cal) }
         let pending = [InferenceAnswers.next(today), InferenceAnswers.next(older)].compactMap { $0 }

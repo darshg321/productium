@@ -116,6 +116,8 @@ public enum NudgeKind: String, Codable, CaseIterable, Sendable {
     case running
     /// v1.5 B4 / D4: the session you're in reached its planned end (+15 · +30 · Tomorrow · Done, and a stand-up).
     case sessionEnd
+    /// v1.8: Sunday's weekly review.
+    case weeklyReview
 
     /// v1.2 A8: the notification category each kind uses. Only these have actions; the text-input ones say so.
     public var category: NotificationCategory? {
@@ -230,8 +232,10 @@ public struct NudgeInput {
     /// v1.3 E: what each kind of prompt does (nil: from the v1.2 toggles in `settings`).
     public var prompts: PromptSettings
     public var alarmsAllowed: Bool
-    /// The Now activity is on the Lock Screen (if not, its prompts fall back to notifications).
+    /// The Now activity is on the Lock Screen.
     public var liveActivity: Bool
+    /// v1.8: work in the 7 days before this Sunday (nil: no weekly review notification).
+    public var weekWorkMinutes: Int?
 
     public init(now: Date, calendar: Calendar, plan: Plan, items: [WorkItem], settings: NudgeSettings,
                 startedBlockId: UUID? = nil, answeredBlockIds: Set<UUID> = [], snoozedBlockIds: Set<UUID> = [],
@@ -371,15 +375,11 @@ public enum NudgePlanner {
             }
         }
 
-        if let w = plan.wakePlans.first(where: { $0.wake > now && $0.wake < end }) {
-            let day = plan.blocks(on: w.wake, calendar: input.calendar).filter(\.isStudy)
-            let mins = day.reduce(0) { $0 + $1.minutes }
-            var body = day.first.map { "First up \(time($0.start)): \($0.title)." } ?? "Enjoy it."
-            if let leave = w.leaveBy { body += " Leave by \(time(leave))." }
-            add(PlannedNudge(id: "plan.morning", kind: .morning, at: w.wake.addingTimeInterval(10 * 60),
-                      title: day.isEmpty ? "Nothing planned today" : "Today: \(minutesLabel(mins)) of focused work",
-                      body: body, deeplink: "productium://today"))
+        // v1.8: before you wake, only what today needs to keep pace; nothing when there's none.
+        if let w = plan.wakePlans.first(where: { $0.wake > now && $0.wake < end }), let brief = paceBrief(w, input: input, time: time) {
+            add(brief)
         }
+        if let review = weeklyReview(input) { add(review) }
         for w in plan.wakePlans where (w.leaveBy ?? .distantPast) > now {
             guard let leave = w.leaveBy, leave < end else { continue }
             if level != .gentle {
@@ -440,6 +440,44 @@ public enum NudgePlanner {
         let kept = input.prompts.filter(out, liveActivity: input.liveActivity).filter { !plan.isMuted($0.kind, at: $0.at, calendar: input.calendar) }
         let quiet = quietWhileWorking(kept, running: input.running, tree: input.tree)
         return Array(dedupe(quiet).sorted { $0.at < $1.at }.prefix(input.limit))
+    }
+
+    public static let briefLead: TimeInterval = 10 * 60
+
+    /// The tasks with sessions today, in order, with today's minutes for each.
+    static func paceBrief(_ w: WakePlan, input: NudgeInput, time: (Date) -> String) -> PlannedNudge? {
+        let day = input.plan.blocks(on: w.wake, calendar: input.calendar).filter { $0.isStudy && $0.itemId != nil }
+            .sorted { $0.start < $1.start }
+        guard !day.isEmpty else { return nil }
+        var order: [UUID] = [], minutes: [UUID: Int] = [:], titles: [UUID: String] = [:]
+        for b in day {
+            let id = b.itemId!
+            if minutes[id] == nil { order.append(id) }
+            minutes[id, default: 0] += b.minutes
+            titles[id] = input.items.first { $0.id == id }?.title ?? b.title
+        }
+        let total = minutes.values.reduce(0, +)
+        let list = order.map { "\(titles[$0]!) · \(minutesLabel(minutes[$0]!))" }.joined(separator: "\n")
+        let key = Int(input.calendar.startOfDay(for: w.wake).timeIntervalSince1970)
+        return PlannedNudge(id: "plan.morning.\(key)", kind: .morning, at: w.wake.addingTimeInterval(-briefLead),
+                            title: "To keep pace today: \(minutesLabel(total))",
+                            body: list + "\nFirst at \(time(day[0].start)).", deeplink: "productium://today")
+    }
+
+    /// Sunday at 10:00, once the week (Monday to Saturday… the 7 days before Sunday) is complete.
+    public static func weeklyReviewAt(now: Date, calendar cal: Calendar) -> Date? {
+        guard cal.component(.weekday, from: now) == 1,
+              let at = cal.date(bySettingHour: 10, minute: 0, second: 0, of: now), at > now else { return nil }
+        return at
+    }
+
+    static func weeklyReview(_ input: NudgeInput) -> PlannedNudge? {
+        guard let minutes = input.weekWorkMinutes, let at = weeklyReviewAt(now: input.now, calendar: input.calendar) else { return nil }
+        let hours = Double(minutes) / 60
+        let amount = hours >= 10 ? "\(Int(hours.rounded())) hours" : String(format: "%.1f hours", hours)
+        return PlannedNudge(id: "plan.review.\(Int(at.timeIntervalSince1970))", kind: .weeklyReview, at: at,
+                            title: "Your weekly review is ready",
+                            body: "You spent \(amount) being productive this week.", deeplink: "productium://review")
     }
 
     /// D4: the stand-up break rides on the session-end notification (after about 85 minutes of work with short breaks).
@@ -519,6 +557,7 @@ public enum NudgePlanner {
         case .untracked, .sleepConfirm, .question, .running: return 12
         case .intention: return 6
         case .daylight: return 10
+        case .weeklyReview: return 10
         }
     }
 

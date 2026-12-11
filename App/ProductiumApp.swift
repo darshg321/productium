@@ -29,7 +29,10 @@ struct ProductiumApp: App {
                 }
         }
         .onChange(of: phase) { _, p in
-            if p == .active { model.foreground() }
+            if p == .active {
+                model.foreground()
+                if model.state.onboarded { Task { await model.refreshWhiteboard() } }
+            }
             if p == .inactive { model.syncNowActivity() }
             if p == .background {
                 BackgroundRefresh.schedule(outboxAt: model.activeServerReset)

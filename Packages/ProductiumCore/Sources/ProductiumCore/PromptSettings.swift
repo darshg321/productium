@@ -34,6 +34,10 @@ public enum Severity: String, Codable, CaseIterable, Comparable, Sendable {
 public enum PromptKind: String, Codable, CaseIterable, Sendable {
     case wake, bedtime, leave, sessionStart, missedStart, deadline, untracked, assumed, questions, sleepCheck
     case scrollCheckIns, checkIn, reminders, movement, daylight, celebrations, weeklyNote
+    /// v1.8: before your planned wake, only the work today needs to keep pace (skipped when there's none).
+    case paceBrief
+    /// v1.8: Sunday's "Your weekly review is ready", with the week's work.
+    case weeklyReview
 
     public var title: String {
         switch self {
@@ -54,6 +58,8 @@ public enum PromptKind: String, Codable, CaseIterable, Sendable {
         case .daylight: return "Morning Light"
         case .celebrations: return "Celebrations"
         case .weeklyNote: return "Weekly Note"
+        case .paceBrief: return "Morning Brief"
+        case .weeklyReview: return "Weekly Review"
         }
     }
 
@@ -76,15 +82,19 @@ public enum PromptKind: String, Codable, CaseIterable, Sendable {
         case .daylight: return "sun.max"
         case .celebrations: return "sparkles"
         case .weeklyNote: return "doc.text"
+        case .paceBrief: return "sun.horizon"
+        case .weeklyReview: return "chart.bar.doc.horizontal"
         }
     }
 
+    /// v1.8: two notifications a day at most by default (the morning brief, Sunday's review) plus your own alarms and
+    /// reminders. What's happening now is on the Live Activity and Today, never a push.
     public var defaultSeverity: Severity {
         switch self {
         case .wake: return .alarm
-        case .untracked, .assumed, .questions: return .liveActivity
-        case .celebrations, .weeklyNote: return .quiet
-        default: return .notification
+        case .paceBrief, .weeklyReview, .reminders: return .notification
+        case .untracked, .assumed, .questions, .sessionStart, .leave, .bedtime: return .liveActivity
+        default: return .quiet
         }
     }
 
@@ -97,7 +107,8 @@ public enum PromptKind: String, Codable, CaseIterable, Sendable {
         case .leaveSoon, .leaveNow: self = .leave
         case .deadline: self = .deadline
         case .checkIn: self = .checkIn
-        case .morning: self = .wake
+        case .morning: self = .paceBrief
+        case .weeklyReview: self = .weeklyReview
         case .intention: self = .reminders
         case .daylight: self = .daylight
         case .untracked: self = .untracked
@@ -131,12 +142,11 @@ public struct PromptSettings: Codable, Hashable, Sendable {
         }
     }
 
-    /// What actually happens: an Alarm without alarms allowed is a notification; the Now activity, once it has ended
-    /// (iOS ends it after 8 h), falls back to a notification too.
+    /// What actually happens: an Alarm without alarms allowed is a notification. v1.8: a Live Activity prompt never
+    /// falls back to a push when the activity isn't showing; Today shows it instead.
     public func effective(_ k: PromptKind, alarmsAllowed: Bool, liveActivity: Bool = true) -> Severity {
         let s = self[k]
         if s == .alarm && !alarmsAllowed { return .notification }
-        if s == .liveActivity && !liveActivity { return .notification }
         return s
     }
 
@@ -165,6 +175,7 @@ public struct PromptSettings: Codable, Hashable, Sendable {
     public static func migrated(from n: NudgeSettings, wakeAlarms: Bool) -> PromptSettings {
         var p = PromptSettings()
         p[.wake] = wakeAlarms ? .alarm : .notification
+        for k in [PromptKind.sessionStart, .deadline, .sleepCheck, .scrollCheckIns, .checkIn, .movement, .daylight] { p[k] = .notification }
         for k in [PromptKind.bedtime, .leave, .missedStart] { p[k] = n.alarms ? .alarm : .notification }
         if !n.deadlines { p[.deadline] = .off }
         if !n.scrollCheckIns { p[.scrollCheckIns] = .off }

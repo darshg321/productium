@@ -102,10 +102,16 @@ extension AppModel {
         guard state.integrations.location, LocationService.shared.status == .authorizedWhenInUse else { return }
         let today = Days.dayInterval(now, cal)
         guard isSchoolDay(now) else { return }
-        let walks = state.motion.filter { $0.kind == .walking && $0.confidence >= 1
-            && $0.start >= today.start && $0.end <= now && isSchoolLeaveTime($0.start) }
-        if let walk = walks.max(by: { $0.minutes < $1.minutes }) {
+        let schoolEnd = Days.expand(state.entries, in: today, now: now, book: state.dayRules, calendar: cal)
+            .filter { $0.entry.source != .plan && state.categories.isUnder($0.category, CategoryTree.school) }.map(\.end).max()
+        let rs = routines
+        let walks = SchoolCommute.walks(state.motion, day: today, now: now, schoolEnd: schoolEnd, leaving: isSchoolLeaveTime,
+                                        usual: (rs.first { $0.id == "to_school" }?.range, rs.first { $0.id == "from_school" }?.range))
+        if let walk = walks.toSchool {
             SchoolCommute.record(from: walk.start, to: walk.end, towardSchool: true, entries: &state.entries)
+        }
+        if let walk = walks.home {
+            SchoolCommute.record(from: walk.start, to: walk.end, towardSchool: false, entries: &state.entries)
         }
     }
 
@@ -200,5 +206,25 @@ extension AppModel {
 
     func removeAlarm(_ e: Entry) {
         applyUI([BoxOp(.entry, .change, ref: EntryRef.entry(e.id), BoxFields(alert: "none"))], what: "alarm off")
+    }
+}
+
+extension AppModel {
+    func mergeActivities(_ s: MergeSuggestion) {
+        guard ActivityIdentity.merge(s.from.id, into: s.into.id, in: &state.quickStarts, at: Date()) else { return }
+        log(.log, "activities_merged", ["from": s.from.title, "into": s.into.title])
+        toast = "Merged \(s.from.title) into \(s.into.title)."
+        save()
+    }
+
+    func undoMerge(_ m: ActivityMerge) {
+        ActivityIdentity.undo(m, in: &state.quickStarts)
+        log(.log, "activities_unmerged")
+        save()
+    }
+
+    func keepApart(_ s: MergeSuggestion) {
+        ActivityIdentity.keepApart(s, in: &state.quickStarts)
+        save()
     }
 }

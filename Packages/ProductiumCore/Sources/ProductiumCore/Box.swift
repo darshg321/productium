@@ -114,16 +114,10 @@ public enum BoxSchema {
         "importance": int, "maxMinutesPerDay": int, "sessionMinutes": int, "firstStep": str, "notBefore": str,
         "subtasks": arr(Schemas.obj(["title": str, "minutes": int], required: ["title"])), "subtaskMinutes": int,
         "text": str, "said": str, "limits": anyObject, "mood": int, "energy": int, "target": int, "period": str, "atMost": bool, "colour": str,
-        "screen": open([
-            "minutes": int, "totalMinutes": int, "period": str, "dateLabelShown": str, "date": str, "partial": bool, "pickups": int,
-            "firstPickup": str, "notifications": int,
-            "apps": arr(Schemas.obj(["name": str, "minutes": int, "category": str, "pickups": int, "notifications": int],
-                                    required: ["name", "minutes"])),
-        ]),
     ])
 
     public static let op: JSONValue = Schemas.obj([
-        "noun": Schemas.strEnum(BoxOp.Noun.allCases.map(\.rawValue)),
+        "noun": Schemas.strEnum(BoxOp.Noun.allCases.filter { $0 != .screen_time }.map(\.rawValue)),
         "verb": Schemas.strEnum(BoxOp.Verb.allCases.map(\.rawValue)),
         "ref": str,
         "fields": fields,
@@ -238,7 +232,8 @@ public enum BoxContext {
         l.append("Open tasks:\(open.isEmpty ? " none" : "")")
         for t in open {
             var line = "- \(Ref.task(t.id)) \"\(t.title)\" due \(dt.string(from: t.due)) · \(minutesLabel(t.estimateMinutes))"
-            if t.completedMinutes > 0 { line += " (\(minutesLabel(t.completedMinutes)) done)" }
+            let left = TaskProgress.remaining(t, entries: s.entries, now: now)
+            if left < t.estimateMinutes { line += " (about \(minutesLabel(left)) left)" }
             line += " · \(t.kind.rawValue), difficulty \(t.difficulty), importance \(t.importance)"
             if let m = t.maxMinutesPerDay { line += ", max \(minutesLabel(m))/day" }
             if let m = t.sessionMinutes { line += ", sessions \(minutesLabel(m))" }
@@ -322,8 +317,7 @@ public enum BoxPrompt {
         - quick_start change/remove: ref = the existing button's title; change includes the new title.
         - setting change: title = the setting (lasting wake "7:30"/"9:00 free days", sleep "9h", dinner "19:30", assumeRoutines and planSleep "false" to stop assuming wind-down and sleep (approval), \
         nudgeLevel…), text = value. \
-        mood add: mood 1-5, energy, note. screen_time add: screen off a screenshot \
-        (Week view: period week, minutes = average, totalMinutes = Total; Most Used apps only).
+        mood add: mood 1-5, energy, note.
         - goal add: category (or "tasks"), target (min or count), period day|week, atMost; change/remove. place add: title \
         (names where they are); change title / remove. category add (title, category=parent) / change (ref=id; title, \
         category=parent, colour) / move (ref=category or activity name; category=destination, also files past logs) / remove (ref; category=merge into).
@@ -357,6 +351,8 @@ public enum BoxPrompt {
         - Logging the past: entry add with start and end, filed in the closest category. Use the context: "end of \
         school" is when today's last class ends; "my usual walk" is how long the last ones took.
         - "From X to now/current" with a new activity starts it at X; leave it running (no end).
+        - "Got home, ate, showered, then math at 6": entry add per thing in order, rough ranges from the last commute's \
+        end to the next start.
         - What happens on the side (music, babysitting) goes in note; one active entry at a time. \
         Scrolling is Unproductive › Scrolling whatever the app.
         - For "X should be under Y", use category move. A standing preference ("spares are for easy work") becomes fields (open time, task difficulty), not a rule.

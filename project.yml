@@ -16,7 +16,7 @@ settings:
   base:
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.7"
+    MARKETING_VERSION: "1.8"
     CURRENT_PROJECT_VERSION: "1"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1"
@@ -75,7 +75,6 @@ targets:
         NSAlarmKitUsageDescription: Productium sets your wake-up alarm based on when your first class starts and your usual commute.
         NSUserActivityTypes: [TellProductiumIntent, LogMoodIntent, StartFocusIntent, StartActivityIntent, StopActivityIntent, ToggleActivityIntent]
         NSRemindersFullAccessUsageDescription: Productium keeps your open tasks in a "Productium" list, so Reminders, its widgets and Siri show them, and ticking one off there finishes it here.
-        NSPhotoLibraryUsageDescription: Productium reads new Screen Time screenshots on the phone (nothing else is looked at) so you don't have to send them yourself.
         CFBundleURLTypes:
           - CFBundleURLName: ${APP_SCHEME}
             CFBundleURLSchemes:

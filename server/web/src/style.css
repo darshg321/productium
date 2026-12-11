@@ -1,0 +1,24 @@
+html, body, #root { margin: 0; height: 100%; font: 15px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+.board { position: fixed; inset: 0; }
+.status { font-size: 12px; padding: 6px 10px; border-radius: 8px; background: var(--island-bg-color, #fff); color: #6b7280; white-space: nowrap; }
+.status.saving { color: #2563eb; }
+.status.offline, .status.failed { color: #dc2626; }
+.dock { position: absolute; left: 50%; bottom: calc(68px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+        display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; z-index: 5; }
+.dock > * { pointer-events: auto; }
+.dock input { width: min(320px, 80vw); padding: 8px 12px; border-radius: 10px; border: 1px solid #d1d5db; font: inherit; }
+.actions { display: flex; gap: 8px; }
+.actions button { padding: 8px 14px; border-radius: 10px; border: 0; background: #2563eb; color: #fff; font: inherit; font-weight: 600; }
+.ops { font-size: 13px; padding: 6px 10px; border-radius: 8px; background: #f3f4f6; }
+.ops.failed { color: #dc2626; }
+.pair { max-width: 360px; margin: 18vh auto; padding: 0 24px; display: flex; flex-direction: column; gap: 14px; }
+.pair h1 { margin: 0; font-size: 28px; }
+.pair p { margin: 0; color: #4b5563; line-height: 1.4; }
+.pair input { font-size: 24px; letter-spacing: 4px; text-transform: uppercase; padding: 10px; border-radius: 10px; border: 1px solid #d1d5db; }
+.pair button { padding: 12px; border-radius: 10px; border: 0; background: #2563eb; color: #fff; font-size: 17px; font-weight: 600; }
+.pair button:disabled { opacity: .4; }
+.error { color: #dc2626 !important; }
+@media (prefers-color-scheme: dark) {
+  body { background: #121212; color: #e5e7eb; }
+  .pair p { color: #9ca3af; } .ops { background: #1f2937; }
+}

@@ -14,8 +14,11 @@ productium.darsh.app, productium.duckdns.org {
 	request_body /v1/backup {
 		max_size 40MB
 	}
+	request_body /v1/wb/* {
+		max_size 16MB
+	}
 
-	@productium path /v1/g/* /v1/backup /v1/backup/*
+	@productium path /v1/g/* /v1/backup /v1/backup/* /v1/wb /v1/wb/* /whiteboard /whiteboard/*
 	handle @productium {
 		reverse_proxy 127.0.0.1:8790
 	}

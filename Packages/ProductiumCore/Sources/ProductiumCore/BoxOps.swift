@@ -436,7 +436,7 @@ public enum BoxApplier {
             let fallback = ti.flatMap { s.items[$0].category } ?? button?.category ?? CategoryTree.other
             let running = end == nil && f.repeats == nil && start <= now
             var cat = category(f.category, fallback: fallback, &s)
-            if ti != nil { cat = s.categories.studyNode(for: cat) }
+            if let ti { cat = s.categories.purposeNode(for: cat, item: s.items[ti]) }
             let canonical = ti.map { s.items[$0].title }
                 ?? button.flatMap { f.category == nil || $0.category == cat ? $0.title : nil } ?? title
             var e = Entry(title: String(canonical.prefix(120)), start: start,
@@ -548,6 +548,10 @@ public enum BoxApplier {
                 let key = occ ?? DayKeys.key(e.start, cal)
                 s.entries[i].marks[key] = .skipped
                 r.lines.append(e.source == .calendar ? "Hid \(e.title) on \(key) (it's still in Calendar)" : "Skipped \(e.title) on \(key)")
+            } else if e.source == .sensor || e.source == .health {
+                // v1.8: an automatic log you delete stays deleted: the next read of the same signal finds it rejected.
+                s.entries[i].marks[DayKeys.key(e.start, cal)] = .skipped
+                r.lines.append("Removed \(e.title) \(span(e))")
             } else {
                 s.entries.remove(at: i)
                 r.lines.append("Removed \(e.title)" + (e.repeats == nil ? " \(span(e))" : " (every time)"))
@@ -616,7 +620,7 @@ public enum BoxApplier {
             let button = ti == nil ? TaskMatch.button(for: title, in: s.quickStarts.live) : nil
             let fallback = ti.map { s.items[$0].category ?? CategoryTree.studying } ?? button?.category ?? CategoryTree.other
             var cat = category(f.category, fallback: fallback, &s)
-            if ti != nil { cat = s.categories.studyNode(for: cat) }
+            if let ti { cat = s.categories.purposeNode(for: cat, item: s.items[ti]) }
             let canonical = button.flatMap { f.category == nil || $0.category == cat ? $0.title : nil } ?? title
             let e = Entry(title: canonical, start: at, end: nil, category: cat,
                           topics: f.topics ?? [], note: originalNote(for: original ?? title, canonical: canonical, note: f.note), taskId: ti.map { s.items[$0].id }, source: .you, createdAt: now)
@@ -641,7 +645,7 @@ public enum BoxApplier {
             var item = WorkItem(title: String(title.prefix(120)), kind: f.kind.flatMap(TaskKind.init(rawValue:)) ?? .other,
                                 due: due, estimateMinutes: f.minutes, importance: f.importance ?? 3,
                                 difficulty: f.difficulty ?? 2, topics: f.topics ?? [], notes: f.note, source: .ai, createdAt: now)
-            item.category = f.category.map { s.categories.studyNode(for: category($0, fallback: CategoryTree.studying, &s)) }
+            item.category = f.category.map { s.categories.purposeNode(for: category($0, fallback: CategoryTree.studying, &s), item: item) }
             item.maxMinutesPerDay = f.maxMinutesPerDay
             item.sessionMinutes = f.sessionMinutes.flatMap { $0 > 0 ? max(Planner.minChunk, $0) : nil }
             item.firstStep = f.firstStep
@@ -650,7 +654,10 @@ public enum BoxApplier {
             if let j = TaskMatch.twin(of: item, in: s.items, calendar: cal) {
                 snapTask(s.items[j].id, s)
                 var t = s.items[j]
-                if let m = f.minutes { t.estimateMinutes = t.source == .calendar ? max(5, m) : max(t.estimateMinutes, m) }
+                if let m = f.minutes {
+                    let total = t.source == .calendar ? max(5, m) : max(t.estimateMinutes, m)
+                    if total != t.estimateMinutes { t.reviseEstimate(total) }
+                }
                 if t.category == nil { t.category = item.category }
                 t.maxMinutesPerDay = item.maxMinutesPerDay ?? t.maxMinutesPerDay
                 t.sessionMinutes = item.sessionMinutes ?? t.sessionMinutes
@@ -694,7 +701,7 @@ public enum BoxApplier {
             }
             if let v = f.title { t.title = String(v.prefix(120)) }
             if let v = time(f.due, f) { t.due = v }
-            if let v = f.minutes { t.estimateMinutes = max(5, v) }
+            if let v = f.minutes { t.reviseEstimate(v) }
             if let v = f.kind.flatMap(TaskKind.init(rawValue:)) { t.kind = v }
             if let v = f.difficulty { t.difficulty = max(1, min(3, v)) }
             if let v = f.importance { t.importance = max(1, min(5, v)) }
@@ -704,7 +711,7 @@ public enum BoxApplier {
             if let v = f.notBefore { t.notBefore = v.isEmpty ? nil : time(v, f) }
             if let v = f.note { t.notes = v }
             if let v = f.topics { t.topics = v }
-            if let c = f.category { t.category = s.categories.studyNode(for: category(c, fallback: CategoryTree.studying, &s)) }
+            if let c = f.category { t.category = s.categories.purposeNode(for: category(c, fallback: CategoryTree.studying, &s), item: t) }
             s.items[i] = t
             setSubtasks(f, parent: t, &s)
             r.lines.append("Changed task \(t.title)")
@@ -717,7 +724,7 @@ public enum BoxApplier {
             if let each {
                 for i in s.items.indices where s.items[i].parentId == parent.id && s.items[i].isOpen {
                     snapTask(s.items[i].id, s)
-                    s.items[i].estimateMinutes = each
+                    s.items[i].reviseEstimate(each)
                 }
                 if fields.subtasks == nil && !s.items.contains(where: { $0.parentId == parent.id && $0.isOpen }) {
                     problem("No open subtasks on \(parent.title)")
@@ -731,7 +738,7 @@ public enum BoxApplier {
                 if let i = s.items.firstIndex(where: { $0.parentId == parent.id && $0.title.plainKey == title.plainKey }) {
                     guard s.items[i].isOpen, let minutes = spec.minutes else { continue }
                     snapTask(s.items[i].id, s)
-                    s.items[i].estimateMinutes = max(5, minutes)
+                    s.items[i].reviseEstimate(minutes)
                 } else {
                     var item = WorkItem(title: title, kind: parent.kind, subject: parent.subject, due: parent.due,
                                         estimateMinutes: spec.minutes ?? each ?? share, importance: parent.importance,
@@ -761,11 +768,12 @@ public enum BoxApplier {
             s.items[i].doneAt = now
             let t = s.items[i]
             snapTaskRecord(id, s)
-            s.taskHistory.add(TaskHistory.record(t, cleared: !done, why: why, entries: s.entries, now: now, calendar: cal))
-            if done, t.completedMinutes >= 10 {
+            let record = TaskHistory.record(t, cleared: !done, why: why, entries: s.entries, now: now, calendar: cal)
+            s.taskHistory.add(record)
+            if done, record.actual >= 10, !s.items.contains(where: { $0.parentId == id }) {
                 let kind = t.kind.rawValue
                 if r.estimatesBefore[kind] == nil { r.estimatesBefore[kind] = .some(s.learned.estimateRatio[kind]) }
-                s.learned.recordCompletion(kind: t.kind, estimated: t.estimateMinutes, actual: t.completedMinutes)
+                s.learned.recordCompletion(kind: t.kind, estimated: t.originalEstimate ?? t.estimateMinutes, actual: record.actual)
                 r.estimatesAfter[kind] = s.learned.estimateRatio[kind]
             }
             if done, let parent = t.parentId, !s.items.contains(where: { $0.parentId == parent && $0.isOpen }),

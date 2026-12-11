@@ -13,6 +13,8 @@ public struct TaskRecord: Codable, Hashable, Identifiable, Sendable {
     public var subject: String?
     public var topics: [String]
     public var estimate: Int
+    public var estimateBounds: EstimateBounds? = nil
+    public var originalEstimate: Int? = nil
     /// Minutes logged on it (entries with its `taskId`, plus progress).
     public var actual: Int
     public var putOff: Int
@@ -39,15 +41,16 @@ public struct TaskHistory: Codable, Hashable, Sendable {
     /// The record for a task as it ends. Done = done; cleared or expired with no time = dropped; with time = partly.
     public static func record(_ t: WorkItem, cleared: Bool, why: String? = nil, entries: [Entry], now: Date,
                               calendar cal: Calendar) -> TaskRecord {
-        let mine = entries.filter { $0.taskId == t.id && $0.source != .plan && !$0.isRunning && $0.repeats == nil }
-        let logged = mine.reduce(0) { $0 + $1.minutes(now: now) }
+        let mine = TaskProgress.sessions(t.id, entries: entries, now: now).filter { !$0.isRunning }
+        let logged = TaskProgress.minutes(in: mine, now: now)
         let actual = max(logged, t.completedMinutes)
         var byHour: [Int: Int] = [:]
         for e in mine { byHour[cal.component(.hour, from: e.start), default: 0] += e.minutes(now: now) }
         let outcome: TaskRecord.Outcome = t.isDone ? .done : (actual >= 5 ? .partly : .dropped)
         let lead = max(0, cal.dateComponents([.day], from: cal.startOfDay(for: t.createdAt), to: cal.startOfDay(for: t.due)).day ?? 0)
         return TaskRecord(id: t.id, title: t.title, kind: t.kind, category: t.category, subject: t.subject, topics: t.topics,
-                          estimate: t.estimateMinutes, actual: actual, putOff: t.deferralCount, leadDays: lead, createdAt: t.createdAt,
+                          estimate: t.estimateMinutes, estimateBounds: t.estimateBounds, originalEstimate: t.originalEstimate,
+                          actual: actual, putOff: t.deferralCount, leadDays: lead, createdAt: t.createdAt,
                           due: t.due, closedAt: now, outcome: outcome, why: why,
                           hour: byHour.max { $0.value < $1.value }?.key)
     }

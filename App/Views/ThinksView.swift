@@ -128,11 +128,19 @@ struct BeliefDetail: View {
                     model.draftText = "\(b.label) is actually about "
                     model.deepLink = "productium://now"
                 }
+                if b.pinned == true {
+                    Button("Unpin") { model.state.beliefs.unpin(id) }
+                } else {
+                    Button("Pin at \(b.display)") { model.state.beliefs.pin(id, now: Date()) }
+                }
+                if let before = b.before, b.pinned != true {
+                    Button("Undo Last Change (back to \(Belief.format(before, b.unit)))") { model.state.beliefs.undoLearning(id, now: Date()) }
+                }
                 if model.state.beliefs[id] != nil {
                     Button("Reset to the Starting Assumption", role: .destructive) { model.state.beliefs.reset(id) }
                 }
             } footer: {
-                Text("Correct… opens the Inbox with this filled in, so you only add the number.")
+                Text("Correct… opens the Inbox with this filled in, so you only add the number. Pin keeps this value whatever the log says; Undo goes back to before the last learned change.")
             }
         }
         .listStyle(.insetGrouped)

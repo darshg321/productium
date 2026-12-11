@@ -82,13 +82,15 @@ public enum TaskBoard {
         return q.split(separator: " ").allSatisfy { hay.contains($0) }
     }
 
-    public static func minutesLeft(_ item: WorkItem, steps: [WorkItem], factor: Double) -> Int {
+    /// v1.8: with `entries`, what's left after logged work and your progress answers (`TaskProgress`).
+    public static func minutesLeft(_ item: WorkItem, steps: [WorkItem], factor: Double, entries: [Entry]? = nil, now: Date = Date()) -> Int {
         guard item.isOpen else { return 0 }
-        let open = steps.filter { $0.isOpen }
-        if !steps.isEmpty {
-            return open.reduce(0) { $0 + max(0, Int(Double($1.estimateMinutes) * factor) - $1.completedMinutes) }
+        func left(_ t: WorkItem) -> Int {
+            if let entries { return Int(Double(TaskProgress.remaining(t, entries: entries, now: now)) * factor) }
+            return max(0, Int(Double(t.estimateMinutes) * factor) - t.completedMinutes)
         }
-        return max(0, Int(Double(item.estimateMinutes) * factor) - item.completedMinutes)
+        if !steps.isEmpty { return steps.filter { $0.isOpen }.reduce(0) { $0 + left($1) } }
+        return left(item)
     }
 
     public static func nextSession(for item: WorkItem, steps: [WorkItem], plan: Plan, now: Date) -> PlannedBlock? {
@@ -97,11 +99,13 @@ public enum TaskBoard {
     }
 
     public static func summary(items: [WorkItem], plan: Plan, factor: (TaskKind) -> Double, now: Date,
-                               calendar cal: Calendar) -> TaskSummary {
+                               calendar cal: Calendar, entries: [Entry]? = nil) -> TaskSummary {
         let top = items.filter { $0.parentId == nil && $0.isOpen }
         let steps = Dictionary(grouping: items.filter { $0.parentId != nil }, by: { $0.parentId! })
         let week = cal.date(byAdding: .day, value: 7, to: cal.startOfDay(for: now))!
-        let left = top.reduce(0) { $0 + minutesLeft($1, steps: steps[$1.id] ?? [], factor: factor($1.kind)) }
+        let left = top.reduce(0) {
+            $0 + minutesLeft($1, steps: steps[$1.id] ?? [], factor: factor($1.kind), entries: entries, now: now)
+        }
         let openIds = Set(items.filter { $0.isOpen }.map(\.id))
         let planned = plan.blocks.filter { $0.isStudy && $0.end > now && $0.itemId.map(openIds.contains) == true }
             .reduce(0) { $0 + Int($1.end.timeIntervalSince(max($1.start, now)) / 60) }

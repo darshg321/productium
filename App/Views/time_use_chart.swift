@@ -78,7 +78,7 @@ struct TimeUseChart: View {
         let cal = model.cal
         let state = model.state
         let tree = state.categories
-        let slices = TimeLog.past(state.entries, in: range, now: now, book: state.dayRules, calendar: cal)
+        let slices = state.past(in: range, now: now, calendar: cal)
         var totals: [Date: [Band: TimeInterval]] = [:]
         for slice in slices {
             let band = Band(category: slice.category, tree: tree)

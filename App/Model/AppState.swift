@@ -65,9 +65,10 @@ enum Persistence {
 
     /// Returns the error text when the state couldn't be encoded or written, so callers can record it (T2).
     @discardableResult
-    static func save(_ s: AppState, now: Date = Date(), replacingTelemetry: Bool = false) -> String? {
+    static func save(_ s: AppState, now: Date = Date(), replacingTelemetry: Bool = false, cancellable: Bool = false) -> String? {
         lock.lock()
         defer { lock.unlock() }
+        if cancellable && Task.isCancelled { return nil }
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
         let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]

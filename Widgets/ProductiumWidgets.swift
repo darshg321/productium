@@ -114,6 +114,7 @@ enum NowLook {
         case "question": return "questionmark.bubble"
         case "untracked": return "questionmark.circle"
         case "assumed": return "checkmark.circle.badge.questionmark"
+        case "auto": return "sensor.tag.radiowaves.forward"
         default: return "list.bullet"
         }
     }
@@ -129,7 +130,7 @@ enum NowLook {
 
     static func buttonTint(_ action: String) -> Color {
         if action.hasPrefix("done") { return .green }
-        if action == "stop" { return .red }
+        if action == "stop" || action.hasPrefix("no:") { return .red }
         return .orange
     }
 }

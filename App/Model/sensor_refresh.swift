@@ -22,31 +22,6 @@ extension AppModel {
         save()
     }
 
-    // MARK: Screenshots (M5 / M6)
-
-    /// A new screenshot, read on the phone. Screen Time: applied here, one receipt line; unreadable Screen Time: the box
-    /// gets the image; homework-looking: offered as a task (Add sends it to the box).
-    func screenshot(text: String, image: UIImage) {
-        if let reading = ScreenOCR.parse(text),
-           !reading.apps.isEmpty || reading.period == "week" || reading.pickups != nil || reading.notifications != nil {
-            var me = aboutMe
-            let r = BoxSideOps.apply([BoxOp(.screen_time, .add, BoxFields(screen: reading.box))], to: &state, aboutMe: &me, now: Date(), calendar: cal)
-            log(.sensor, "screenshot_read", ["lines": r.lines.joined(separator: " | "), "problems": r.problems.joined(separator: " | ")])
-            toast = "Read Screen Time from a screenshot" + (r.lines.first.map { ": \($0)" } ?? "")
-            replan()
-        } else if ScreenOCR.isScreenTime(text) || ScreenOCR.looksLikeAssignment(text) {
-            guard let jpg = image.jpegData(compressionQuality: 0.7) else { return }
-            let isScreen = ScreenOCR.isScreenTime(text)
-            log(.sensor, "screenshot_offer", ["screenTime": "\(isScreen)"])
-            if isScreen {
-                Task { await submit("(A Screen Time screenshot the phone couldn't read.)",
-                                    images: [AIImage(mediaType: "image/jpeg", base64: jpg.base64EncodedString())], source: .share) }
-            } else {
-                screenshotOffer = AIImage(mediaType: "image/jpeg", base64: jpg.base64EncodedString())
-            }
-        }
-    }
-
     // MARK: Apps (the "Opened an App" / "Closed an App" automations)
 
     /// An app opened (any app, from the automation): its session starts, the log updates now, not at the next refresh.

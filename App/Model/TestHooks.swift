@@ -72,7 +72,7 @@ final class TestHooks {
             await settle(1)
             return "ok"
         case "tab":
-            let tabs = ["today", "schedule", "tasks", "skills", "review", "group", "settings"]
+            let tabs = ["today", "schedule", "tasks", "review", "group", "settings"]
             guard tabs.contains(arg) else { return "error: tabs are " + tabs.joined(separator: ", ") }
             dismissSheets()
             m.deepLink = "productium://\(arg)"
@@ -232,7 +232,8 @@ final class TestHooks {
         for b in s.plan.blocks where b.isStudy && b.start < now.addingTimeInterval(7 * 86400) {
             l.append("\(b.start.formatted(.dateTime.weekday(.abbreviated))) \(b.start.hm)–\(b.end.hm) \(b.title)")
         }
-        for w in s.plan.warnings { l.append("warning (\(w.level)): \(w.message)") }
+        for w in s.plan.warnings { l.append("note (\(w.level)): \(w.message)") }
+        for d in m.fitDecisions { l.append("decision: \(d.message(now: now, calendar: m.cal))") }
         l.append("\n## Tasks")
         for t in s.items where t.isOpen {
             l.append("\(t.title) — due \(t.due.formatted(date: .abbreviated, time: .shortened)), \(t.completedMinutes)/\(t.estimateMinutes)m"

@@ -59,6 +59,13 @@ final class MigrationTests: XCTestCase {
         input.categories = s.categories
         let plan = Planner.plan(input)
         print("READ_EXPORT plan", plan.blocks.filter(\.isStudy).count, "study blocks;", plan.warnings.map(\.message))
+        let decisions = FitDecisions.make(plan: plan, items: s.items, now: b.exportedAt)
+        print("READ_EXPORT decisions", decisions.map { $0.message(now: b.exportedAt, calendar: .current) })
+        for d in decisions.prefix(2) {
+            let o = FitDecisions.outcomes(for: d, input: input, shortfalls: plan.shortfalls)
+            print("READ_EXPORT options", d.title, o.map { "\($0.option.title): \($0.detail)" })
+        }
+        print("READ_EXPORT buttons", s.quickStarts.live.filter { $0.category == CategoryTree.gettingReady }.map { "\($0.title) \($0.aliases)" })
     }
 
     func testExportDailyPerformance() throws {
@@ -128,7 +135,9 @@ final class MigrationTests: XCTestCase {
         for (k, v) in old where !["schema", "categories", "quickStarts"].contains(k) {
             XCTAssertEqual(new[k] as? NSObject, v as? NSObject, "\(k) changed")
         }
-        XCTAssertEqual(s.categories.nodes.count, (old["categories"] as? [String: Any])?["nodes"].flatMap { $0 as? [Any] }?.count)
+        // v1.8 (schema 15 → 16) adds Mixed Home Time.
+        XCTAssertEqual(s.categories.nodes.count, ((old["categories"] as? [String: Any])?["nodes"].flatMap { $0 as? [Any] }?.count ?? 0) + 1)
+        XCTAssertNotNil(s.categories.node(CategoryTree.homeTime))
         XCTAssertEqual(s.quickStarts.buttons.count, (old["quickStarts"] as? [String: Any])?["buttons"].flatMap { $0 as? [Any] }?.count)
         XCTAssertGreaterThan(s.entries.count, 100)
         XCTAssertFalse(s.items.isEmpty)

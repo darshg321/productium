@@ -27,7 +27,7 @@ struct OnboardingView: View {
     enum ServerState { case untested, testing, ok, badKey, failed }
 
     enum Page: Int, CaseIterable {
-        case welcome, claude, week, lifeGoals, activities, sleep, permissions, scrolling, backup, keepAlive
+        case welcome, claude, week, lifeGoals, activities, sleep, permissions, scrolling, keepAlive
     }
 
     private var pages: [Page] {
@@ -88,7 +88,6 @@ struct OnboardingView: View {
 
     private var canContinue: Bool {
         switch page {
-        case .claude: return serverState == .ok
         default: return true
         }
     }
@@ -124,7 +123,6 @@ struct OnboardingView: View {
         case .sleep: sleep
         case .permissions: permissions
         case .scrolling: scrolling
-        case .backup: backup
         case .keepAlive: keepAlive
         }
     }
@@ -139,7 +137,7 @@ struct OnboardingView: View {
             Text("New in Productium").font(.largeTitle.weight(.bold))
             VStack(alignment: .leading, spacing: 14) {
                 reason("Life Goals", "Set goals and milestones to link your tasks to, or continue without adding any.", "flag", .blue)
-                reason("Progress", "See your skill levels, overall progress and tracking streak in Skills.", "chart.line.uptrend.xyaxis", .purple)
+                reason("Progress", "Finished tasks and steps add up to milestones, in Tasks and Review.", "chart.line.uptrend.xyaxis", .purple)
             }
         }
     }
@@ -192,19 +190,6 @@ struct OnboardingView: View {
         }
     }
 
-    /// H1: a daily backup outside the app.
-    private var backup: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            IconTile(symbol: "externaldrive.fill", color: .blue, size: 56)
-            Text("Keep Your Backups").font(.largeTitle.weight(.bold))
-            Text("Pick or create a Productium folder in iCloud Drive. Productium saves a backup twice a day. Without an external folder, uninstalling deletes the backup files on this phone.").lineSpacing(3)
-            List { DailyBackupSection() }
-                .listStyle(.insetGrouped)
-                .scrollDisabled(true)
-                .frame(height: 230)
-        }
-    }
-
     private var claude: some View {
         VStack(alignment: .leading, spacing: 18) {
             IconTile(symbol: "bubble.left.and.bubble.right.fill", color: .teal, size: 56)
@@ -223,6 +208,8 @@ struct OnboardingView: View {
                 default: EmptyView()
                 }
             }
+            Text("You can skip this and add it later in Settings. Tracking, tasks and the plan work without it; only typing into the Inbox and the Whiteboard's suggestions need Claude.")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -315,6 +302,8 @@ struct OnboardingView: View {
                 .controlSize(.large)
                 .disabled(workingPermissions)
             }
+            Text("All optional. Without them Productium still plans and tracks what you tell it; you can turn any on later in Settings → Connections, and it asks when one would help.")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 

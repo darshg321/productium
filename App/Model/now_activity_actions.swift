@@ -17,7 +17,7 @@ extension AppModel {
     /// After every replan, intent and button press (each keeps it alive), and when the app goes to the background (B2).
     func syncNowActivity(retryVisibility: Bool = true) {
         let foreground = UIApplication.shared.applicationState == .active
-        RunningActivity.sync(nowState(), rings: rings(Date()), busy: aiWorking, streak: progress?.current, foreground: foreground,
+        RunningActivity.sync(nowState(), rings: rings(Date()), busy: aiWorking, foreground: foreground,
                             retryVisibility: retryVisibility)
         checkRings()
     }
@@ -48,6 +48,13 @@ extension AppModel {
         case "yes", "no":
             if let d = dayEntries(Date()).first(where: { $0.ref == arg }) {
                 if parts[0] == "yes" { confirm(d) } else { reject(d) }
+                if parts[0] == "yes", d.entry.source == .sensor { log(.sensor, "auto_kept", ["title": d.title, "minutes": "\(d.minutes)"]) }
+                // v1.8: deleting an automatic log stays deleted (a rejection) and can be undone from Today.
+                if parts[0] == "no", d.entry.source == .sensor {
+                    log(.sensor, "auto_deleted", ["title": d.title, "minutes": "\(d.minutes)"])
+                    toast = "Deleted \(d.title)"
+                    toastAction = { [weak self] in self?.unreject(d.ref) }
+                }
             }
         case "task":
             if let id = UUID(uuidString: arg), let item = state.items.first(where: { $0.id == id && $0.isOpen }) { startTask(item) }

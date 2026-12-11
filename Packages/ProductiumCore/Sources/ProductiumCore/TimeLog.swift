@@ -187,13 +187,57 @@ public enum TimeLog {
     /// What happened over `range` (clipped to `now`): every entry except planned task sessions (they only count
     /// once you start them, say you did them, or confirm them), resolved by rank, with Untracked gaps.
     public static func past(_ entries: [Entry], in range: DateInterval, now: Date, book: DayRuleBook = DayRuleBook(),
-                            calendar cal: Calendar) -> [LogSlice] {
+                            homeArrivals: [Date] = [], calendar cal: Calendar) -> [LogSlice] {
         let end = min(range.end, now)
         guard end > range.start else { return [] }
         let r = DateInterval(start: range.start, end: end)
         let occ = Days.expand(entries, in: r, now: now, book: book, calendar: cal)
             .filter { !$0.isPlannedSession }
-        return transitions(resolve(occ, in: r))
+        let trips = occ.filter { isTrip($0.entry) && $0.end <= end && isHomeward($0.entry) }.map(\.end)
+        var arrivals: [Date] = []
+        for a in (homeArrivals.filter(r.contains) + trips).sorted()
+            where arrivals.last.map({ a.timeIntervalSince($0) > Double(transitionMinutes) * 60 }) ?? true {
+            arrivals.append(a)
+        }
+        return mixedHome(transitions(resolve(occ, in: r)), arrivals: arrivals)
+    }
+
+    static func isHomeward(_ e: Entry) -> Bool {
+        "\(e.title) \(e.note ?? "")".lowercased().contains("home") || e.note == "From school"
+    }
+
+    /// v1.8: after getting home, two or more things each under 15 minutes in a row (with at most a transition-length
+    /// gap between) are one Mixed Home Time stretch. A 15-minute-or-longer activity stays separate and ends the stretch;
+    /// with only an arrival and no activities, the time stays untracked.
+    static func mixedHome(_ slices: [LogSlice], arrivals: [Date]) -> [LogSlice] {
+        guard !arrivals.isEmpty else { return slices }
+        let short = Double(transitionMinutes) * 60
+        func isShortThing(_ s: LogSlice) -> Bool {
+            guard let e = s.entry, !isTrip(e.entry), !e.entry.filedByYou, e.category != CategoryTree.sleep else { return false }
+            return s.end.timeIntervalSince(s.start) < short
+        }
+        var out = slices
+        for arrival in Set(arrivals).sorted(by: >) {
+            guard let from = out.firstIndex(where: { $0.start >= arrival.addingTimeInterval(-60) }) else { continue }
+            var first = -1, last = -1, things = 0, i = from
+            while i < out.count {
+                if isShortThing(out[i]) {
+                    things += 1
+                    if first < 0 { first = i }
+                    last = i
+                } else if out[i].entry != nil || out[i].end.timeIntervalSince(out[i].start) > short {
+                    break
+                }
+                i += 1
+            }
+            guard things >= 2, first >= 0 else { continue }
+            let start = out[first].start, end = out[last].end
+            let e = Entry(id: Entry.sensorId("hometime|\(Int(start.timeIntervalSince1970))"), title: "Mixed Home Time",
+                          start: start, end: end, category: CategoryTree.homeTime, source: .sensor, createdAt: start)
+            out.replaceSubrange(first...last, with: [LogSlice(start: start, end: end, entry: DayEntry(entry: e, occurrence: nil, start: start,
+                                                                                                    end: end, running: false, mark: .confirmed))])
+        }
+        return out
     }
 
     /// A gap this long or shorter between two things is moving from one to the next, not Untracked (the goal is no
@@ -251,13 +295,18 @@ public enum TimeLog {
         return slices.compactMap(\.entry).filter { $0.assumed && seen.insert($0.id).inserted }
     }
 
-    /// `a < b` in priority: rank, then newer, then the later start, then id (so the result is deterministic).
+    /// `a < b` in priority: rank, then (v1.8) a measured trip over phone use, then newer, then the later start, then id
+    /// (so the result is deterministic).
     static func beats(_ a: DayEntry, _ b: DayEntry) -> Bool {
         if a.rank != b.rank { return a.rank < b.rank }
+        if a.entry.source == .sensor, b.entry.source == .sensor, isTrip(a.entry) != isTrip(b.entry) { return isTrip(b.entry) }
         if a.entry.createdAt != b.entry.createdAt { return a.entry.createdAt < b.entry.createdAt }
         if a.start != b.start { return a.start < b.start }
         return a.id < b.id
     }
+
+    /// v1.8: a walk, drive or commute: on a supported trip, scrolling on the way doesn't take its time.
+    static func isTrip(_ e: Entry) -> Bool { e.category == CategoryTree.travel || e.category.hasPrefix(CategoryTree.travel + ".") }
 
     /// v1.6 D2: unfocused work counts half in the Work ring and the score; Tracked time stays as it was.
     public static func focusWeight(_ focus: Int?) -> Double { focus == 1 ? 0.5 : 1 }
@@ -327,6 +376,24 @@ public enum TimeLog {
     }
 
     /// Minutes per category in the resolved slices (Untracked included).
+    /// v1.8: minutes by how they're known: told (you or a confirmed assumption), measured (Health, sensors),
+    /// assumed (a class, an event or a planned routine nobody confirmed) and unknown.
+    public struct Coverage: Hashable, Sendable {
+        public var told = 0, measured = 0, assumed = 0, unknown = 0
+    }
+
+    public static func coverage(_ slices: [LogSlice]) -> Coverage {
+        var c = Coverage()
+        for s in slices {
+            let m = s.minutes
+            guard let e = s.entry else { c.unknown += m; continue }
+            if e.assumed { c.assumed += m }
+            else if e.entry.source == .health || e.entry.source == .sensor { c.measured += m }
+            else { c.told += m }
+        }
+        return c
+    }
+
     public static func totals(_ slices: [LogSlice]) -> [CategoryID: Int] {
         slices.reduce(into: [:]) { $0[$1.category, default: 0] += $1.minutes }
     }
@@ -334,5 +401,32 @@ public enum TimeLog {
     static func clock(_ d: Date, _ cal: Calendar) -> String { DateFormatter.local("H:mm", cal).string(from: d) }
     static func span(_ e: Entry, _ cal: Calendar) -> String {
         "\(clock(e.start, cal))–" + (e.end.map { clock($0, cal) } ?? "now")
+    }
+}
+
+public extension LocationTrace {
+    /// v1.8: when you got home: a visit at home after being elsewhere (one stay that iOS split in two counts once).
+    func homeArrivals(home: SavedPlace?, book: PlaceBook, in range: DateInterval) -> [Date] {
+        let homePlace = home.flatMap { book.place(at: $0.latitude, $0.longitude) } ?? book.places.first { $0.title.plainKey == "home" }
+        func atHome(_ v: PlaceVisit) -> Bool {
+            if let h = home, PlaceSuggester.meters(h.latitude, h.longitude, v.latitude, v.longitude) <= h.radius { return true }
+            return homePlace != nil && book.place(for: v)?.id == homePlace?.id
+        }
+        let sorted = visits.sorted { $0.arrival < $1.arrival }
+        let gap = Double(TimeLog.transitionMinutes) * 60
+        return sorted.indices.compactMap { i -> Date? in
+            let v = sorted[i]
+            guard range.contains(v.arrival), atHome(v) else { return nil }
+            if i > 0, atHome(sorted[i - 1]), (sorted[i - 1].departure ?? .distantFuture) > v.arrival.addingTimeInterval(-gap) { return nil }
+            return v.arrival
+        }
+    }
+}
+
+public extension AppState {
+    /// `TimeLog.past` with getting home from location visits as evidence for Mixed Home Time.
+    func past(in range: DateInterval, now: Date, calendar cal: Calendar) -> [LogSlice] {
+        TimeLog.past(entries, in: range, now: now, book: dayRules,
+                     homeArrivals: trace.homeArrivals(home: places.first { $0.id == "home" }, book: placeBook, in: range), calendar: cal)
     }
 }

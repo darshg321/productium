@@ -45,6 +45,7 @@ struct SettingsView: View {
                         .navigationTitle("Goals")
                 }
                 row("Categories", "square.grid.2x2.fill", .blue, "\(model.state.categories.nodes.count)") { CategoriesSettings() }
+                row("Activities", "square.on.square", .mint, nil) { ActivitySettings() }
                 row("Celebrations", "party.popper.fill", .pink, model.state.rewardSettings.level.title) { CelebrationSettings() }
             }
 
@@ -131,9 +132,10 @@ struct ClaudeSettings: View {
             }
 
             Section {
-                LabeledContent("Everything", value: AIFeature.box.route.title)
+                LabeledContent("Inbox and Whiteboard", value: AIFeature.box.route.title)
+                LabeledContent("In the background", value: AIFeature.refine.route.title)
             } header: { Text("Model") } footer: {
-                Text("The box, screenshots and the weekly note all use Sonnet at low effort. On this app's own requests it wrote a little over half the tokens Haiku 5.5 did, because Haiku's thinking can't be turned off.")
+                Text("What you type is read by Sonnet at low effort, so it answers quickly. Opus only runs in the background, after your task is already saved: a second look at a task's steps and the weekly review. If it's unavailable, what you saved stays as it is.")
             }
         }
         .listStyle(.insetGrouped)
@@ -482,16 +484,21 @@ struct StudySettings: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var m = model
         List {
             Section {
                 Stepper(value: Binding(get: { model.state.prefs.dailyWorkTarget ?? 60 },
                                        set: { model.state.prefs.dailyWorkTarget = $0 }), in: 15...480, step: 15) {
                     LabeledContent("Daily Work Target", value: durationLabel(model.state.prefs.dailyWorkTarget ?? 60))
                 }
-                Toggle("Small Sleep Trade-offs for Deadlines", isOn: $m.state.prefs.allowSleepTradeoffs)
             } footer: {
-                Text("Capped at 1 hour on rare nights, only for high-stakes writing or projects, and never before a test. Sleep is when studying gets stored.")
+                Text("Sleep is only cut when you choose it for a deadline that doesn't fit, and never below 5.5 hours.")
+            }
+            if !model.state.plan.warnings.isEmpty {
+                Section("Planner Notes") {
+                    ForEach(model.state.plan.warnings, id: \.self) { w in
+                        Text(w.message).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
             }
             Section {
                 NavigationLink { ThinksView() } label: { Label("How Much You Study, Learned", systemImage: "brain.head.profile") }
@@ -576,7 +583,7 @@ struct ScrollingAppsView: View {
         }
         List {
             if apps.isEmpty {
-                Section { Text("Apps show up here once they appear in a Screen Time screenshot you send the Inbox, or in a Shortcuts automation.") }
+                Section { Text("Apps show up here once a Shortcuts automation reports them.") }
             } else {
                 Section {
                     ForEach(apps, id: \.self) { name in
@@ -746,11 +753,6 @@ struct ConnectionSettings: View {
                     m.state.integrations.reminders = on ? await ReminderService.shared.requestAccess() : false
                     await ReminderService.shared.sync(model)
                 }
-                toggle("Screenshots", "photo.on.rectangle", .purple, model.state.integrations.photos) { on in
-                    m.state.integrations.photos = on ? await ScreenshotWatcher.shared.requestAccess() : false
-                    if m.state.integrations.photos { ScreenshotWatcher.shared.start() }
-                    model.save()
-                }
                 if model.state.integrations.health {
                     LabeledContent("Health Status", value: model.healthStatus.title)
                 }
@@ -759,7 +761,7 @@ struct ConnectionSettings: View {
                 Health: sleep (Watch or iPhone), workouts, steps, heart rate. Calendar: events become time the plan works around. \
                 Motion: walks and rides log themselves. Location: each entry knows where it happened, places name themselves, and \
                 Productium notices when your day differs from the plan. Reminders: your open tasks in a “Productium” list (its \
-                widget, your Watch and Siri show them). Screenshots: Screen Time screenshots are read on the phone by themselves.
+                widget, your Watch and Siri show them).
                 """)
             }
             Section {
@@ -1002,37 +1004,38 @@ struct FeedbackEditor: View {
     }
 }
 
-/// v1.3 H1: a file a day in a folder outside the app, so an uninstall doesn't take everything with it.
+/// v1.8: the keyed server copy is how data comes back after an uninstall; an export folder is optional.
 struct DailyBackupSection: View {
     @Environment(AppModel.self) private var model
     @State private var picking = false
 
+    private var recovery: (text: String, ok: Bool) {
+        switch Recovery.status(serverConnected: ClaudeClient.shared.serverConfigured, serverAt: ServerBackup.lastAt, now: Date()) {
+        case .current(let at): return (at.formatted(date: .abbreviated, time: .shortened), true)
+        case .stale(let at): return ("Last " + at.formatted(date: .abbreviated, time: .shortened), false)
+        case .never: return ("Not Yet", false)
+        case .notConnected: return ("Not Connected", false)
+        }
+    }
+
     var body: some View {
         let b = model.state.backup
         Section {
-            Button { picking = true } label: {
-                LabeledContent {
-                    Text(BackupService.hasFolder ? (b.folderName ?? "Folder") : "On My iPhone")
-                } label: {
-                    SettingsLabel(title: "Daily Backup Folder", symbol: "folder.fill", color: .blue)
-                }
-            }
-            .foregroundStyle(.primary)
-            .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { r in
-                if case .success(let url) = r { model.chooseBackupFolder(url) }
-            }
-            if let w = b.lastWrite {
-                let size = model.lastBackupBytes.map { " · " + ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? ""
-                LabeledContent("Last Daily Backup", value: w.formatted(date: .abbreviated, time: .shortened) + size)
-            }
-            if b.failing, let e = b.lastError {
-                Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.alert).font(.subheadline)
-            }
-            if let at = ServerBackup.lastAt {
-                LabeledContent("On the Server", value: at.formatted(date: .abbreviated, time: .shortened))
+            LabeledContent {
+                Text(recovery.text).foregroundStyle(recovery.ok ? Color.secondary : Theme.alert)
+            } label: {
+                SettingsLabel(title: "Server Recovery", symbol: recovery.ok ? "checkmark.icloud.fill" : "exclamationmark.icloud.fill",
+                              color: recovery.ok ? .green : .orange)
             }
             if let e = ServerBackup.lastError {
                 Label("Server copy: \(e)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.alert).font(.subheadline)
+            }
+            if let w = b.lastWrite {
+                let size = model.lastBackupBytes.map { " · " + ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? ""
+                LabeledContent("Last Copy on This Phone", value: w.formatted(date: .abbreviated, time: .shortened) + size)
+            }
+            if b.failing, let e = b.lastError {
+                Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.alert).font(.subheadline)
             }
             Button {
                 Task {
@@ -1046,8 +1049,23 @@ struct DailyBackupSection: View {
             }
             .disabled(model.backingUp)
         } header: { Text("Twice a Day") } footer: {
-            Text((BackupService.hasFolder ? "" : "Saved in Files → On My iPhone → \(AppInfo.name) → Backups. ")
-                 + "A sealed copy goes to the Productium server too, so a reinstall with the same API key can restore it.")
+            Text("A sealed copy goes to the Productium server, so a reinstall with the same API key can restore it.")
+        }
+        Section {
+            Button { picking = true } label: {
+                LabeledContent {
+                    Text(BackupService.hasFolder ? (b.folderName ?? "Folder") : "None")
+                } label: {
+                    SettingsLabel(title: "Export Folder", symbol: "folder.fill", color: .blue)
+                }
+            }
+            .foregroundStyle(.primary)
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { r in
+                if case .success(let url) = r { model.chooseBackupFolder(url) }
+            }
+        } header: { Text("Optional") } footer: {
+            Text(BackupService.hasFolder ? "Each backup is also saved as a file in this folder."
+                 : "Backup files are kept in Files → On My iPhone → \(AppInfo.name) → Backups. Pick a folder to also keep them elsewhere.")
         }
     }
 }
@@ -1143,7 +1161,7 @@ struct CelebrationSettings: View {
                 .labelsHidden()
                 Toggle("Sound", isOn: $m.state.rewardSettings.sound)
             } footer: {
-                Text("Full: a banner when you finish focus, a task or the day's plan, reach a new level or a streak week, and a bigger one for milestones and personal bests. Subtle: a light tap only. Off: nothing. Nothing is earned for just opening the app.")
+                Text("Full: a banner when you finish focus, a task or the day's plan, and a bigger one for milestones and personal bests. Subtle: a light tap only. Off: nothing. Nothing is earned for just opening the app.")
             }
             let recent = model.state.rewards.moments.suffix(8).reversed()
             if !recent.isEmpty {

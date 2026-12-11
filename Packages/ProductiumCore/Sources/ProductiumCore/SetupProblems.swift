@@ -3,7 +3,7 @@ import Foundation
 /// v1.6 E3 / F1: something that's on but isn't working (a permission iOS took away or never gave after a reinstall,
 /// an automation sending "App"). Today shows them first in Heads Up, once a day each, with a way to fix it.
 public struct SetupProblem: Hashable, Identifiable, Sendable {
-    public enum Fix: String, Sendable { case settings, shortcutsGuide, health, backupFolder }
+    public enum Fix: String, Sendable { case settings, shortcutsGuide, health, backupFolder, backupSettings }
     public var id: String
     public var title: String
     public var message: String
@@ -16,7 +16,10 @@ public struct SetupProblem: Hashable, Identifiable, Sendable {
 
 public enum SetupProblems {
     public struct Input: Sendable {
-        public var localBackupsOnly = false
+        /// v1.8: recovery is the keyed server copy; an export folder is optional.
+        public var serverConnected = false
+        public var serverBackupAt: Date?
+        public var hasFolder = false
         public var locationWanted = false
         /// iOS's answer: "always", "whenInUse", "denied", "notDetermined".
         public var location = "notDetermined"
@@ -41,10 +44,10 @@ public enum SetupProblems {
 
     public static func find(_ x: Input) -> [SetupProblem] {
         var out: [SetupProblem] = []
-        if x.localBackupsOnly {
-            out.append(SetupProblem(id: "backups", title: "Backups Are Deleted If You Uninstall",
-                                    message: "Your backup files are inside Productium. Pick a folder in iCloud Drive to keep them after an uninstall.",
-                                    fix: .backupFolder, fixTitle: "Fix"))
+        if let message = Recovery.problem(serverConnected: x.serverConnected, serverAt: x.serverBackupAt,
+                                          hasFolder: x.hasFolder, now: x.now) {
+            out.append(SetupProblem(id: "backups", title: "No Recent Backup Off This Phone", message: message,
+                                    fix: .backupSettings, fixTitle: "Open Backup"))
         }
         if x.locationWanted && x.location == "denied" {
             out.append(SetupProblem(id: "location", title: "Location Is Off",
@@ -79,5 +82,30 @@ public enum SetupProblems {
     /// The ones not dismissed today.
     public static func showing(_ all: [SetupProblem], dismissed: Set<String>, today: DayKey) -> [SetupProblem] {
         all.filter { !dismissed.contains($0.dismissKey(on: today)) }
+    }
+}
+
+/// v1.8: whether the data can be recovered after an uninstall. The keyed server copy is the standard path.
+public enum Recovery {
+    /// A server copy older than this no longer counts as recoverable.
+    public static let staleAfter: TimeInterval = 3 * 86400
+
+    public enum Status: Equatable, Sendable { case current(Date), stale(Date), never, notConnected }
+
+    public static func status(serverConnected: Bool, serverAt: Date?, now: Date) -> Status {
+        guard serverConnected else { return .notConnected }
+        guard let at = serverAt else { return .never }
+        return now.timeIntervalSince(at) < staleAfter ? .current(at) : .stale(at)
+    }
+
+    /// Nil when a recent server copy or an export folder exists.
+    public static func problem(serverConnected: Bool, serverAt: Date?, hasFolder: Bool, now: Date) -> String? {
+        guard !hasFolder else { return nil }
+        switch status(serverConnected: serverConnected, serverAt: serverAt, now: now) {
+        case .current: return nil
+        case .notConnected: return "Add your Productium API key so a sealed copy is kept on the server."
+        case .never: return "No copy has reached the Productium server yet. Try Back Up Now."
+        case .stale: return "The last server copy is more than 3 days old. Try Back Up Now."
+        }
     }
 }
