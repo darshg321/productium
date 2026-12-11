@@ -263,18 +263,18 @@ private struct WhiteboardDevices: View {
     private func refresh() async {
         guard let client = WhiteboardClient() else { return }
         do { devices = try await client.devices(); error = nil }
-        catch { if !Task.isCancelled { error = "Couldn't load connected devices." } }
+        catch { if !Task.isCancelled { self.error = "Couldn't load connected devices." } }
     }
 
     private func pair() async {
         guard let client = WhiteboardClient() else { return }
         do { code = try await client.pair(); error = nil }
-        catch { error = "Couldn't get a pairing code." }
+        catch { self.error = "Couldn't get a pairing code." }
     }
 
     private func revoke(_ id: String) async {
         guard let client = WhiteboardClient() else { return }
         do { try await client.revoke(id); await refresh() }
-        catch { error = "Couldn't revoke access." }
+        catch { self.error = "Couldn't revoke access." }
     }
 }
