@@ -851,6 +851,21 @@ final class AppModel {
         state = next
     }
 
+    func add(_ item: WorkItem) {
+        let dup = state.items.contains {
+            $0.title.lowercased() == item.title.lowercased() && cal.isDate($0.due, inSameDayAs: item.due)
+        }
+        guard !dup else { return }
+        state.items.append(item)
+        followUp(new: item)
+    }
+
+    private func followUp(new item: WorkItem) {
+        if [.application, .essay, .project].contains(item.kind), item.due.timeIntervalSinceNow > 10 * 86400, item.parentId == nil {
+            Task { await decompose(item.id) }
+        }
+    }
+
     func update(_ item: WorkItem) {
         guard let i = state.items.firstIndex(where: { $0.id == item.id }) else { return }
         state.items[i] = item
