@@ -212,6 +212,30 @@ final class V18CommuteTests: XCTestCase {
         XCTAssertEqual(es.first?.note, "From school")
     }
 
+    func testTheUsualTripPicksTheWalkHome() {
+        let walk = { (h: Int, m: Int, mins: Int) in
+            MotionSpan(start: Fx.mon(h, m), end: Fx.mon(h, m).addingTimeInterval(Double(mins) * 60), kind: .walking, confidence: 2)
+        }
+        let motion = [walk(15, 5, 40), walk(15, 50, 18)]
+        let walks = { (usual: ClosedRange<Int>?) in
+            SchoolCommute.walks(motion, day: Days.dayInterval(Fx.mon(12), self.cal), now: Fx.mon(17), schoolEnd: Fx.mon(15),
+                                leaving: { SchoolLeaveWindow().contains($0, calendar: self.cal) }, usual: (nil, usual))
+        }
+        XCTAssertEqual(walks(15...20).home?.start, Fx.mon(15, 50), "a 40-minute wander isn't the usual walk home")
+        XCTAssertEqual(walks(nil).home?.start, Fx.mon(15, 5), "without a usual range, the longest")
+    }
+
+    func testATripHomeWithItsDirectionIsLearnedOutsideTheWindow() {
+        var es = Fx.timetable
+        for d in [1, 3] {
+            es.append(Entry(title: "Commute", start: Fx.mon(15, 45, plusDays: d), end: Fx.mon(16, 3, plusDays: d),
+                            category: CategoryTree.travel, note: "From school", source: .sensor, createdAt: Fx.mon(16, 3, plusDays: d)))
+        }
+        let r = Routine.fromLog(es, tree: CategoryTree(), now: Fx.mon(12, plusDays: 6), calendar: cal)
+        XCTAssertEqual(r.first { $0.id == "from_school" }?.samples, [18, 18])
+        XCTAssertEqual(r.first { $0.id == "to_school" }?.samples, [])
+    }
+
     func testAWalkOwnsItsTimeWhenAnAppIsOpen() {
         let walk = Entry(title: "Commute", start: Fx.mon(15, 10), end: Fx.mon(15, 30), category: CategoryTree.travel, source: .sensor,
                          createdAt: Fx.mon(15, 30))

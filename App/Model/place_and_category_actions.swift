@@ -104,7 +104,9 @@ extension AppModel {
         guard isSchoolDay(now) else { return }
         let schoolEnd = Days.expand(state.entries, in: today, now: now, book: state.dayRules, calendar: cal)
             .filter { $0.entry.source != .plan && state.categories.isUnder($0.category, CategoryTree.school) }.map(\.end).max()
-        let walks = SchoolCommute.walks(state.motion, day: today, now: now, schoolEnd: schoolEnd, leaving: isSchoolLeaveTime)
+        let rs = routines
+        let walks = SchoolCommute.walks(state.motion, day: today, now: now, schoolEnd: schoolEnd, leaving: isSchoolLeaveTime,
+                                        usual: (rs.first { $0.id == "to_school" }?.range, rs.first { $0.id == "from_school" }?.range))
         if let walk = walks.toSchool {
             SchoolCommute.record(from: walk.start, to: walk.end, towardSchool: true, entries: &state.entries)
         }

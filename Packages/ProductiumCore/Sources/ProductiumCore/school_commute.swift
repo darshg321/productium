@@ -16,17 +16,25 @@ public struct SchoolLeaveWindow: Codable, Hashable, Sendable {
 }
 
 public enum SchoolCommute {
-    /// v1.8: without Always Location, walks bound the trip both ways: the longest one in the morning leave window, and
-    /// the longest one starting within an hour after school ends. Walks under 5 minutes are moving around, not a commute.
-    public static func walks(_ motion: [MotionSpan], day: DateInterval, now: Date, schoolEnd: Date?,
-                             leaving: (Date) -> Bool) -> (toSchool: MotionSpan?, home: MotionSpan?) {
+    /// v1.8: without Always Location, walks bound the trip both ways: one in the morning leave window, and one starting
+    /// within an hour after school ends. Walks under 5 minutes are moving around, not a commute. With a usual range for
+    /// that direction, the walk closest to it wins; otherwise the longest.
+    public static func walks(_ motion: [MotionSpan], day: DateInterval, now: Date, schoolEnd: Date?, leaving: (Date) -> Bool,
+                             usual: (toSchool: ClosedRange<Int>?, home: ClosedRange<Int>?) = (nil, nil))
+        -> (toSchool: MotionSpan?, home: MotionSpan?) {
         let done = motion.filter { $0.kind == .walking && $0.confidence >= 1 && $0.start >= day.start && $0.end <= now && $0.minutes >= 5 }
-        let out = done.filter { leaving($0.start) }.max { $0.minutes < $1.minutes }
+        let out = pick(done.filter { leaving($0.start) }, usual: usual.toSchool)
         let home = schoolEnd.flatMap { end in
-            done.filter { $0.start >= end.addingTimeInterval(-10 * 60) && $0.start <= end.addingTimeInterval(3600) }
-                .max { $0.minutes < $1.minutes }
+            pick(done.filter { $0.start >= end.addingTimeInterval(-10 * 60) && $0.start <= end.addingTimeInterval(3600) }, usual: usual.home)
         }
         return (out, home)
+    }
+
+    static func pick(_ walks: [MotionSpan], usual: ClosedRange<Int>?) -> MotionSpan? {
+        guard let u = usual else { return walks.max { $0.minutes < $1.minutes } }
+        let mid = Double(u.lowerBound + u.upperBound) / 2
+        let fits = walks.filter { Double($0.minutes) >= Double(u.lowerBound) * 0.5 && Double($0.minutes) <= Double(u.upperBound) * 1.5 + 5 }
+        return fits.min { abs(Double($0.minutes) - mid) < abs(Double($1.minutes) - mid) } ?? walks.max { $0.minutes < $1.minutes }
     }
 
     public static func record(from start: Date, to end: Date, towardSchool: Bool, entries: inout [Entry]) {
