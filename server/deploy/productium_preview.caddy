@@ -1,0 +1,37 @@
+# preview.productium.darsh.app: the dev branch's productium-server (127.0.0.1:8791, its own data), installed to
+# /etc/caddy/productium_preview.caddy by `install.sh preview`. AI and other /v1/* calls still go to the one claude-server.
+preview.productium.darsh.app {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+	log {
+		output file /var/log/caddy/productium-preview.log
+	}
+	request_body /v1/backup {
+		max_size 40MB
+	}
+	request_body /v1/wb/* {
+		max_size 16MB
+	}
+
+	@productium path /v1/g/* /v1/backup /v1/backup/* /v1/wb /v1/wb/* /whiteboard /whiteboard/*
+	handle @productium {
+		reverse_proxy 127.0.0.1:8791
+	}
+
+	@claude path /v1/* /health /llms.txt
+	handle @claude {
+		reverse_proxy 127.0.0.1:8787 {
+			flush_interval -1
+			transport http {
+				read_timeout 15m
+			}
+		}
+	}
+
+	handle {
+		respond "Productium preview" 404
+	}
+}

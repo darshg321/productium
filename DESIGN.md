@@ -33,8 +33,9 @@ Read the migration rule below, then jump to the relevant area. The rest is refer
   && swift build --build-tests && swift test --skip-build [--filter X]`. The App only compiles on CI (no Mac).
 - Box evals without network: `cd scripts/inbox-eval && swift run -q H --v12-reference`.
 - Productium server: `server/` (see §9a). Tests: `cd server && uv venv && uv pip install -r requirements.txt pytest &&
-  .venv/bin/python -m pytest tests`. A push to `main` deploys it on the Pi (`pi-deploy`, `/etc/pi-deploy/productium.conf`); by hand:
-  `rsync -a server/ pi:/tmp/productium-server-src/ && ssh pi sudo /tmp/productium-server-src/deploy/install.sh`.
+  .venv/bin/python -m pytest tests`. The `deploy` workflow runs the tests, then deploys on the Pi's self-hosted runner: a push to `dev` to
+  preview.productium.darsh.app (`install.sh preview`: own user, data, service, port 8791), to `main` to productium.darsh.app.
+  By hand: `rsync -a server/ pi:/tmp/productium-server-src/ && ssh pi sudo /tmp/productium-server-src/deploy/install.sh [preview]`.
 - Dev app on the phone: Productium Dev (`com.darshg321.productium.dev.573BBB2JRN` once signed). Install / update over
   USB: download the `dev-build` IPA, sign with `flatpak run --filesystem=<dir> --command=plumesign
   dev.khcrysalis.PlumeImpactor sign --package <ipa> --apple-id --output <signed.ipa>` (the saved account and key are

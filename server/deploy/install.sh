@@ -1,14 +1,23 @@
 #!/usr/bin/env bash
-# Installs or updates productium-server on the Pi and the Caddy site for productium.darsh.app.
-# Run from a checkout of the repo: sudo server/deploy/install.sh   (pi-deploy runs it after each push to main)
+# Installs or updates productium-server on the Pi and its Caddy site.
+#   sudo server/deploy/install.sh [prod|preview]   (default prod: productium.darsh.app)
+# preview (preview.productium.darsh.app) has its own user, copy, data, env, service, port and Caddy site, so it never
+# touches production. The deploy workflow runs this through /usr/local/sbin/productium-deploy.
 set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "run with sudo"; exit 1; }
+TARGET="${1:-prod}"
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-APP=/opt/productium-server
-STATE=/var/lib/productium-server
+case "$TARGET" in
+  prod)    NAME=productium-server;         PORT=8790; SITE=productium;         HOST=productium.darsh.app ;;
+  preview) NAME=productium-server-preview; PORT=8791; SITE=productium_preview; HOST=preview.productium.darsh.app ;;
+  *) echo "usage: install.sh [prod|preview]"; exit 2 ;;
+esac
+APP=/opt/$NAME
+STATE=/var/lib/$NAME
+ENV=/etc/$NAME.env
 
-id productium-server &>/dev/null || useradd --system --home-dir "$STATE" --shell /usr/sbin/nologin productium-server
-install -d -o productium-server -g productium-server -m 700 "$STATE"
+id "$NAME" &>/dev/null || useradd --system --home-dir "$STATE" --shell /usr/sbin/nologin "$NAME"
+install -d -o "$NAME" -g "$NAME" -m 700 "$STATE"
 
 # v1.8 Whiteboard page (served at /whiteboard): built from web/ when Node is installed, else /whiteboard says so.
 if command -v npm >/dev/null; then
@@ -25,29 +34,37 @@ if ! cmp -s "$APP/requirements.txt" "$APP/.venv/.requirements.txt"; then
   "$APP/.venv/bin/pip" install -q -r "$APP/requirements.txt"
   cp "$APP/requirements.txt" "$APP/.venv/.requirements.txt"
 fi
-[[ -f /etc/productium-server.env ]] || install -m 644 "$APP/deploy/productium-server.env.example" /etc/productium-server.env
+if [[ ! -f "$ENV" ]]; then
+  sed -e "s|^# /etc/productium-server.env|# $ENV|" -e "s|^PRODUCTIUM_SERVER_PORT=.*|PRODUCTIUM_SERVER_PORT=$PORT|" \
+    -e "s|^PRODUCTIUM_SERVER_DATA=.*|PRODUCTIUM_SERVER_DATA=$STATE|" "$APP/deploy/productium-server.env.example" > "$ENV"
+  chmod 644 "$ENV"
+fi
+PORT=$(sed -n 's/^PRODUCTIUM_SERVER_PORT=//p' "$ENV" | tail -1)
 
-install -m 644 "$APP/deploy/productium-server.service" /etc/systemd/system/productium-server.service
+sed -e "s|productium-server|$NAME|g" -e "s|productium\.darsh\.app|$HOST|" "$APP/deploy/productium-server.service" \
+  > "/etc/systemd/system/$NAME.service"
+chmod 644 "/etc/systemd/system/$NAME.service"
 systemctl daemon-reload
-systemctl enable productium-server >/dev/null
-systemctl restart productium-server
+systemctl enable "$NAME" >/dev/null
+systemctl restart "$NAME"
 
-# Caddy: the site lives in its own file; the Caddyfile only imports it.
-install -m 644 "$APP/deploy/productium.caddy" /etc/caddy/productium.caddy.new
-grep -q '^import /etc/caddy/productium.caddy' /etc/caddy/Caddyfile || echo 'import /etc/caddy/productium.caddy' >> /etc/caddy/Caddyfile
-cp -a /etc/caddy/productium.caddy /etc/caddy/productium.caddy.old 2>/dev/null || true
-mv /etc/caddy/productium.caddy.new /etc/caddy/productium.caddy
+# Caddy: each site lives in its own file; the Caddyfile only imports them.
+CONF=/etc/caddy/$SITE.caddy
+install -m 644 "$APP/deploy/$SITE.caddy" "$CONF.new"
+grep -q "^import $CONF\$" /etc/caddy/Caddyfile || echo "import $CONF" >> /etc/caddy/Caddyfile
+cp -a "$CONF" "$CONF.old" 2>/dev/null || true
+mv "$CONF.new" "$CONF"
 if caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
   systemctl reload caddy
 else
   echo "Caddy config invalid; keeping the old site" >&2
-  [[ -f /etc/caddy/productium.caddy.old ]] && mv /etc/caddy/productium.caddy.old /etc/caddy/productium.caddy
+  [[ -f "$CONF.old" ]] && mv "$CONF.old" "$CONF"
   exit 1
 fi
 
 for _ in $(seq 1 15); do
-  curl -fs --max-time 3 http://127.0.0.1:8790/health >/dev/null && { echo "productium-server is up"; exit 0; }
+  curl -fs --max-time 3 "http://127.0.0.1:$PORT/health" >/dev/null && { echo "$NAME is up"; exit 0; }
   sleep 1
 done
-echo "productium-server didn't answer" >&2
+echo "$NAME didn't answer" >&2
 exit 1
