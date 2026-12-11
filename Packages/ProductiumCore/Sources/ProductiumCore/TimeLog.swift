@@ -193,7 +193,12 @@ public enum TimeLog {
         let r = DateInterval(start: range.start, end: end)
         let occ = Days.expand(entries, in: r, now: now, book: book, calendar: cal)
             .filter { !$0.isPlannedSession }
-        let arrivals = homeArrivals + occ.filter { isTrip($0.entry) && $0.end <= end && isHomeward($0.entry) }.map(\.end)
+        let trips = occ.filter { isTrip($0.entry) && $0.end <= end && isHomeward($0.entry) }.map(\.end)
+        var arrivals: [Date] = []
+        for a in (homeArrivals.filter(r.contains) + trips).sorted()
+            where arrivals.last.map({ a.timeIntervalSince($0) > Double(transitionMinutes) * 60 }) ?? true {
+            arrivals.append(a)
+        }
         return mixedHome(transitions(resolve(occ, in: r)), arrivals: arrivals)
     }
 
@@ -396,5 +401,32 @@ public enum TimeLog {
     static func clock(_ d: Date, _ cal: Calendar) -> String { DateFormatter.local("H:mm", cal).string(from: d) }
     static func span(_ e: Entry, _ cal: Calendar) -> String {
         "\(clock(e.start, cal))–" + (e.end.map { clock($0, cal) } ?? "now")
+    }
+}
+
+public extension LocationTrace {
+    /// v1.8: when you got home: a visit at home after being elsewhere (one stay that iOS split in two counts once).
+    func homeArrivals(home: SavedPlace?, book: PlaceBook, in range: DateInterval) -> [Date] {
+        let homePlace = home.flatMap { book.place(at: $0.latitude, $0.longitude) } ?? book.places.first { $0.title.plainKey == "home" }
+        func atHome(_ v: PlaceVisit) -> Bool {
+            if let h = home, PlaceSuggester.meters(h.latitude, h.longitude, v.latitude, v.longitude) <= h.radius { return true }
+            return homePlace != nil && book.place(for: v)?.id == homePlace?.id
+        }
+        let sorted = visits.sorted { $0.arrival < $1.arrival }
+        let gap = Double(TimeLog.transitionMinutes) * 60
+        return sorted.indices.compactMap { i in
+            let v = sorted[i]
+            guard range.contains(v.arrival), atHome(v) else { return nil }
+            if i > 0, atHome(sorted[i - 1]), (sorted[i - 1].departure ?? .distantFuture) > v.arrival.addingTimeInterval(-gap) { return nil }
+            return v.arrival
+        }
+    }
+}
+
+public extension AppState {
+    /// `TimeLog.past` with getting home from location visits as evidence for Mixed Home Time.
+    func past(in range: DateInterval, now: Date, calendar cal: Calendar) -> [LogSlice] {
+        TimeLog.past(entries, in: range, now: now, book: dayRules,
+                     homeArrivals: trace.homeArrivals(home: places.first { $0.id == "home" }, book: placeBook, in: range), calendar: cal)
     }
 }

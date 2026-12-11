@@ -52,6 +52,28 @@ final class V18MixedHomeTests: XCTestCase {
         XCTAssertFalse(s.contains { $0.category == CategoryTree.homeTime })
         XCTAssertTrue(s.contains { $0.entry == nil && $0.minutes >= 90 })
     }
+
+    func testGettingHomeFromALocationVisitCounts() {
+        var state = AppState()
+        state.places = [SavedPlace(id: "home", name: "Home", latitude: 43.7, longitude: -79.4)]
+        state.trace.add(PlaceVisit(latitude: 43.75, longitude: -79.3, arrival: Fx.mon(8), departure: Fx.mon(14, 50)))
+        state.trace.add(PlaceVisit(latitude: 43.7, longitude: -79.4, arrival: Fx.mon(15, 15)))
+        state.entries = [entry("Snack", 15, 20, 10, CategoryTree.meals), entry("Texting", 15, 30, 8, CategoryTree.messaging),
+                         entry("Math", 16, 0, 60, CategoryTree.studying)]
+        let range = DateInterval(start: Fx.mon(15), end: Fx.mon(19))
+        let s = state.past(in: range, now: Fx.mon(19), calendar: Fx.cal)
+        XCTAssertEqual(s.filter { $0.category == CategoryTree.homeTime }.map(\.minutes), [18])
+        XCTAssertFalse(slices(state.entries).contains { $0.category == CategoryTree.homeTime }, "no arrival, no stretch")
+    }
+
+    func testOneStaySplitInTwoIsOneArrival() {
+        var trace = LocationTrace()
+        let home = SavedPlace(id: "home", name: "Home", latitude: 43.7, longitude: -79.4)
+        trace.add(PlaceVisit(latitude: 43.7, longitude: -79.4, arrival: Fx.mon(15), departure: Fx.mon(16)))
+        trace.add(PlaceVisit(latitude: 43.7, longitude: -79.4, arrival: Fx.mon(16, 5)))
+        let arrivals = trace.homeArrivals(home: home, book: PlaceBook(), in: DateInterval(start: Fx.mon(0), end: Fx.mon(23)))
+        XCTAssertEqual(arrivals, [Fx.mon(15)])
+    }
 }
 
 final class V18ActivityMergeTests: XCTestCase {

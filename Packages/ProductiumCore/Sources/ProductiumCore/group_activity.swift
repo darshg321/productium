@@ -44,7 +44,7 @@ public struct GroupActivity: Codable, Hashable, Sendable {
                 return block(e.entry, start: s.start, end: s.end)
             }
         }
-        let past = scheduled(TimeLog.past(state.entries, in: day, now: now, book: state.dayRules, calendar: cal))
+        let past = scheduled(state.past(in: day, now: now, calendar: cal))
         let upcoming = DateInterval(start: now, end: day.end)
         let occurrences = Days.expand(state.entries, in: upcoming, now: now, book: state.dayRules, calendar: cal)
             .filter { !$0.running && ($0.source == .plan || $0.start >= now) }

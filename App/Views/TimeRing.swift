@@ -76,7 +76,7 @@ struct DrillSheet: View {
 
     var body: some View {
         let tree = model.state.categories
-        let slices = TimeLog.past(model.state.entries, in: range, now: Date(), book: model.state.dayRules, calendar: .current)
+        let slices = model.state.past(in: range, now: Date(), calendar: .current)
             .filter { s in
                 if let g = CategoryGroup(rawValue: id) { return tree.group(s.category) == g }
                 return s.category == id || tree.isUnder(s.category, id)

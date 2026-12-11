@@ -50,7 +50,7 @@ extension AppModel {
 
     func confirmAll(in range: DateInterval) {
         let now = Date()
-        let slices = TimeLog.past(state.entries, in: range, now: now, book: state.dayRules, calendar: cal)
+        let slices = state.past(in: range, now: now, calendar: cal)
         confirmAll(TimeLog.confirmationQueue(slices, now: now, tree: state.categories, schoolDay: isSchoolDay(range.start)))
     }
 

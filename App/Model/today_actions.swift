@@ -77,7 +77,7 @@ extension AppModel {
     /// Today's resolved log (Today's cards share one computation per minute).
     func todaySlices(_ now: Date) -> [LogSlice] {
         memo("todaySlices", now: now) {
-            TimeLog.past(state.entries, in: Days.dayInterval(now, cal), now: now, book: state.dayRules, calendar: cal)
+            state.past(in: Days.dayInterval(now, cal), now: now, calendar: cal)
         }
     }
 

@@ -55,7 +55,7 @@ struct SourceConfidenceLine: View {
     let range: DateInterval
 
     var body: some View {
-        let c = TimeLog.coverage(TimeLog.past(model.state.entries, in: range, now: Date(), book: model.state.dayRules, calendar: model.cal))
+        let c = TimeLog.coverage(model.state.past(in: range, now: Date(), calendar: model.cal))
         Text("Told \(minutesLabel(c.told)) · Measured \(minutesLabel(c.measured)) · Assumed \(minutesLabel(c.assumed)) · Unknown \(minutesLabel(c.unknown))")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }

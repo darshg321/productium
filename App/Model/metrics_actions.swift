@@ -12,7 +12,7 @@ extension AppModel {
               LocalStore.defaults.string(forKey: "metrics.day") != DayKeys.key(yesterday, cal), isTracked(yesterday) else { return }
         LocalStore.defaults.set(DayKeys.key(yesterday, cal), forKey: "metrics.day")
         let range = DateInterval(start: yesterday, end: today)
-        let c = TimeLog.coverage(TimeLog.past(state.entries, in: range, now: now, book: state.dayRules, calendar: cal))
+        let c = TimeLog.coverage(state.past(in: range, now: now, calendar: cal))
         let delivered = await UNUserNotificationCenter.current().deliveredNotifications().filter { range.contains($0.date) }
         let kinds = Dictionary(grouping: delivered, by: { $0.request.identifier.split(separator: ".").prefix(2).joined(separator: ".") })
             .map { "\($0.key) \($0.value.count)" }.sorted().joined(separator: ", ")
