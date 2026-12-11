@@ -137,7 +137,7 @@ struct OnboardingView: View {
             Text("New in Productium").font(.largeTitle.weight(.bold))
             VStack(alignment: .leading, spacing: 14) {
                 reason("Life Goals", "Set goals and milestones to link your tasks to, or continue without adding any.", "flag", .blue)
-                reason("Progress", "See your skill levels, overall progress and tracking streak in Skills.", "chart.line.uptrend.xyaxis", .purple)
+                reason("Progress", "Finished tasks and steps add up to milestones, in Tasks and Review.", "chart.line.uptrend.xyaxis", .purple)
             }
         }
     }

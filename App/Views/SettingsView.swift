@@ -1161,7 +1161,7 @@ struct CelebrationSettings: View {
                 .labelsHidden()
                 Toggle("Sound", isOn: $m.state.rewardSettings.sound)
             } footer: {
-                Text("Full: a banner when you finish focus, a task or the day's plan, reach a new level or a streak week, and a bigger one for milestones and personal bests. Subtle: a light tap only. Off: nothing. Nothing is earned for just opening the app.")
+                Text("Full: a banner when you finish focus, a task or the day's plan, and a bigger one for milestones and personal bests. Subtle: a light tap only. Off: nothing. Nothing is earned for just opening the app.")
             }
             let recent = model.state.rewards.moments.suffix(8).reversed()
             if !recent.isEmpty {

@@ -162,7 +162,7 @@ extension AppModel {
 
     func removeGoal(_ id: UUID) { state.goals.removeAll { $0.id == id }; save() }
 
-    /// Closing a goal, keeping a limit, a fully tracked day, beating your usual: checked after each replan, each once a day.
+    /// Closing a goal, keeping a limit: checked after each replan, each once a day. A fully tracked day earns nothing (v1.8 §7).
     func checkGoalMoments() {
         let now = Date()
         let month = cal.dateInterval(of: .month, for: now)
@@ -175,17 +175,12 @@ extension AppModel {
                 celebrate(.goalClosed(title: g.title, weekly: g.period == .week, daysThisMonth: n))
             }
         }
-        // At bedtime: limits kept and the tracking goal.
+        // At bedtime: limits kept.
         guard let bed = state.plan.blocks.first(where: { $0.kind == .sleep && cal.isDate($0.start, inSameDayAs: now) })?.start,
               now >= bed.addingTimeInterval(-20 * 60), now < bed.addingTimeInterval(3 * 3600) else { return }
         for g in state.goals where g.active && g.direction == .atMost && g.period == .day {
             let p = progress(g)
             if p.met { celebrate(.limitKept(title: g.title, minutes: p.value, limit: g.target)) }
-        }
-        if progress(Goal.trackingGaps).met {
-            let n = Goals.daysMet(Goal.trackingGaps, days: days, entries: state.entries, tree: state.categories, items: state.items,
-                                  now: now, book: state.dayRules, calendar: cal)
-            celebrate(.trackedDay(daysThisMonth: max(1, n)))
         }
     }
 

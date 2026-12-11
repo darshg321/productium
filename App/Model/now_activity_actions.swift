@@ -17,7 +17,7 @@ extension AppModel {
     /// After every replan, intent and button press (each keeps it alive), and when the app goes to the background (B2).
     func syncNowActivity(retryVisibility: Bool = true) {
         let foreground = UIApplication.shared.applicationState == .active
-        RunningActivity.sync(nowState(), rings: rings(Date()), busy: aiWorking, streak: progress?.current, foreground: foreground,
+        RunningActivity.sync(nowState(), rings: rings(Date()), busy: aiWorking, foreground: foreground,
                             retryVisibility: retryVisibility)
         checkRings()
     }

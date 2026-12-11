@@ -16,6 +16,13 @@ public struct ReviewExperiment: Codable, Hashable, Sendable {
     public let startedAt: Date
     /// The measure before the experiment (share, ratio or minutes, by kind).
     public let baseline: Double
+
+    public init(kind: WeekFinding.Kind, text: String, startedAt: Date, baseline: Double) {
+        self.kind = kind
+        self.text = text
+        self.startedAt = startedAt
+        self.baseline = baseline
+    }
 }
 
 public struct WeekSummary: Hashable, Sendable {
