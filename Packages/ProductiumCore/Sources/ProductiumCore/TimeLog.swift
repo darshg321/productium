@@ -414,7 +414,7 @@ public extension LocationTrace {
         }
         let sorted = visits.sorted { $0.arrival < $1.arrival }
         let gap = Double(TimeLog.transitionMinutes) * 60
-        return sorted.indices.compactMap { i in
+        return sorted.indices.compactMap { i -> Date? in
             let v = sorted[i]
             guard range.contains(v.arrival), atHome(v) else { return nil }
             if i > 0, atHome(sorted[i - 1]), (sorted[i - 1].departure ?? .distantFuture) > v.arrival.addingTimeInterval(-gap) { return nil }
