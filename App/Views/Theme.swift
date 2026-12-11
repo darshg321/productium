@@ -97,6 +97,7 @@ enum Theme {
         case .breakdown: return .purple
         case .review: return .teal
         case .taxonomy: return .orange
+        case .refine: return .indigo
         }
     }
 
@@ -106,6 +107,7 @@ enum Theme {
         case .breakdown: return "list.bullet.indent"
         case .review: return "text.book.closed"
         case .taxonomy: return "square.stack.3d.up"
+        case .refine: return "wand.and.stars"
         }
     }
 

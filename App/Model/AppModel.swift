@@ -11,10 +11,12 @@ final class AppModel {
 
     var state: AppState
     var toast: String? {
-        didSet { toastUndo = nil }
+        didSet { toastUndo = nil; toastAction = nil }
     }
     /// The toast's Undo (finishing a task can be taken back).
     var toastUndo: UUID?
+    /// v1.8: any other Undo (an automatic log deleted from the Live Activity).
+    @ObservationIgnored var toastAction: (() -> Void)?
     var pendingInvite: String?
     @ObservationIgnored var groupActivityTask: Task<Void, Never>?
     @ObservationIgnored var groupActivityPending = false
@@ -22,12 +24,19 @@ final class AppModel {
     @ObservationIgnored var groupActivityEntries: [Entry] = []
     @ObservationIgnored var refreshingLeaderboards = false
     var leavingGroup: String?
+    /// v1.8: today's task a group member picked for you, and each group's shared quest (by group id).
+    var groupPicks: [String: GroupPick] = [:]
+    var groupQuests: [String: GroupQuest] = [:]
+    /// v1.8: tasks you said Not Now to on Today (cleared at midnight), and today's last material plan change.
+    var skippedNext: (day: Date, ids: Set<UUID>) = (.distantPast, [])
+    var planChanges: (at: Date, lines: [String])?
     /// Dev test runner: the card id a screen should scroll to (`scroll <card>`).
     var scrollTarget: String?
     static let setupVersion = 5
     var setupDone = LocalStore.defaults.integer(forKey: "setup.version")
     var setupRelease = LocalStore.defaults.string(forKey: "setup.release")
-    var needsSetup: Bool { setupDone < Self.setupVersion || setupRelease != UpdateChecker.installed }
+    /// v1.8: setup only reopens when an update adds setup pages, not on every release.
+    var needsSetup: Bool { setupDone < Self.setupVersion }
 
     func finishSetup() {
         setupDone = Self.setupVersion
@@ -59,6 +68,10 @@ final class AppModel {
     /// v1.3 E: prompts set to Alarm, from the last scheduling pass.
     @ObservationIgnored var promptAlarms: [PlannedAlarm] = []
     var busy: Set<String> = []
+    /// v1.8: where the last Box message is: saved, being read, waiting on a choice, done or failed.
+    enum BoxPhase: Equatable { case saved, working, needsChoice, done(String), failed(String) }
+    var boxPhase: BoxPhase?
+    @ObservationIgnored var providerMs: Int?
     /// Claude working in the background ("Sorting categories"), shown on Today and the Live Activity.
     var aiWorking: String? {
         didSet { if aiWorking != oldValue { syncNowActivity() } }
@@ -93,6 +106,11 @@ final class AppModel {
     @ObservationIgnored var inferenceWorkouts: (at: Date, values: [WorkoutSample]) = (.distantPast, [])
     @ObservationIgnored var recapCache: (key: MemoKey, moods: [MoodEntry], first: Date, value: WeekRecap?)?
     @ObservationIgnored private var lastPlanInput: Int?
+    @ObservationIgnored private var estimateForecastTask: Task<Void, Never>?
+    var whiteboardPending: [WhiteboardRequest] = []
+    var whiteboardBoard: String?
+    var whiteboardSyncing = false
+    var whiteboardError = false
     @ObservationIgnored var perfLogged: [String: Date] = [:]
 
     init() {
@@ -174,7 +192,7 @@ final class AppModel {
         saveTask = Task.detached(priority: .utility) {
             try? await Task.sleep(nanoseconds: 400_000_000)
             if Task.isCancelled { return }
-            if let e = Persistence.save(snapshot, now: now) {
+            if let e = Persistence.save(snapshot, now: now, cancellable: true) {
                 await MainActor.run { AppModel.shared.log(.storage, "save_failed", level: .error, ["error": e]) }
             } else if !Task.isCancelled {
                 await MainActor.run { [weak self] in
@@ -219,7 +237,6 @@ final class AppModel {
         LocationService.shared.onPoint = { [weak self] point in
             Task { @MainActor in if self?.state.trace.add(point) == true { self?.save() } }
         }
-        if state.integrations.photos { ScreenshotWatcher.shared.start() }
         if state.integrations.location {
             LocationService.shared.monitor(state.places)
             LocationService.shared.visitsWanted = true
@@ -352,12 +369,20 @@ final class AppModel {
         await refreshLog(forceSensors: force)
         learnCapacities()
         learnAdherence()
-        if let note = state.taper.update(days: state.screen, now: Date(), calendar: cal) {
+        // v1.8: the weekly scrolling taper only runs for a scrolling limit you set; it's never on by default.
+        let scrollingGoal = state.goals.contains { g in
+            guard g.active, g.origin == .you, g.direction == .atMost else { return false }
+            if case .category(let c) = g.measure { return state.categories.isUnder(c, CategoryTree.unproductive) }
+            if case .group(let group) = g.measure { return group == .unproductive }
+            return false
+        }
+        if scrollingGoal, let note = state.taper.update(days: state.screen, now: Date(), calendar: cal) {
             toast = note
         }
         state.prune(now: Date())
         recordMissedBlocks()
         replan()
+        await logDailyMetrics()
     }
 
     private func runSlowRefresh(full: Bool) async {
@@ -370,6 +395,7 @@ final class AppModel {
     func refreshRemote() async {
         serverOnline = await ClaudeClient.shared.ping()
         await insightPass()
+        await refinePass()
         await taxonomyPass()
         await refreshServerUsage()
         await refreshSubscription()
@@ -431,9 +457,13 @@ final class AppModel {
         let askedToday = state.dayPlans[DayKeys.key(now, cal)] ?? [:]
         input.pullForwardMinutes = state.items.filter { $0.isOpen && ($0.notBefore ?? now) >= todayEnd }
             .reduce(0) { $0 + (askedToday[$1.id] ?? 0) }
+        input.previous = state.plan.blocks.filter { $0.isStudy && $0.start >= now }
+        let previousPlan = state.plan
         PlanHistory.record(previous: state.plan, into: &state.planHistory, now: now, calendar: cal)
         PlanHistory.recordBedtimes(plan: state.plan, into: &state.plannedBedtimes, now: now, calendar: cal)
-        state.plan = Planner.merge(previous: state.plan, new: Planner.plan(input), now: now, calendar: cal)
+        let likely = Planner.plan(input)
+        state.plan = Planner.merge(previous: state.plan, new: likely, now: now, calendar: cal)
+        forecastEstimates(input, likely: likely, key: key)
         // O3: the plan's future blocks are `plan` entries; what each day asked for is kept at its first plan.
         let assumeRoutines = state.prefs.assumeRoutines != false
         let planSleep = state.prefs.planSleep ?? assumeRoutines
@@ -452,10 +482,14 @@ final class AppModel {
         let todayKey = DayKeys.key(now, cal)
         state.dayPlans[todayKey] = Accountability.asked(on: now, state: state, calendar: cal)
         let took = started.duration(to: .now)
+        let changed = PlanChange.today(from: previousPlan, to: state.plan, items: state.items, now: now, calendar: cal)
+        if !changed.isEmpty { planChanges = (now, changed) }
         log(.planner, "replan", [
             "ms": "\(Int(took.components.seconds * 1000 + took.components.attoseconds / 1_000_000_000_000_000))",
             "blocks": "\(state.plan.blocks.count)", "warnings": "\(state.plan.warnings.count)",
-            "warningText": state.plan.warnings.map(\.message).joined(separator: " | "),
+            "decisions": FitDecisions.make(plan: state.plan, items: state.items, now: now)
+                .map { "\(Ref.task($0.id)) \($0.minutes)m b\($0.band)" }.joined(separator: ", "),
+            "moved": "\(PlanChange.moved(from: previousPlan, to: state.plan, now: now))",
             "shortfalls": state.plan.shortfalls.map { "\(Ref.task($0.key)) \($0.value)m" }.sorted().joined(separator: ", "),
         ].filter { !$0.value.isEmpty })
         checkGoalMoments()
@@ -463,6 +497,23 @@ final class AppModel {
         syncNowActivity()
         save()
         applyPlanEffects()
+    }
+
+    private func forecastEstimates(_ input: PlannerInput, likely: Plan, key: Int) {
+        estimateForecastTask?.cancel()
+        guard input.items.contains(where: { $0.isOpen && ($0.estimateBounds?.upper ?? 0) > $0.estimateMinutes }) else { return }
+        let job = Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return nil as Planner.EstimateForecast? }
+            return Planner.forecastEstimates(input, likely: likely)
+        }
+        estimateForecastTask = Task { [weak self] in
+            let result = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+            guard !Task.isCancelled, let self, self.lastPlanInput == key, let result else { return }
+            self.log(.planner, "estimate_forecast", [
+                "likelyMinutesShort": "\(result.likelyShortfalls.values.reduce(0, +))",
+                "conservativeMinutesShort": "\(result.conservativeShortfalls.values.reduce(0, +))",
+            ])
+        }
     }
 
     /// A Today computation, kept until the log (or the minute) changes. Array equality is O(1) when unchanged.
@@ -514,8 +565,8 @@ final class AppModel {
             let buttons = startButtons(now: now).top.map(\.title)
             NotificationService.register(buttons: buttons)
             var planned = NudgePlanner.plan(nudges)
-            // D4: "What are you up to?" timed by the 30-minute goal; A7: the morning sleep check; D6: the running entry
-            // (only when Live Activities are off; otherwise the Lock Screen already shows it).
+            // D4: "What are you up to?" timed by the 30-minute goal; A7: the morning sleep check. v1.8: both only when set
+            // to notify, and no repeating running-entry notification (the Live Activity and Today show it).
             let prompts = TrackPrompts.plan(TrackPromptInput(now: now, calendar: cal, entries: state.entries, plan: plan,
                                                              book: state.dayRules, log: state.prompts, buttons: buttons))
             state.prompts.scheduled = prompts.map {
@@ -523,9 +574,6 @@ final class AppModel {
             }
             planned += prompts
             if let q = TrackPrompts.sleepQuestion(entries: state.entries, now: now, log: state.prompts, calendar: cal) { planned.append(q) }
-            if !RunningActivity.showing {
-                planned += TrackPrompts.running(running, tree: state.categories, goalLine: goalLine(for: running), now: now)
-            }
             planned += questionNudges(now: now)
             planned = state.prefs.prompts.filter(planned, liveActivity: RunningActivity.showing)
             // v1.6 C1: while a session is paused, nothing about it (or untracked time) is sent.
@@ -617,10 +665,7 @@ final class AppModel {
 
     func stoppedTracking(_ r: Entry) {
         Haptics.stop()
-        askFocusIfAway()
         // I: a work session that just ended gets its moment (minutes, or a new focus-hour milestone).
-        let xp = workXP(r)
-        if xp > 0 && toast == nil { toast = "Earned \(xp) XP" }
         if r.taskId != nil {
             let before = state.entries.filter { $0.taskId != nil && $0.id != r.id }
                 .reduce(0) { $0 + max(0, Int((($1.end ?? $1.start).timeIntervalSince($1.start)) / 60)) }
@@ -676,38 +721,24 @@ final class AppModel {
     func nudgeInput(now: Date = Date()) -> NudgeInput {
         let answered = Sessions.worked(plan: state.plan, entries: state.entries, now: now)
         let snoozed = Set(state.snoozed.filter { $0.value > now }.map(\.key))
-        return NudgeInput(now: now, calendar: cal, plan: state.plan, items: state.items, settings: state.prefs.nudges,
-                          startedBlockId: Sessions.block(for: running, in: state.plan, now: now)?.id, answeredBlockIds: answered, snoozedBlockIds: snoozed,
-                          running: running, timeLabel: { $0.formatted(date: .omitted, time: .shortened) },
-                          policy: state.policy, dayRules: state.dayRules, prompts: state.prefs.prompts,
-                          alarmsAllowed: state.integrations.alarms, liveActivity: RunningActivity.showing, tree: state.categories)
+        var input = NudgeInput(now: now, calendar: cal, plan: state.plan, items: state.items, settings: state.prefs.nudges,
+                               startedBlockId: Sessions.block(for: running, in: state.plan, now: now)?.id, answeredBlockIds: answered, snoozedBlockIds: snoozed,
+                               running: running, timeLabel: { $0.formatted(date: .omitted, time: .shortened) },
+                               policy: state.policy, dayRules: state.dayRules, prompts: state.prefs.prompts,
+                               alarmsAllowed: state.integrations.alarms, liveActivity: RunningActivity.showing, tree: state.categories)
+        // v1.8: Sunday's review uses the same work total as Review, over the 7 finished days before today.
+        if NudgePlanner.weeklyReviewAt(now: now, calendar: cal) != nil {
+            let today = cal.startOfDay(for: now)
+            input.weekWorkMinutes = (1...7).compactMap { cal.date(byAdding: .day, value: -$0, to: today) }
+                .reduce(0) { $0 + dayScore($1).workMinutes }
+        }
+        return input
     }
 
 
     /// Study blocks that ended in the last 36 hours with no time tracked on them and no answer ("No") yet.
     var pendingOutcomes: [PlannedBlock] {
         Sessions.pending(plan: state.plan, entries: state.entries, now: Date()).filter { state.snoozed[$0.id] == nil }
-    }
-
-    var activeWarnings: [PlanWarning] {
-        state.plan.warnings.filter { !state.dismissed.contains($0.dismissKey) }
-    }
-
-    /// C5: a task that doesn't fit: plan less of it, or give it another day.
-    func shorten(_ w: PlanWarning) {
-        guard let id = w.itemId, let mins = w.shortfall, let i = state.items.firstIndex(where: { $0.id == id }) else { return }
-        state.items[i].estimateMinutes = max(state.items[i].completedMinutes + 15, state.items[i].estimateMinutes - mins)
-        toast = "\(state.items[i].title): planned \(mins) min shorter"
-        replan()
-    }
-
-    func moveDue(_ w: PlanWarning, days: Int = 1) {
-        guard let id = w.itemId, let i = state.items.firstIndex(where: { $0.id == id }) else { return }
-        let old = state.items
-        state.items[i].due = cal.date(byAdding: .day, value: days, to: state.items[i].due) ?? state.items[i].due
-        Avoidance.recordDueMoves(before: old, after: &state.items, at: Date(), reason: "Doesn't fit")
-        toast = "\(state.items[i].title) is due \(state.items[i].due.relativeDay)"
-        replan()
     }
 
     // MARK: Running entry (D3: starting a task is starting an entry with its id)
@@ -792,13 +823,32 @@ final class AppModel {
         if Date().timeIntervalSince(m.at) < 3 * 3600 { rewardMoment = m }
     }
 
-    func add(_ item: WorkItem) {
-        let dup = state.items.contains {
-            $0.title.lowercased() == item.title.lowercased() && cal.isDate($0.due, inSameDayAs: item.due)
+    func approveTask(_ item: WorkItem, replacing: Bool, steps: [TaskApprovalStep], source: TaskSourceLink?) throws {
+        var next = state
+        try TaskApproval.save(item, replacing: replacing, steps: steps, source: source, in: &next, now: Date(), calendar: cal)
+        let root = item.parentId ?? item.id
+        if let i = next.items.firstIndex(where: { $0.id == root }), !steps.isEmpty {
+            _ = TaskRefinements.request(&next.items[i], items: next.items, now: Date())
         }
-        guard !dup else { return }
-        state.items.append(item)
-        followUp(new: item)
+        if source != nil { try persistApproval(next) } else { state = next }
+        replan()
+        Task { await refinePass() }
+    }
+
+    func dismissTaskRequest(_ source: TaskSourceLink) throws {
+        guard state.taskApprovalReceipts[source.key] == nil else { return }
+        var next = state
+        next.taskApprovalReceipts[source.key] = TaskApprovalReceipt()
+        try persistApproval(next)
+    }
+
+    private func persistApproval(_ next: AppState) throws {
+        saveTask?.cancel()
+        if Persistence.save(next) != nil {
+            save()
+            throw CocoaError(.fileWriteUnknown)
+        }
+        state = next
     }
 
     func update(_ item: WorkItem) {
@@ -836,8 +886,6 @@ final class AppModel {
         replan()
     }
 
-    /// M5: a screenshot that looks like homework, waiting for Add.
-    var screenshotOffer: AIImage?
     /// The celebration being shown now (cleared by `RootView` after a few seconds).
     var rewardMoment: RewardMoment?
     private var pendingReward: RewardMoment?
@@ -1425,7 +1473,10 @@ final class AppModel {
                                              model: route.model, effort: route.effort, canRevise: revisionId != nil)
         do {
             let tz = cal.timeZone
+            let sent = SuspendingClock.now
             let (result, res, tokens) = try await ClaudeClient.shared.send(req, feature: .box) { BoxResult.read($0, timeZone: tz) }
+            let took = sent.duration(to: .now)
+            providerMs = Int(took.components.seconds * 1000 + took.components.attoseconds / 1_000_000_000_000_000)
             guard state.outbox.items.contains(where: { $0.id == item.id }) else { return false }
             let turnId = UUID()
             let callId = lastBoxCall.flatMap { $0.ok ? $0.id : nil }
@@ -1516,6 +1567,20 @@ final class AppModel {
 
     @discardableResult
     func submit(_ raw: String, images: [AIImage] = [], source: OutboxItem.Source = .app, context: String? = nil) async -> Bool {
+        let tapped = SuspendingClock.now
+        func ms(_ since: SuspendingClock.Instant) -> String {
+            let d = since.duration(to: .now)
+            return "\(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000)"
+        }
+        if images.isEmpty, context == nil, let command = LocalCommand.parse(raw, grid: state.quickStarts, running: running) {
+            switch command {
+            case .start(let b): start(b)
+            case .stop: stopRunning(source: "box")
+            }
+            boxPhase = .done(toast ?? "Done.")
+            log(.box, "timing", ["lane": "local", "receiptMs": ms(tapped)])
+            return true
+        }
         let count = state.outbox.items.count
         guard let id = state.outbox.add(raw, images: images, source: source, context: context, at: Date()),
               let item = state.outbox.items.first(where: { $0.id == id }) else { return false }
@@ -1524,9 +1589,22 @@ final class AppModel {
             log(.storage, "save_failed", level: .error, ["error": error])
             if state.outbox.items.count > count { state.outbox.sent(id) }
             toast = "Couldn't save your message. Try again."
+            boxPhase = .failed("Couldn't save your message. Try again.")
             return false
         }
+        let savedMs = ms(tapped)
+        boxPhase = .saved
+        providerMs = nil
         let ok = await sendQueued(item)
+        if ok {
+            let turn = state.conversation.turns.last
+            boxPhase = approvals.contains { $0.turnId == turn?.id && turn != nil } ? .needsChoice
+                : .done(turn?.applied.changes.last ?? turn?.reply ?? "Done.")
+        } else {
+            boxPhase = .failed(state.outbox.items.first { $0.id == id }?.lastError ?? "Couldn't send. It's saved and will retry.")
+        }
+        log(.box, "timing", ["lane": "model", "savedMs": savedMs, "providerMs": providerMs.map(String.init) ?? "",
+                             "receiptMs": ms(tapped), "ok": "\(ok)"].filter { !$0.value.isEmpty })
         if source != .app {
             let turn = ok ? state.conversation.turns.last : nil
             NotificationService.receipt(turn?.applied.changes.last ?? turn?.reply ?? Self.queuedReply, body: turn?.reply)
@@ -1575,6 +1653,7 @@ final class AppModel {
             save()
             return false
         }
+        boxPhase = .working
         let bg = UIApplication.shared.beginBackgroundTask(withName: "box") { }
         defer { UIApplication.shared.endBackgroundTask(bg) }
         if await dump(item) { return true }
@@ -1686,12 +1765,6 @@ final class AppModel {
     func deleteArchivedConversation(_ id: UUID) {
         _ = state.archive.remove(id)
         save()
-    }
-
-    private func followUp(new item: WorkItem) {
-        if [.application, .essay, .project].contains(item.kind), item.due.timeIntervalSinceNow > 10 * 86400, item.parentId == nil {
-            Task { await decompose(item.id) }
-        }
     }
 
     func saveAboutMe(editedText: String) {

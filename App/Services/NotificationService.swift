@@ -97,18 +97,6 @@ enum NotificationService {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "receipt.\(UUID().uuidString)", content: c, trigger: nil))
     }
 
-    /// v1.5: work stopped from the Lock Screen or a notification asks how focused it was (Today asks in the app).
-    static func askFocus(_ title: String, entryId: UUID) {
-        let c = UNMutableNotificationContent()
-        c.title = "How focused were you?"
-        c.body = title
-        c.categoryIdentifier = NotificationCategory.focusRating.rawValue
-        c.userInfo = ["entryId": entryId.uuidString, "kind": "focus"]
-        c.threadIdentifier = "focus"
-        c.interruptionLevel = .active
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "rate.\(entryId)", content: c, trigger: nil))
-    }
-
     /// Drops delivered tracking prompts and running notices (after an answer, a start or a stop).
     static func clearDelivered(prefixes: [String]) {
         let center = UNUserNotificationCenter.current()

@@ -37,6 +37,17 @@ extension AppModel {
         Haptics.tap()
     }
 
+    /// v1.8: takes back a rejection (the Undo after deleting an automatic log).
+    func unreject(_ ref: String) {
+        guard let parsed = EntryRef.parse(ref), let i = state.entries.firstIndex(where: { $0.id.uuidString.lowercased().hasPrefix(parsed.id) })
+        else { return }
+        let key = parsed.occurrence ?? DayKeys.key(state.entries[i].start, cal)
+        guard state.entries[i].marks[key] == .skipped else { return }
+        state.entries[i].marks[key] = nil
+        afterLogChange()
+        replan()
+    }
+
     func confirmAll(in range: DateInterval) {
         let now = Date()
         let slices = TimeLog.past(state.entries, in: range, now: now, book: state.dayRules, calendar: cal)

@@ -6,9 +6,9 @@ import ProductiumCore
 enum LeaderboardClient {
     enum Failure: Error { case status(Int), url }
 
-    private static func request(_ g: BoardGroup, member: Bool, activity: Bool = false, method: String, body: Data? = nil,
-                                query: String = "") async throws -> Data {
-        let path = "/v1/g/\(g.id)" + (member ? "/m/\(g.memberId)" : "") + (activity ? "/activity" : "") + query
+    private static func request(_ g: BoardGroup, member: Bool, activity: Bool = false, suffix: String = "", method: String,
+                                body: Data? = nil, query: String = "") async throws -> Data {
+        let path = "/v1/g/\(g.id)" + (member ? "/m/\(g.memberId)" : "") + (activity ? "/activity" : "") + suffix + query
         guard let url = URL(string: ProductiumServer.current(g.server) + path) else { throw Failure.url }
         var r = URLRequest(url: url, timeoutInterval: 15)
         r.httpMethod = method
@@ -39,6 +39,18 @@ enum LeaderboardClient {
     static func postActivity(_ post: GroupActivity, to g: BoardGroup) async throws {
         guard ProductiumServer.current(g.server) == ProductiumServer.url else { throw Failure.url }
         _ = try await request(g, member: true, activity: true, method: "PUT", body: try JSONEncoder().encode(post))
+    }
+
+    /// v1.8: pick another member's task for a day.
+    static func pick(_ title: String, for member: String, day: String, in g: BoardGroup) async throws {
+        struct Body: Encodable { let member: String; let day: String; let title: String }
+        _ = try await request(g, member: true, suffix: "/pick", method: "PUT",
+                              body: try JSONEncoder().encode(Body(member: member, day: day, title: title)))
+    }
+
+    static func pickDone(day: String, done: Bool, in g: BoardGroup) async throws {
+        struct Body: Encodable { let day: String; let done: Bool }
+        _ = try await request(g, member: true, suffix: "/pick", method: "POST", body: try JSONEncoder().encode(Body(day: day, done: done)))
     }
 
     static func leave(_ g: BoardGroup) async throws {
@@ -143,6 +155,7 @@ extension AppModel {
             if groupIsActive(g.id) {
                 state.leaderboard.boards[g.id] = Leaderboard.withYou(fetched, you: g.memberId, post: post)
             }
+            if groupIsActive(g.id), let live = try? await LeaderboardClient.activity(g) { noteGroupBoard(live, for: g) }
         }
         queueGroupActivity()
         save()
@@ -175,5 +188,57 @@ extension AppModel {
                 groupActivitySentAt = Date()
             }
         }
+    }
+}
+
+extension AppModel {
+    /// v1.8: your group pick for today and the group's quest, from a fetched activity board.
+    func noteGroupBoard(_ board: GroupActivityBoard, for g: BoardGroup) {
+        let now = Date()
+        groupQuests[g.id] = GroupQuest.make(board, now: now, calendar: cal)
+        let me = board.members.first { $0.id == g.memberId }
+        groupPicks[g.id] = me.flatMap { GroupQuest.today($0, now: now, calendar: cal) }
+        if let pick = groupPicks[g.id], !pick.done, let item = groupPickItem(pick), item.isDone { Task { await markGroupPickDone(g.id) } }
+    }
+
+    /// The open (or finished today) task a pick names, by title.
+    func groupPickItem(_ pick: GroupPick) -> WorkItem? {
+        let key = ActivityIdentity.key(pick.title)
+        return state.items.filter { ActivityIdentity.key($0.title) == key }.max { ($0.isOpen ? 1 : 0, $0.createdAt) < ($1.isOpen ? 1 : 0, $1.createdAt) }
+    }
+
+    func pickTask(_ title: String, for member: String, in groupId: String) async -> Bool {
+        guard let g = state.leaderboard.groups.first(where: { $0.id == groupId }) else { return false }
+        let day = DateFormatter.local("yyyy-MM-dd", cal).string(from: Date())
+        do {
+            try await LeaderboardClient.pick(title, for: member, day: day, in: g)
+            log(.lifecycle, "group_pick", ["group": g.name])
+            return true
+        } catch LeaderboardClient.Failure.status(409) {
+            toast = "Someone already picked their task today."
+        } catch {
+            toast = "Couldn't send the pick. Try again when you're online."
+        }
+        return false
+    }
+
+    func markGroupPickDone(_ groupId: String) async {
+        guard let g = state.leaderboard.groups.first(where: { $0.id == groupId }), let pick = groupPicks[groupId], !pick.done else { return }
+        do {
+            try await LeaderboardClient.pickDone(day: pick.day, done: true, in: g)
+            groupPicks[groupId] = GroupPick(day: pick.day, by: pick.by, byName: pick.byName, title: pick.title, done: true)
+            log(.lifecycle, "group_pick_done", ["group": g.name])
+        } catch {
+            log(.lifecycle, "group_pick_done_failed", level: .warn, ["error": "\(error)"])
+        }
+    }
+
+    /// Adds the picked task to Tasks (due tonight) when it isn't one yet.
+    func addGroupPick(_ pick: GroupPick) {
+        guard groupPickItem(pick) == nil else { return }
+        let due = Days.dayInterval(Date(), cal).end.addingTimeInterval(-60)
+        do {
+            try approveTask(WorkItem(title: pick.title, kind: .other, due: due), replacing: false, steps: [], source: nil)
+        } catch { toast = "Couldn't add it." }
     }
 }

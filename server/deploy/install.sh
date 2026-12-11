@@ -10,8 +10,15 @@ STATE=/var/lib/productium-server
 id productium-server &>/dev/null || useradd --system --home-dir "$STATE" --shell /usr/sbin/nologin productium-server
 install -d -o productium-server -g productium-server -m 700 "$STATE"
 
+# v1.8 Whiteboard page (served at /whiteboard): built from web/ when Node is installed, else /whiteboard says so.
+if command -v npm >/dev/null; then
+  (cd "$SRC/web" && npm ci --no-audit --no-fund --silent && node build.mjs) || echo "Whiteboard page not built" >&2
+else
+  echo "npm not found: the Whiteboard page isn't built" >&2
+fi
+
 install -d "$APP"
-rsync -a --delete --exclude .venv --exclude __pycache__ --exclude tests "$SRC/" "$APP/"
+rsync -a --delete --exclude .venv --exclude __pycache__ --exclude tests --exclude web/node_modules "$SRC/" "$APP/"
 [[ -x "$APP/.venv/bin/python" ]] || python3 -m venv "$APP/.venv"
 if ! cmp -s "$APP/requirements.txt" "$APP/.venv/.requirements.txt"; then
   "$APP/.venv/bin/pip" install -q --upgrade pip

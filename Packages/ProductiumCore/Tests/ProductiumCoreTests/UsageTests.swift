@@ -70,8 +70,12 @@ final class CallLogTests: XCTestCase {
 }
 
 final class RoutingTests: XCTestCase {
-    func testEverythingRunsOnSonnetAndOldReflectionRecordsStillLoad() throws {
-        for f in AIFeature.allCases { XCTAssertEqual(f.route, AIRoute(model: "sonnet", effort: "low"), "\(f)") }
+    func testInteractiveIsSonnetOpusOnlyInTheBackgroundAndOldReflectionRecordsStillLoad() throws {
+        for f in AIFeature.allCases {
+            let opus = f == .refine || f == .review
+            XCTAssertEqual(f.route, opus ? AIRoute(model: "opus", effort: "medium") : AIRoute(model: "sonnet", effort: "low"), "\(f)")
+            if opus { XCTAssertTrue(f.isBackground) }
+        }
         let old = #"{"at":"2026-11-10T12:00:00Z","feature":"reflection","model":"opus","tokens":{"input":1,"output":2,"cacheRead":0,"cacheWrite":0}}"#
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
         let r = try dec.decode(UsageRecord.self, from: Data(old.utf8))
@@ -82,7 +86,7 @@ final class RoutingTests: XCTestCase {
         let req = AIRequest(model: "opus", system: "s", messages: [AIMessage(role: "user", content: "hi")], schema: nil, maxTokens: 100,
                             effort: AIFeature.review.route.effort)
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(req)) as! [String: Any]
-        XCTAssertEqual((json["output_config"] as? [String: Any])?["effort"] as? String, "low")
+        XCTAssertEqual((json["output_config"] as? [String: Any])?["effort"] as? String, "medium")
     }
 
     func testRetiredFeaturesInOldRecordsStillDecode() throws {

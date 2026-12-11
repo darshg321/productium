@@ -1,57 +1,46 @@
 import SwiftUI
 import ProductiumCore
 
-struct SkillsView: View {
-    var body: some View {
-        NavigationStack {
-            SkillsProgressView()
-                .navigationTitle("Skills")
-        }
-    }
-}
-
 struct SkillsProgressView: View {
     @Environment(AppModel.self) private var model
     @State private var editingGoals = false
 
+    /// v1.8 §7: one progress loop: finished tasks and steps add up to permanent milestones. Any order counts the
+    /// same; minutes logged, streaks and levels don't.
     var body: some View {
+        let p = model.stepProgress
         ScrollView {
-            if let streak = model.progress, let level = model.level {
-                let goals = model.state.lifeGoals.filter { $0.parentId == nil }
-                VStack(alignment: .leading, spacing: 22) {
-                    LevelHero(level: level)
-                    StreakCard(streak: streak)
-                    VStack(alignment: .leading, spacing: 8) {
-                        SectionHeader("Skills", action: goals.isEmpty ? nil : "Goals") { editingGoals = true }
-                        if goals.isEmpty {
-                            Card {
-                                Text("Each goal you set is a skill. Time on its tasks, milestones and targets levels it up.")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                                Button("Add a Goal", systemImage: "flag") { editingGoals = true }
-                                    .buttonStyle(.bordered)
-                            }
-                        } else {
-                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                                ForEach(Array(goals.enumerated()), id: \.element.id) { i, goal in
-                                    SkillTile(goal: goal, minutes: streak.goalMinutes[goal.id, default: 0],
-                                              level: streak.skillLevel(goal, in: model.state.lifeGoals),
-                                              color: SkillTile.palette[i % SkillTile.palette.count])
-                                }
+            VStack(alignment: .leading, spacing: 22) {
+                TitledCard("Milestones") {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("\(p.total)").font(.system(.largeTitle, design: .rounded).weight(.bold)).monospacedDigit()
+                        Text("finished").foregroundStyle(.secondary)
+                        Spacer()
+                        Text("Next at \(p.milestone)").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    ProgressView(value: p.fraction).tint(.blue)
+                    Text("\(p.thisWeek) this week · \(p.lastWeek) last week").font(.subheadline).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionHeader("Goals", action: "Edit") { editingGoals = true }
+                    Card {
+                        if p.goals.isEmpty {
+                            Text("Link tasks to a goal and its finished steps show here.").font(.subheadline).foregroundStyle(.secondary)
+                            Button("Add a Goal", systemImage: "flag") { editingGoals = true }.buttonStyle(.bordered)
+                        }
+                        ForEach(p.goals) { g in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(g.title).font(.headline)
+                                Text("\(g.doneThisWeek) done this week · \(g.open) open").font(.subheadline).foregroundStyle(.secondary)
                             }
                         }
                     }
-                    TitledCard("Earning XP") {
-                        earn("1 XP", "for every 6 minutes of tracked work or time toward a goal", "timer")
-                        earn("\(TrackingStreak.xpPerTrackedDay) XP", "for a day with 80% of waking time tracked", "checkmark.circle")
-                        earn("\(TrackingStreak.xpPerTarget) XP", "for each day or week a target is met", "target")
-                        earn("\(TrackingStreak.xpPerGoal) XP", "for a goal or milestone you complete", "flag")
-                    }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 32)
-            } else {
-                ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
+                Text("Finishing a task or one of its steps counts, in any order. Time logged, streaks and levels don't.")
+                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
             }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 32)
         }
         .background(Theme.background)
         .sheet(isPresented: $editingGoals) {
@@ -305,5 +294,6 @@ struct StreakToolbar: ViewModifier {
 }
 
 extension View {
-    func streakToolbar() -> some View { modifier(StreakToolbar()) }
+    /// v1.8: streaks and levels are retired; kept as a no-op so the tabs read the same.
+    func streakToolbar() -> some View { self }
 }

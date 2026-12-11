@@ -8,6 +8,8 @@ import Foundation
 
 public enum NowKind: String, Codable, Sendable {
     case running, paused, question, untracked, assumed, upNext
+    /// v1.8: something logged automatically (a walk, a commute, app use) that's going on or just ended: Delete · Keep.
+    case auto
 }
 
 public struct NowButton: Codable, Hashable, Sendable {
@@ -170,6 +172,13 @@ public enum NowActivity {
             return NowState(card: question, then: NowCard(kind: .upNext, title: "Productium", buttons: []),
                             until: Days.dayInterval(x.now, x.calendar).end)
         }
+        if let a = automatic(x) {
+            let span = a.end > x.now.addingTimeInterval(-60) ? "since \(hm.string(from: a.start))"
+                : "\(hm.string(from: a.start))–\(hm.string(from: a.end))"
+            let card = NowCard(kind: .auto, title: a.title, subtitle: "Logged automatically · \(span)", since: a.start,
+                               buttons: [NowButton("no:\(a.ref)", "Delete", "trash"), NowButton("yes:\(a.ref)", "Keep", "checkmark")])
+            return NowState(card: card, until: a.end.addingTimeInterval(autoShownFor))
+        }
         let urgent = nextTask(x, besides: upNext(x)?.itemId)
         let untracked = { (since: Date) in
             NowCard(kind: .untracked, title: "What are you doing?", subtitle: "Untracked since \(hm.string(from: since))", since: since,
@@ -293,6 +302,20 @@ public enum NowActivity {
               last.minutes >= untrackedAfter else { return nil }
         let wake = x.plan.wakePlans.first { x.calendar.isDate($0.wake, inSameDayAs: x.now) }?.wake
         return max(last.start, wake ?? last.start)
+    }
+
+    /// How long a finished automatic log stays on the card.
+    public static let autoShownFor: TimeInterval = 15 * 60
+
+    /// v1.8: the latest automatic log going on now or ended in the last 15 minutes that you haven't answered. Sleep and
+    /// phone use after bedtime aren't shown (asleep, or already a night's question).
+    static func automatic(_ x: NowInput) -> DayEntry? {
+        guard !quiet(x.now, x) else { return nil }
+        let window = DateInterval(start: x.now.addingTimeInterval(-autoShownFor), end: x.now)
+        return Days.expand(x.entries, in: window, now: x.now, book: x.book, calendar: x.calendar)
+            .filter { $0.entry.source == .sensor && $0.entry.marks.isEmpty && $0.entry.repeats == nil && $0.title != "Phone"
+                && !x.tree.isUnder($0.category, CategoryTree.sleep) && $0.end >= window.start && $0.end.timeIntervalSince($0.start) >= 180 }
+            .max { $0.end < $1.end }
     }
 
     /// An assumed occurrence of a series covering now (a class, School): "Still at School until 15:00?".

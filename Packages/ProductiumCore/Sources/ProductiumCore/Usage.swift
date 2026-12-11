@@ -23,6 +23,8 @@ public struct TokenCount: Codable, Hashable, Sendable {
 
 public enum AIFeature: String, Codable, CaseIterable, Sendable {
     case box, breakdown, review
+    /// v1.8: Opus's background second look at a task's steps.
+    case refine
     /// v1.2 C5: the category tree's daily tidy.
     case taxonomy
 
@@ -32,13 +34,19 @@ public enum AIFeature: String, Codable, CaseIterable, Sendable {
         case .breakdown: return "Project steps"
         case .review: return "Weekly note"
         case .taxonomy: return "Category tidy-up"
+        case .refine: return "Step refinement"
         }
     }
 
     public var isBackground: Bool { self != .box }
 
-    /// Every feature runs on Sonnet at low effort (v1.1: the Opus reflection became part of the weekly note).
-    public var route: AIRoute { AIRoute(model: AIModel.sonnet, effort: "low") }
+    /// v1.8: interactive work is Sonnet at low effort; Opus at medium effort only runs in the background.
+    public var route: AIRoute {
+        switch self {
+        case .refine, .review: return AIRoute(model: AIModel.opus, effort: "medium")
+        default: return AIRoute(model: AIModel.sonnet, effort: "low")
+        }
+    }
 
     /// v1.0 logged the reflection as its own feature; it's the weekly note's insight pass now.
     public init(from decoder: Decoder) throws {

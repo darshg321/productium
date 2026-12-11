@@ -63,6 +63,8 @@ public struct QuickStart: Codable, Hashable, Identifiable, Sendable {
     public var key: String { CategoryRules.key(title) }
     /// Every title key that counts as this tile.
     public var keys: Set<String> { Set([key] + aliases.map(CategoryRules.key)) }
+    /// v1.8: the same, however each name is worded (`ActivityIdentity`).
+    public var identities: Set<String> { Set(([title] + aliases).map(ActivityIdentity.key)) }
     public var isPinned: Bool { pin != nil }
 }
 
@@ -112,6 +114,10 @@ public struct QuickStartTemplate: Hashable, Sendable {
 
 public struct QuickStarts: Codable, Hashable, Sendable {
     public var buttons: [QuickStart] = []
+    /// v1.8: merges you chose in Settings, newest last, so each can be undone.
+    public var merges: [ActivityMerge]?
+    /// v1.8: pairs you said are different activities ("a|b" identity keys), never suggested again.
+    public var keptApart: [String]?
     public init() {}
 
     public static let unusedDays = 21
@@ -127,8 +133,9 @@ public struct QuickStarts: Codable, Hashable, Sendable {
     public func button(for title: String) -> QuickStart? { index(for: title).map { buttons[$0] } }
 
     func index(for title: String) -> Int? {
-        let k = CategoryRules.key(title)
+        let k = CategoryRules.key(title), id = ActivityIdentity.key(title)
         return buttons.firstIndex { !$0.removed && $0.key == k } ?? buttons.firstIndex { !$0.removed && $0.keys.contains(k) }
+            ?? buttons.firstIndex { !$0.removed && $0.identities.contains(id) }
             ?? buttons.firstIndex { $0.key == k }
     }
 
@@ -182,7 +189,7 @@ public struct QuickStarts: Codable, Hashable, Sendable {
         let recent = entries.filter { $0.source == .you && $0.repeats == nil && $0.taskId == nil && $0.start >= since
             && ($0.end ?? .distantFuture) <= now && $0.createdAt >= $0.start.addingTimeInterval(-60)
             && !$0.marks.values.contains(.skipped) && $0.minutes(now: now) >= 3 }
-        for group in Dictionary(grouping: recent, by: { CategoryRules.key($0.title) }).sorted(by: { $0.key < $1.key })
+        for group in Dictionary(grouping: recent, by: { ActivityIdentity.key($0.title) }).sorted(by: { $0.key < $1.key })
             where group.value.count >= 3 {
             guard let entry = group.value.max(by: { $0.start < $1.start }), button(for: entry.title) == nil else { continue }
             noteStart(entry, at: now)
@@ -248,11 +255,11 @@ public struct QuickStarts: Codable, Hashable, Sendable {
     public func lastUse(_ entries: [Entry]) -> [UUID: Date] {
         var byKey: [String: Date] = [:]
         for e in entries where e.repeats == nil && e.source != .plan {
-            let k = CategoryRules.key(e.title)
+            let k = ActivityIdentity.key(e.title)
             byKey[k] = max(byKey[k] ?? .distantPast, e.start)
         }
         var out: [UUID: Date] = [:]
-        for b in buttons { if let d = b.keys.compactMap({ byKey[$0] }).max() { out[b.id] = d } }
+        for b in buttons { if let d = b.identities.compactMap({ byKey[$0] }).max() { out[b.id] = d } }
         return out
     }
 
@@ -265,7 +272,7 @@ public struct QuickStarts: Codable, Hashable, Sendable {
         guard !live.isEmpty else { return Ranked(row: [], more: []) }
         let from = cal.date(byAdding: .day, value: -84, to: cal.startOfDay(for: now)) ?? now
         let past = entries.filter { $0.repeats == nil && $0.source != .plan && $0.start >= from && $0.start < now }
-        let byKey = Dictionary(grouping: past, by: { CategoryRules.key($0.title) })
+        let byKey = Dictionary(grouping: past, by: { ActivityIdentity.key($0.title) })
         let hourNow = Double(cal.component(.hour, from: now)) + Double(cal.component(.minute, from: now)) / 60
         let weekday = cal.component(.weekday, from: now)
         var kinds: [String: String] = [:]
@@ -284,16 +291,16 @@ public struct QuickStarts: Codable, Hashable, Sendable {
             .max { ($0.end ?? now) < ($1.end ?? now) }
         var follows: [String: Int] = [:]
         if let j = justDone {
-            let jk = CategoryRules.key(j.title)
+            let jk = ActivityIdentity.key(j.title)
             let sorted = past.sorted { $0.start < $1.start }
-            for (a, b) in zip(sorted, sorted.dropFirst()) where CategoryRules.key(a.title) == jk
+            for (a, b) in zip(sorted, sorted.dropFirst()) where ActivityIdentity.key(a.title) == jk
                 && b.start.timeIntervalSince(a.end ?? a.start) < 45 * 60 {
-                follows[CategoryRules.key(b.title), default: 0] += 1
+                follows[ActivityIdentity.key(b.title), default: 0] += 1
             }
         }
         func score(_ b: QuickStart) -> Double {
             var s = 0.0
-            for e in b.keys.flatMap({ byKey[$0] ?? [] }) {
+            for e in b.identities.flatMap({ byKey[$0] ?? [] }) {
                 let h = Double(cal.component(.hour, from: e.start)) + Double(cal.component(.minute, from: e.start)) / 60
                 var d = abs(h - hourNow)
                 d = min(d, 24 - d)
@@ -304,7 +311,7 @@ public struct QuickStarts: Codable, Hashable, Sendable {
                 w *= pow(0.5, now.timeIntervalSince(e.start) / 86400 / Self.halfLifeDays)
                 s += w
             }
-            s += Double(b.keys.reduce(0) { $0 + (follows[$1] ?? 0) }) * 0.8
+            s += Double(b.identities.reduce(0) { $0 + (follows[$1] ?? 0) }) * 0.8
             // A brand-new tile of your own gets a little room so it can be found.
             if b.origin != .template, now.timeIntervalSince(b.createdAt) < 2 * 86400 { s += 0.3 }
             return s
@@ -370,14 +377,14 @@ public enum Habits {
     public static func detect(_ entries: [Entry], tree: CategoryTree, now: Date, calendar cal: Calendar) -> [Habit] {
         let today = cal.startOfDay(for: now)
         guard let from = cal.date(byAdding: .day, value: -window, to: today) else { return [] }
-        let own = entries.filter { $0.repeats != nil && $0.source == .you }.map { CategoryRules.key($0.title) }
+        let own = entries.filter { $0.repeats != nil && $0.source == .you }.map { ActivityIdentity.key($0.title) }
         let past = entries.filter {
             $0.repeats == nil && ($0.source == .you || $0.source == .sensor) && $0.taskId == nil && $0.start >= from && $0.start < today
                 && $0.end != nil && !tree.isUnder($0.category, CategoryTree.sleep) && !tree.isUnder($0.category, CategoryTree.school)
                 && tree.group($0.category) == .productive
         }
         var out: [Habit] = []
-        for (k, es) in Dictionary(grouping: past, by: { CategoryRules.key($0.title) }) where !own.contains(k) {
+        for (k, es) in Dictionary(grouping: past, by: { ActivityIdentity.key($0.title) }) where !own.contains(k) {
             // One per day: the first of the day.
             let firsts = Dictionary(grouping: es, by: { cal.startOfDay(for: $0.start) }).compactMap { $0.value.min { $0.start < $1.start } }
             guard firsts.count >= needed else { continue }

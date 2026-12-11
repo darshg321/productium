@@ -64,6 +64,13 @@ public struct Routine: Codable, Identifiable, Hashable, Sendable {
 
     public var isLearned: Bool { !samples.isEmpty }
 
+    /// v1.8: the usual range (20th–80th percentile) once there are enough reliable samples.
+    public var range: ClosedRange<Int>? {
+        guard samples.count >= Self.samplesToTrust else { return nil }
+        let s = samples.sorted()
+        return s[Int(Double(s.count - 1) * 0.2)]...s[Int((Double(s.count - 1) * 0.8).rounded())]
+    }
+
     @discardableResult
     public mutating func observe(_ m: Int) -> Bool {
         guard m >= 1, m <= 240 else { return false }
@@ -77,7 +84,7 @@ public struct Routine: Codable, Identifiable, Hashable, Sendable {
     }
 
     public static let defaults: [Routine] = [
-        Routine(id: "get_ready", name: "Get ready", anchor: .afterWake, category: .routine, defaultMinutes: 40),
+        Routine(id: "get_ready", name: "Getting ready", anchor: .afterWake, category: .routine, defaultMinutes: 40),
         Routine(id: "to_school", name: "To school", anchor: .beforeFirstCommitment, anchorKind: .school, category: .commute, defaultMinutes: 20),
         Routine(id: "from_school", name: "Home from school", anchor: .afterLastCommitment, anchorKind: .school, category: .commute, defaultMinutes: 20),
     ]

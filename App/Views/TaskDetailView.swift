@@ -6,8 +6,7 @@ struct TaskDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let itemId: UUID
     @State private var clearing: WorkItem?
-    @State private var editingEstimate = false
-    @State private var estimateDraft = ""
+    @State private var editing = false
 
     init(itemId: UUID) { self.itemId = itemId }
 
@@ -34,19 +33,17 @@ struct TaskDetailView: View {
                 }
 
                 Section {
-                    LabeledContent("Due", value: "\(item.due.dayAndDate), \(item.due.hm)")
-                    Button {
-                        estimateDraft = String(total)
-                        editingEstimate = true
-                    } label: {
-                        HStack {
-                            Text("Estimated Work")
-                            Spacer()
-                            Label(durationLabel(total), systemImage: "pencil")
-                                .foregroundStyle(.secondary)
-                        }
+                    LabeledContent("Due", value: item.deadline?.precision == .day ? item.due.dayAndDate : "\(item.due.dayAndDate), \(item.due.hm)")
+                    if let deadline = item.deadline, let quote = deadline.quote {
+                        LabeledContent("Deadline Source", value: quote)
                     }
-                    .buttonStyle(.plain)
+                    LabeledContent("Estimated Work", value: durationLabel(total))
+                    if let start = item.notBefore {
+                        LabeledContent("Not Before", value: "\(start.dayAndDate), \(start.hm)")
+                    }
+                    if let bounds = item.estimateBounds {
+                        LabeledContent("Estimate Range", value: "\(durationLabel(bounds.lower))–\(durationLabel(bounds.upper))")
+                    }
                     let todayEnd = Days.dayInterval(Date(), model.cal).end
                     let todayMinutes = planned.filter { $0.start < todayEnd }.reduce(0) { $0 + $1.minutes }
                     if todayMinutes > 0 {
@@ -67,12 +64,14 @@ struct TaskDetailView: View {
                             }
                         }
                     }
-                    if item.completedMinutes > 0 {
-                        LabeledContent("Done So Far", value: durationLabel(item.completedMinutes))
+                    let logged = TaskProgress.logged(item.id, entries: model.state.entries, now: Date())
+                    let left = TaskProgress.remaining(item, entries: model.state.entries, now: Date())
+                    if logged > 0 {
+                        LabeledContent("Logged So Far", value: durationLabel(logged))
+                        if item.isOpen { LabeledContent("About Left", value: durationLabel(left)) }
                     }
-                    if total > 0 {
-                        ProgressView(value: min(1, Double(item.completedMinutes) / Double(total)))
-                            .tint(Theme.focus)
+                    if let original = item.originalEstimate, original != item.estimateMinutes {
+                        LabeledContent("First Estimate", value: durationLabel(original))
                     }
                     if !item.topics.isEmpty {
                         LabeledContent("Covers", value: item.topics.joined(separator: ", "))
@@ -113,6 +112,42 @@ struct TaskDetailView: View {
                     }
                 }
 
+                if let r = item.refinement, r.hasProposal, item.isOpen {
+                    Section {
+                        if let note = r.note { Text(note).font(.subheadline) }
+                        ForEach(r.changes ?? [], id: \.stepId) { c in
+                            let step = model.state.items.first { $0.id == c.stepId }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(step?.title ?? "Step"): \(step.map { durationLabel($0.estimateMinutes) } ?? "?") → \(c.low)–\(c.high) min, likely \(c.minutes)")
+                                    .font(.subheadline)
+                                Text(c.why).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        ForEach(r.newSteps ?? [], id: \.title) { n in
+                            Label("Add “\(n.title)” · \(durationLabel(n.minutes))", systemImage: "plus").font(.subheadline)
+                        }
+                        HStack(spacing: 16) {
+                            Button("Apply") { model.applyRefinement(item.id) }
+                            Button("Dismiss") { model.dismissRefinement(item.id) }.foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                    } header: {
+                        Text("Suggested Changes")
+                    } footer: {
+                        Text("A second look in the background. Steps you edited since stay as they are, and the deadline never changes.")
+                    }
+                }
+
+                if let sources = item.sourceLinks, !sources.isEmpty {
+                    Section("Sources") {
+                        ForEach(sources, id: \.key) { source in
+                            DisclosureGroup("Whiteboard Selection") {
+                                if !source.text.isEmpty { Text(source.text).textSelection(.enabled) }
+                                ForEach(source.fileIds, id: \.self) { file in WhiteboardSourceImage(board: source.board, file: file) }
+                            }
+                        }
+                    }
+                }
                 if let n = item.notes, !n.isEmpty {
                     Section("Notes") { Text(n).font(.subheadline) }
                 }
@@ -142,27 +177,18 @@ struct TaskDetailView: View {
                     Button(role: .destructive) { model.delete(item.id); dismiss() } label: {
                         Label("Delete (made by mistake)", systemImage: "trash")
                     }
-                } footer: {
-                    Text("To change it, tell the box: “the essay is due friday”, “only 30 min of this a day”.")
                 }
             }
             .listStyle(.insetGrouped)
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(item: $clearing) { ClearSheet(item: $0) }
-            .alert("Estimated Work", isPresented: $editingEstimate) {
-                TextField("Total minutes", text: $estimateDraft).keyboardType(.numberPad)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") {
-                    guard let minutes = Int(estimateDraft), (1...100_000).contains(minutes) else { return }
-                    var changed = item
-                    changed.estimateMinutes = minutes
-                    model.update(changed)
-                }
-            } message: {
-                Text("Enter the total estimate in minutes, including any work already done.")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("Edit") { editing = true } }
             }
+            .sheet(item: $clearing) { ClearSheet(item: $0) }
+            .sheet(isPresented: $editing) { TaskEditor(item: item) }
         } else {
             ContentUnavailableView("Task Removed", systemImage: "tray")
         }
     }
+
 }

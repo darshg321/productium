@@ -1,0 +1,118 @@
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from productium_server.app import Settings, create_app  # noqa: E402
+
+GOOD = "cs_good-key"
+PHONE = {"x-api-key": GOOD}
+
+
+def upstream(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200 if request.headers.get("x-api-key") == GOOD else 401, json={})
+
+
+@pytest.fixture()
+def client(tmp_path):
+    with TestClient(create_app(Settings(data_dir=tmp_path), transport=httpx.MockTransport(upstream))) as c:
+        yield c
+
+
+def browser(client) -> dict:
+    code = client.post("/v1/wb/pair", headers=PHONE).json()["code"]
+    token = client.post("/v1/wb/session", json={"code": code, "label": "Laptop"}).json()["token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def el(i, version=1, nonce=5, **kw):
+    return {"id": i, "type": "text", "version": version, "versionNonce": nonce, "text": kw.pop("text", ""), **kw}
+
+
+def test_pairing_is_one_use_and_never_the_api_key(client):
+    assert client.post("/v1/wb/pair").status_code == 401
+    code = client.post("/v1/wb/pair", headers=PHONE).json()["code"]
+    first = client.post("/v1/wb/session", json={"code": code.lower()})
+    assert first.status_code == 200 and GOOD not in first.text
+    assert client.post("/v1/wb/session", json={"code": code}).status_code == 403
+    auth = {"Authorization": f"Bearer {first.json()['token']}"}
+    assert client.get("/v1/wb/scene", headers=auth).status_code == 200
+    assert client.delete(f"/v1/wb/sessions/{first.json()['id']}", headers=PHONE).json() == {"ok": True}
+    assert client.get("/v1/wb/scene", headers=auth).status_code == 401
+
+
+def test_edits_merge_and_retries_dont_duplicate(client):
+    web = browser(client)
+    r = client.post("/v1/wb/scene", headers=web, json={"op": "push-00000001", "elements": [el("a", text="rubric"), el("b")]}).json()
+    assert r["accepted"] == ["a", "b"] and r["rev"] == 2
+    again = client.post("/v1/wb/scene", headers=web, json={"op": "push-00000001", "elements": [el("a", text="rubric")]}).json()
+    assert again["repeat"] and again["rev"] == 2
+    # The phone edits b while the browser edits a: both survive.
+    client.post("/v1/wb/scene", headers=PHONE, json={"op": "push-00000002", "elements": [el("b", 2, text="phone")], "seen": {"b": 1}})
+    client.post("/v1/wb/scene", headers=web, json={"op": "push-00000003", "elements": [el("a", 2, text="web")], "seen": {"a": 1}})
+    scene = {e["id"]: e["text"] for e in client.get("/v1/wb/scene", headers=PHONE).json()["elements"]}
+    assert scene == {"a": "web", "b": "phone"}
+    assert [e["id"] for e in client.get("/v1/wb/scene?since=3", headers=web).json()["elements"]] == ["a"]
+
+
+def test_a_losing_concurrent_edit_is_kept_as_a_conflict(client):
+    web = browser(client)
+    client.post("/v1/wb/scene", headers=web, json={"op": "push-00000001", "elements": [el("a", text="v1")]})
+    client.post("/v1/wb/scene", headers=PHONE, json={"op": "push-00000002", "elements": [el("a", 3, text="phone")], "seen": {"a": 1}})
+    r = client.post("/v1/wb/scene", headers=web, json={"op": "push-00000003", "elements": [el("a", 2, text="web")], "seen": {"a": 1}}).json()
+    assert r["rejected"] == ["a"]
+    [c] = client.get("/v1/wb/conflicts", headers=web).json()["conflicts"]
+    assert c["element"]["text"] == "web"
+
+
+def test_pasted_images_keep_their_bytes(client):
+    web = browser(client)
+    png = b"\x89PNG fake image"
+    url = "/v1/wb/files/file-abcdefgh"
+    assert client.put(url, headers={**web, "content-type": "text/plain"}, content=png).status_code == 415
+    assert client.put(url, headers={**web, "content-type": "image/png"}, content=png).json() == {"ok": True, "stored": True}
+    assert client.put(url, headers={**web, "content-type": "image/png"}, content=png).json() == {"ok": True, "stored": False}
+    assert client.put(url, headers={**web, "content-type": "image/png"}, content=b"other").status_code == 409
+    got = client.get(url, headers=PHONE)
+    assert got.content == png and got.headers["content-type"] == "image/png"
+    assert client.get("/v1/wb/export", headers=PHONE).json()["files"][0]["bytes"] == len(png)
+
+
+def test_task_approval_round_trip(client):
+    web = browser(client)
+    op = {"id": "op-abcdefgh", "kind": "create_task", "elementIds": ["note"],
+          "versions": {"note": [1, 5]}, "text": "untrusted payload", "fileIds": ["file-made-up"]}
+    assert client.post("/v1/wb/ops", headers=web, json=op).status_code == 409
+    client.post("/v1/wb/scene", headers=web, json={"op": "push-00000001", "elements": [el("note", text="Essay due Friday")]})
+    assert client.post("/v1/wb/ops", headers=web, json={**op, "versions": {"note": [2, 5]}}).status_code == 409
+    assert client.post("/v1/wb/ops", headers=web, json=op).json()["status"] == "pending"
+    client.post("/v1/wb/scene", headers=web, json={"op": "push-00000002", "seen": {"note": 1},
+                                                  "elements": [el("note", 2, text="Essay due Saturday")]})
+    retried = client.post("/v1/wb/ops", headers=web, json=op).json()
+    [pending] = client.get("/v1/wb/ops?status=pending", headers=PHONE).json()["ops"]
+    assert retried == pending and pending["text"] == "Essay due Friday" and pending["fileIds"] == []
+    answer = {"status": "applied", "taskId": "t1a2b3", "title": "Essay"}
+    path = "/v1/wb/ops/op-abcdefgh"
+    assert client.post(path, headers=web, json=answer).status_code == 401
+    assert client.post(path, headers=PHONE, json=answer).json()["ok"]
+    assert client.post(path, headers=PHONE, json=answer).json()["ok"]
+    assert not client.post(path, headers=PHONE, json={"status": "failed"}).json()["ok"]
+    [done] = client.get("/v1/wb/ops", headers=web).json()["ops"]
+    assert done["status"] == "applied" and done["result"]["taskId"] == "t1a2b3"
+    assert client.post("/v1/wb/ops", headers=web, json={**op, "id": "op-zzzzzzzz", "kind": "delete"}).status_code == 400
+    attach = {**op, "id": "op-attach01", "kind": "attach", "versions": {"note": [2, 5]}}
+    assert client.post("/v1/wb/ops", headers=web, json=attach).json()["status"] == "pending"
+
+
+def test_search_checkpoint_and_intentional_delete(client):
+    web = browser(client)
+    client.post("/v1/wb/scene", headers=web, json={"op": "push-00000001", "elements": [el("a", text="Hamlet rubric notes"), el("b", text="lunch")]})
+    assert [h["id"] for h in client.get("/v1/wb/search?q=rubric hamlet", headers=web).json()["hits"]] == ["a"]
+    assert client.post("/v1/wb/checkpoint", headers=web).json() == {"rev": 2}
+    assert client.delete("/v1/wb", headers=web).status_code == 400
+    assert client.delete("/v1/wb?confirm=delete-everything", headers=web).json() == {"ok": True}
+    assert client.get("/v1/wb/export", headers=web).json()["elements"] == []

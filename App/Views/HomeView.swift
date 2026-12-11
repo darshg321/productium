@@ -10,6 +10,7 @@ struct TodayView: View {
     @Environment(AppModel.self) private var model
     @Binding var showGroup: Bool
     @State private var now = Date()
+    @State private var showingWhiteboard = false
     /// The cards below the box recompute the day's log; they refresh every 30 s, but not while you type.
     private let tick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
@@ -38,21 +39,15 @@ struct TodayView: View {
                             .animation(.default, value: model.aiWorking)
                             if let r = model.running { RunningCard(entry: r) } else if let p = model.state.paused { PausedCard(paused: p, now: now) }
                             DumpBox()
-                            ProgressSummaryCard()
                             AlertCard(now: now)
-                            PastDueCard(now: now)
                             ForEach(model.approvals.filter { $0.turnId == nil }) { a in Card { ApprovalRow(approval: a) } }
                             ForEach(model.state.inference.pending) { QuestionCard(question: $0) }
-                            if model.screenshotOffer != nil { ScreenshotOfferCard() }
                         }
-                        StartList(now: now).id("grid")
                         FocusCard(now: now)
+                        NextCard(now: now).id("upnext")
+                        StartList(now: now).id("grid")
                         MoodButtons(now: now)
-                        GapsCard(now: now).id("gaps")
-                        AssumedCard(now: now).id("assumed")
-                        PlaceNameCard()
-                        RingsCard(now: now).id("ring")
-                        UpNextCard(now: now).id("upnext")
+                        CatchUpCard(now: now).id("gaps")
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 32)
@@ -70,11 +65,12 @@ struct TodayView: View {
             .onChange(of: model.state.entries.count) { _, _ in now = Date() }
             .navigationTitle("Today")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("Whiteboard", systemImage: "rectangle.dashed") { showingWhiteboard = true }
                     Button("Group", systemImage: "person.2") { showGroup = true }
                 }
             }
-            .usageMeter()
+            .fullScreenCover(isPresented: $showingWhiteboard) { WhiteboardView() }
             .sheet(isPresented: Bindable(model).showShortcutsGuide) { ShortcutsGuideView(inSheet: true) }
             .fileImporter(isPresented: Bindable(model).pickBackupFolder, allowedContentTypes: [.folder]) { result in
                 if case .success(let url) = result { model.chooseBackupFolder(url) }
@@ -117,11 +113,6 @@ struct RunningCard: View {
     let entry: Entry
     @State private var movingStart = false
 
-    private var isWork: Bool {
-        let tree = model.state.categories
-        return (entry.taskId != nil || tree.isUnder(entry.category, CategoryTree.work)) && !tree.isUnder(entry.category, CategoryTree.school)
-    }
-
     var body: some View {
         let tree = model.state.categories
         let color = Theme.color(category: entry.category, tree: tree)
@@ -156,12 +147,6 @@ struct RunningCard: View {
                 }
                 RoundControl("Pause", "pause.fill", .orange) { model.pauseRunning(source: "home") }
                 RoundControl("Stop", "stop.fill", .red) { model.stopRunning(source: "home") }
-            }
-            if isWork {
-                TimelineView(.everyMinute) { _ in
-                    Label("\(model.workXP(entry)) XP earned so far", systemImage: "chart.line.uptrend.xyaxis")
-                        .font(.footnote).foregroundStyle(.purple)
-                }
             }
         }
         .padding(14)
@@ -399,30 +384,53 @@ struct MoodButtons: View {
     }
 }
 
-/// v1.5: after a stretch of work, how focused it was (time alone doesn't say how much got done).
+/// v1.8: no after-block focus survey; only "how far along" after you stop unfinished task work.
 struct FocusCard: View {
     @Environment(AppModel.self) private var model
     let now: Date
-    static let levels: [(Int, String)] = [(1, "Unfocused"), (2, "Focused")]
 
     var body: some View {
-        if let e = TimeLog.unratedWork(model.state.entries, tree: model.state.categories, now: now) {
-            Card {
-                HStack {
-                    Text("How focused were you on \(e.title)?").font(.subheadline.weight(.semibold)).lineLimit(2)
-                    Spacer(minLength: 4)
-                    Button { withAnimation { model.rateFocus(e.id, 0) } } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.borderless).foregroundStyle(.secondary).accessibilityLabel("Skip")
+        if let ask = model.progressToAsk {
+            ProgressAskCard(entry: ask.entry, item: ask.item)
+        }
+    }
+}
+
+/// v1.8: after you stop unfinished task work, once: how much is done, or how long is left.
+struct ProgressAskCard: View {
+    @Environment(AppModel.self) private var model
+    let entry: Entry
+    let item: WorkItem
+    @State private var editing = false
+    @State private var left = 30
+
+    var body: some View {
+        Card {
+            HStack {
+                Text("How far along is \(item.title)?").font(.subheadline.weight(.semibold)).lineLimit(2)
+                Spacer(minLength: 4)
+                Button { withAnimation { model.answerProgress(item.id) } } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless).foregroundStyle(.secondary).accessibilityLabel("Skip")
+            }
+            HStack(spacing: 8) {
+                ForEach(TaskProgress.Choice.allCases, id: \.self) { c in
+                    Button(c.title) { withAnimation { model.answerProgress(item.id, choice: c) } }
+                        .buttonStyle(.bordered).frame(maxWidth: .infinity)
                 }
-                HStack(spacing: 8) {
-                    ForEach(Self.levels, id: \.0) { f, label in
-                        Button(label) { withAnimation { model.rateFocus(e.id, f) } }
-                            .buttonStyle(.bordered).frame(maxWidth: .infinity)
-                    }
-                }
-                .font(.subheadline.weight(.medium))
+            }
+            .font(.subheadline.weight(.medium))
+            HStack(spacing: 16) {
+                Button("Done") { withAnimation { model.complete(item.id) } }
+                Button(editing ? "Cancel" : "Set Time Left") { editing.toggle() }
+            }
+            .font(.subheadline)
+            .buttonStyle(.borderless)
+            if editing {
+                Stepper(value: $left, in: 5...600, step: 5) { LabeledContent("Time Left", value: minutesLabel(left)) }
+                Button("Save") { withAnimation { model.answerProgress(item.id, left: left) } }.buttonStyle(.borderedProminent)
             }
         }
+        .onAppear { left = max(5, (TaskProgress.remaining(item, entries: model.state.entries, now: Date()) + 4) / 5 * 5) }
     }
 }
 
@@ -463,25 +471,6 @@ struct QuestionCard: View {
                 }
             }
             Button("Not now") { model.dismissQuestion(question) }.font(.caption).buttonStyle(.borderless).foregroundStyle(.secondary)
-        }
-    }
-}
-
-struct ScreenshotOfferCard: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Card {
-            CardHeader(title: "That screenshot looks like homework", symbol: "doc.text.viewfinder", color: .blue)
-            HStack {
-                Button("Add It") {
-                    guard let img = model.screenshotOffer else { return }
-                    model.screenshotOffer = nil
-                    Task { await model.submit("Add what's due from this screenshot.", images: [img], source: .share) }
-                }
-                .buttonStyle(.borderedProminent)
-                Button("No") { model.screenshotOffer = nil }.buttonStyle(.bordered)
-            }
         }
     }
 }
@@ -793,16 +782,17 @@ struct ClearSheet: View {
     }
 }
 
-/// Alerts, most urgent first, as a queue: the free build about to stop opening, then plan warnings (Dismiss shows the next).
+/// Alerts, most urgent first, as a queue: setup problems, the free build about to stop opening, then one decision per
+/// deadline that doesn't fit (v1.8). Planner notes without an action are in Settings, not here.
 struct AlertCard: View {
     @Environment(AppModel.self) private var model
     let now: Date
 
     var body: some View {
-        let warnings = model.activeWarnings.sorted { ($0.level == .info ? 1 : 0) < ($1.level == .info ? 1 : 0) }
+        let decisions = model.fitDecisions
         let setup = model.setupProblems
         if let p = setup.first {
-            PeekStack(remaining: setup.count + warnings.count, next: (setup.dropFirst().first?.title ?? warnings.first.map { String($0.message.prefix(60)) }),
+            PeekStack(remaining: setup.count + decisions.count, next: setup.dropFirst().first?.title ?? decisions.first?.title,
                       onLeft: { model.dismissSetup(p) }, onRight: { model.fix(p) }) {
                 VStack(alignment: .leading, spacing: 10) {
                     CardHeader(title: p.title, symbol: "exclamationmark.triangle.fill", color: .orange)
@@ -817,33 +807,66 @@ struct AlertCard: View {
                 .id(p.id)
             }
         } else if let expiry = model.signatureExpiry, expiry.timeIntervalSince(now) < 2 * 86400 {
-            PeekStack(remaining: 1 + warnings.count, next: warnings.first.map { String($0.message.prefix(60)) }) {
+            PeekStack(remaining: 1 + decisions.count, next: decisions.first?.title) {
                 CardHeader(title: "Refresh Needed", symbol: "exclamationmark.triangle.fill", color: Theme.alert)
                 Text("This build stops opening \(expiry.relativeDay) at \(expiry.hm). Refresh or reinstall it before then.")
                     .font(.subheadline)
             }
-        } else if let w = warnings.first {
-            let shorten: (() -> Void)? = w.shortfall == nil ? nil : { model.shorten(w) }
-            PeekStack(remaining: warnings.count, next: warnings.dropFirst().first.map { String($0.message.prefix(60)) },
-                      onLeft: { model.state.dismissed.insert(w.dismissKey); model.save() }, onRight: shorten) {
-                VStack(alignment: .leading, spacing: 10) {
-                    CardHeader(title: "Heads Up", symbol: w.level == .critical ? "exclamationmark.triangle.fill" : "info.circle.fill",
-                               color: w.level == .critical ? Theme.alert : .orange)
-                    Text(w.message).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 16) {
-                        if w.shortfall != nil {
-                            Button("Shorten") { model.shorten(w) }
-                            Button("Move Due") { model.moveDue(w) }
-                        }
-                        Button(w.shortfall != nil ? "Keep" : "Dismiss") { withAnimation { model.state.dismissed.insert(w.dismissKey) }; model.save() }
-                    }
-                    .font(.subheadline)
-                    .buttonStyle(.borderless)
-                }
-                .id(w.message)
-                .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+        } else if let d = decisions.first {
+            PeekStack(remaining: decisions.count, next: decisions.dropFirst().first?.title, onLeft: { model.snooze(d) }) {
+                FitDecisionView(decision: d, now: now)
+                    .id(d.acknowledgeKey)
+                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
             }
         }
+    }
+}
+
+/// v1.8: how short a deadline is, and the options in order, each saying whether it makes the work fit.
+struct FitDecisionView: View {
+    @Environment(AppModel.self) private var model
+    let decision: FitDecision
+    let now: Date
+    @State private var outcomes: [FitDecisions.Outcome]?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            CardHeader(title: "Doesn't Fit", symbol: "exclamationmark.triangle.fill", color: decision.critical ? Theme.alert : .orange)
+            Text(decision.message(now: now, calendar: model.cal)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            Text("Your free time is already counted. Pick what to give up, or keep the plan as it is.")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            // v1.8: the assumption this rests on, with Correct / Pin / Undo one tap away.
+            if let cap = model.state.beliefs["study.schoolDayCapacity"] {
+                NavigationLink { BeliefDetail(id: cap.id, fallback: cap) } label: {
+                    Text("Assumes up to \(cap.display) of work on a school day (\(cap.confidence.title.lowercased())).")
+                        .font(.footnote).multilineTextAlignment(.leading)
+                }
+                .buttonStyle(.borderless)
+            }
+            if let outcomes {
+                ForEach(outcomes, id: \.option) { o in
+                    Button { model.choose(o.option, for: decision) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(o.option.title).font(.subheadline.weight(.semibold))
+                            Text(o.detail).font(.caption).foregroundStyle(o.restores ? Color.secondary : Color.orange)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityHint(o.detail)
+                }
+            } else {
+                ProgressView().controlSize(.small)
+            }
+            HStack(spacing: 16) {
+                Button("Keep Plan") { withAnimation { model.acknowledge(decision) } }
+                Button("Not Today") { withAnimation { model.snooze(decision) } }
+            }
+            .font(.subheadline)
+            .buttonStyle(.borderless)
+        }
+        .task(id: decision) { outcomes = await model.fitOutcomes(decision) }
     }
 }
 

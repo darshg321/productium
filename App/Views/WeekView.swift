@@ -54,7 +54,6 @@ struct ScheduleView: View {
                     }
                 }
             }
-            .usageMeter()
             .streakToolbar()
         }
     }

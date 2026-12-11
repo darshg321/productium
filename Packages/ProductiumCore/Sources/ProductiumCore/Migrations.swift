@@ -62,7 +62,19 @@ public enum Migrations {
         for alias in ["Eating", "Cooking", "Making food", "Preparing food"] where !state.quickStarts.buttons[i].aliases.contains(alias) {
             state.quickStarts.buttons[i].aliases.append(alias)
         }
-    }, Step(from: 11) { _, _ in }, Step(from: 12) { _, _ in }, Step(from: 13) { _, _ in }]
+    }, Step(from: 11) { _, _ in }, Step(from: 12) { _, _ in }, Step(from: 13) { _, _ in }, Step(from: 14) { state, _ in
+        // v1.8: buttons that are one activity ("Get ready" / "Getting ready") become one; WorkItem's new optional
+        // choices (`sleepCutMinutes`, `mealMinutes`) decode as nil.
+        ActivityIdentity.mergeDuplicates(&state.quickStarts, entries: state.entries)
+    }, Step(from: 15) { state, _ in
+        // v1.8: Mixed Home Time joins Essentials; the experiment, step refinements, merges and pinned beliefs are
+        // new optional fields that decode as nil.
+        if state.categories.node(CategoryTree.homeTime) == nil,
+           let node = CategoryTree.seedNodes.first(where: { $0.id == CategoryTree.homeTime }),
+           state.categories.node(CategoryTree.essentials) != nil {
+            state.categories.nodes.append(node)
+        }
+    }]
 
     /// The schema stored data was written with (0: unreadable), read without decoding the rest.
     public static func storedSchema(_ data: Data) -> Int {

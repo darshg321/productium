@@ -177,3 +177,25 @@ def test_backups(client):
 
 def test_health(client):
     assert client.get("/health").json() == {"ok": True}
+
+
+def test_group_picks_are_binding_and_one_a_day(client):
+    me, friend = f"/v1/g/{G}/m/{M}", f"/v1/g/{G}/m/member-friend"
+    auth, friend_auth = {"Authorization": f"Bearer {K}"}, {"Authorization": "Bearer friend-key"}
+    assert client.put(me, json=POST, headers=auth).status_code == 200
+    assert client.put(friend, json={**POST, "name": "Fish"}, headers=friend_auth).status_code == 200
+    pick = {"member": M, "day": "2026-12-10", "title": "Essay outline"}
+    assert client.put(me + "/pick", json={**pick}, headers=auth).status_code == 400, "not for yourself"
+    assert client.put(friend + "/pick", json=pick, headers=auth).status_code == 403
+    assert client.put(friend + "/pick", json=pick, headers=friend_auth).status_code == 200
+    assert client.put(friend + "/pick", json={**pick, "title": "Math"}, headers=friend_auth).status_code == 200
+    rows = client.get(me + "/activity", headers=auth).json()["members"]
+    mine = next(r for r in rows if r["id"] == M)
+    assert mine["picks"] == [{"day": "2026-12-10", "by": "member-friend", "byName": "Fish", "title": "Math", "done": False}]
+    assert client.post(me + "/pick", json={"day": "2026-12-10"}, headers=auth).status_code == 200
+    assert client.put(friend + "/pick", json=pick, headers=friend_auth).status_code == 409, "done is final"
+    rows = client.get(me + "/activity", headers=auth).json()["members"]
+    assert next(r for r in rows if r["id"] == M)["picks"][0]["done"] is True
+    assert client.delete(friend, headers=friend_auth).status_code == 200
+    rows = client.get(me + "/activity", headers=auth).json()["members"]
+    assert next(r for r in rows if r["id"] == M)["picks"] == []

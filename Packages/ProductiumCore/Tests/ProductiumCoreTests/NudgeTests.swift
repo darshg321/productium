@@ -33,7 +33,7 @@ final class NudgeTests: XCTestCase {
     func testGentleKeepsTheBasicsOnly() {
         let (_, n) = nudges(.gentle)
         let kinds = Set(n.map(\.kind))
-        XCTAssertTrue(kinds.isSuperset(of: [.start, .windDown, .checkIn, .morning, .leaveNow, .deadline]))
+        XCTAssertTrue(kinds.isSuperset(of: [.start, .windDown, .checkIn, .leaveNow, .deadline]))
         XCTAssertTrue(kinds.isDisjoint(with: [.leadUp, .followUp, .bedtime, .stillUp, .leaveSoon]))
     }
 

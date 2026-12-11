@@ -78,22 +78,24 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(plan.sleepTradeoffMinutes, 0)
         XCTAssertTrue(plan.study(for: test.id).allSatisfy { !$0.borrowsSleep })
         XCTAssertGreaterThan(plan.shortfalls[test.id] ?? 0, 0)
-        XCTAssertTrue(plan.warnings.contains { $0.itemId == test.id })
+        XCTAssertEqual(FitDecisions.make(plan: plan, items: [test], now: Fx.mon(15, 30)).first?.id, test.id)
     }
 
-    func testSleepBorrowedOnlyForCriticalProductionAndCapped() {
-        let essay = WorkItem(title: "Scholarship essay", kind: .application, due: Fx.mon(8, 0, plusDays: 1), estimateMinutes: 300, importance: 5)
+    /// v1.8: sleep is cut only when you choose it for that task, and never under 5.5 hours.
+    func testSleepBorrowedOnlyWhenChosenAndCapped() {
+        var essay = WorkItem(title: "Scholarship essay", kind: .application, due: Fx.mon(8, 0, plusDays: 1), estimateMinutes: 300, importance: 5)
+        XCTAssertEqual(Planner.plan(Fx.input(now: Fx.mon(15, 30), items: [essay])).sleepTradeoffMinutes, 0, "never automatic")
+        essay.sleepCutMinutes = 240
         let plan = Planner.plan(Fx.input(now: Fx.mon(15, 30), items: [essay]))
         XCTAssertGreaterThan(plan.sleepTradeoffMinutes, 0)
         XCTAssertLessThanOrEqual(plan.sleepTradeoffMinutes, SleepPolicy.maxBorrowPerNight)
         let sleep = plan.blocks.first { $0.kind == .sleep && cal.isDate($0.start, inSameDayAs: Fx.mon(12)) }!
-        XCTAssertGreaterThanOrEqual(sleep.minutes, Preferences().sleepFloorMinutes)
-        var low = essay; low.importance = 2
-        XCTAssertEqual(Planner.plan(Fx.input(now: Fx.mon(15, 30), items: [low])).sleepTradeoffMinutes, 0)
+        XCTAssertGreaterThanOrEqual(sleep.minutes, SleepPolicy.hardFloorMinutes)
     }
 
     func testNoSleepBorrowingBeforeATest() {
-        let essay = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(12, 0, plusDays: 1), estimateMinutes: 300, importance: 5)
+        var essay = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(12, 0, plusDays: 1), estimateMinutes: 300, importance: 5)
+        essay.sleepCutMinutes = 60
         let quiz = WorkItem(title: "Quiz", kind: .quiz, due: Fx.mon(9, 0, plusDays: 1), estimateMinutes: 20, importance: 2)
         let plan = Planner.plan(Fx.input(now: Fx.mon(15, 30), items: [essay, quiz]))
         XCTAssertEqual(plan.sleepTradeoffMinutes, 0)

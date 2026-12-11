@@ -14,8 +14,7 @@ struct DumpBox: View {
 
     var body: some View {
         Card {
-            CardHeader(title: "Inbox", symbol: "tray.and.arrow.down.fill", color: .blue,
-                       detail: model.busy.contains("dump") ? "Sending…" : nil)
+            CardHeader(title: "Inbox", symbol: "tray.and.arrow.down.fill", color: .blue, detail: phase)
             // v1.6 G10: an old reply that never went out is yours to send or drop.
             ForEach(model.state.outbox.pending(now: Date()), id: \.id) { item in
                 VStack(alignment: .leading, spacing: 4) {
@@ -101,6 +100,16 @@ struct DumpBox: View {
         if model.draftText != t { model.draftText = t }
     }
 
+    private var phase: String? {
+        switch model.boxPhase {
+        case .saved: return "Saved"
+        case .working: return "Working…"
+        case .needsChoice: return "Needs a choice"
+        case .failed: return "Not sent"
+        case .done, nil: return nil
+        }
+    }
+
     private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.state.draft.imageFiles.isEmpty }
 
     private func send() {
@@ -138,42 +147,19 @@ struct DumpBox: View {
 
 struct ThreadView: View {
     @Environment(AppModel.self) private var model
-    @State private var expanded = false
 
     var body: some View {
+        // v1.8: only the latest receipt; past prompts and their details are in Settings → Past Prompts.
         let turns = model.state.conversation.turns
         VStack(alignment: .leading, spacing: 12) {
             Divider()
-            if turns.count > 1 {
-                Button(expanded ? "Show Only the Latest" : "Show All \(turns.count) Prompts") {
-                    withAnimation { expanded.toggle() }
-                }
-                .font(.footnote)
-                .buttonStyle(.borderless)
-            }
-            ForEach(expanded ? turns : Array(turns.suffix(1))) { t in
+            ForEach(Array(turns.suffix(1))) { t in
                 TurnView(turn: t)
             }
-            TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                let convo = model.state.conversation
-                let expired = convo.cacheExpired(now: ctx.date)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Spacer()
-                        Button(convo.clearTitle) { withAnimation { model.clearConversation() } }
-                            .font(.subheadline)
-                            .foregroundStyle(expired ? Theme.alert : .secondary)
-                            .buttonStyle(.borderless)
-                    }
-                    if let line = convo.outputLine {
-                        Text(line).font(.caption2).foregroundStyle(.tertiary)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    if let note = convo.cacheNote(now: ctx.date) {
-                        Text(note).font(.caption).foregroundStyle(Theme.alert)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+            HStack {
+                Spacer()
+                Button(model.state.conversation.clearTitle) { withAnimation { model.clearConversation() } }
+                    .font(.subheadline).foregroundStyle(.secondary).buttonStyle(.borderless)
             }
         }
         .transition(.opacity)
@@ -241,12 +227,9 @@ struct TurnView: View {
             }
             HStack(spacing: 16) {
                 if model.undoTurnId == turn.id { Button("Undo") { withAnimation { model.undo() } } }
-                if let c = model.call(turn.callId) {
-                    Button("Prompt") { showCall = c }.foregroundStyle(.secondary)
-                }
                 Spacer()
-                if let t = turn.tokens {
-                    Text("\(tokensLabel(t.counted)) tokens out").font(.caption).foregroundStyle(.tertiary)
+                if let c = model.call(turn.callId) {
+                    Button("Details") { showCall = c }.foregroundStyle(.secondary)
                 }
             }
             .font(.subheadline)

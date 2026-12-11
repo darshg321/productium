@@ -32,6 +32,10 @@ public struct Belief: Codable, Hashable, Identifiable, Sendable {
     public var updatedAt: Date
     public var bindsTo: String?
     public var prior: Double
+    /// v1.8: you pinned it: what you said always wins, learning only adds evidence.
+    public var pinned: Bool?
+    /// v1.8: the value before the learner last changed it, for Undo.
+    public var before: Double?
 
     public init(group: String, key: String, label: String, value: Double, unit: String, stated: Double? = nil, samples: Int = 0,
                 evidence: [String] = [], source: String = "prior", updatedAt: Date = .distantPast, bindsTo: String? = nil,
@@ -53,7 +57,7 @@ public struct Belief: Codable, Hashable, Identifiable, Sendable {
     public var id: String { "\(group).\(key)" }
 
     public var effective: Double {
-        if let s = stated, samples < 3 { return s }
+        if let s = stated, samples < 3 || pinned == true { return s }
         return value
     }
 
@@ -157,6 +161,33 @@ public struct Beliefs: Codable, Hashable, Sendable {
         return true
     }
 
+    /// v1.8: keep the current value whatever the log says next.
+    public mutating func pin(_ id: String, now: Date) {
+        guard var b = self[id] else { return }
+        b.stated = b.effective
+        b.pinned = true
+        b.updatedAt = now
+        self[id] = b
+    }
+
+    public mutating func unpin(_ id: String) {
+        guard var b = self[id] else { return }
+        b.pinned = nil
+        self[id] = b
+    }
+
+    /// v1.8: back to the value before the learner's last change, pinned there so the next pass doesn't redo it.
+    public mutating func undoLearning(_ id: String, now: Date) {
+        guard var b = self[id], let before = b.before else { return }
+        b.value = before
+        b.stated = before
+        b.pinned = true
+        b.before = nil
+        b.evidence.insert("You undid a change to \(Belief.format(before, b.unit))", at: 0)
+        b.updatedAt = now
+        self[id] = b
+    }
+
     public mutating func reset(_ id: String) {
         guard var b = self[id] else { return }
         b.value = b.prior
@@ -172,7 +203,7 @@ public struct Beliefs: Codable, Hashable, Sendable {
     public static func routines(_ rs: [Routine]) -> [Belief] {
         rs.map { r in
             Belief(group: "routines", key: r.id, label: r.name, value: Double(r.samples.median ?? r.stated ?? r.defaultMinutes), unit: "min",
-                   stated: r.stated.map(Double.init), samples: r.samples.count, evidence: r.samples.suffix(5).map { "Took \($0) min" },
+                   stated: r.stated.map(Double.init), samples: r.samples.count, evidence: (r.range.map { ["Usually \($0.lowerBound)–\($0.upperBound) min"] } ?? []) + r.samples.suffix(5).map { "Took \($0) min" },
                    source: r.samples.isEmpty ? (r.stated == nil ? "prior" : "you") : "check-ins", prior: Double(r.defaultMinutes))
         }
     }

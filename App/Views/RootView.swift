@@ -20,8 +20,6 @@ struct RootView: View {
                         .tabItem { Label("Schedule", systemImage: "calendar.day.timeline.left") }.tag(1)
                     TasksView()
                         .tabItem { Label("Tasks", systemImage: "checklist") }.tag(2)
-                    SkillsView()
-                        .tabItem { Label("Skills", systemImage: "chart.bar.xaxis") }.tag(4)
                     ReviewView(showSettings: $showSettings)
                         .tabItem { Label("Review", systemImage: "chart.bar.fill") }.tag(3)
                 }
@@ -31,12 +29,13 @@ struct RootView: View {
         }
         .overlay(alignment: .bottom) {
             if let t = model.toast {
-                Notice(text: t, undo: model.toastUndo.map { id in { model.reopen(id); model.toast = nil; model.toastUndo = nil } })
+                Notice(text: t, undo: model.toastUndo.map { id in { model.reopen(id); model.toast = nil; model.toastUndo = nil } }
+                    ?? model.toastAction.map { action in { action(); model.toast = nil } })
                     .padding(.bottom, 64)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .onTapGesture { model.toast = nil; model.toastUndo = nil }
                     .task(id: t) {
-                        try? await Task.sleep(nanoseconds: model.toastUndo == nil ? 4_000_000_000 : 7_000_000_000)
+                        try? await Task.sleep(nanoseconds: model.toastUndo == nil && model.toastAction == nil ? 4_000_000_000 : 7_000_000_000)
                         withAnimation { model.toast = nil; model.toastUndo = nil }
                     }
             }
@@ -93,7 +92,7 @@ struct RootView: View {
         showGroup = link.hasPrefix("productium://group") || link.hasPrefix("productium://join")
         if link.hasPrefix("productium://week") || link.hasPrefix("productium://schedule") { tab = 1 }
         else if link.hasPrefix("productium://tasks") { tab = 2 }
-        else if link == "productium://review/skills" || link.hasPrefix("productium://skills") { tab = 4 }
+        else if link == "productium://review/skills" || link.hasPrefix("productium://skills") { tab = 3; showSettings = false }
         else if link.hasPrefix("productium://review") { tab = 3; showSettings = false }
         else if link.hasPrefix("productium://settings") { tab = 3; showSettings = true }
         else if link.hasPrefix("productium://group") { tab = 0 }

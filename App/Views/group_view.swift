@@ -41,8 +41,8 @@ struct GroupView: View {
                     ForEach(days, id: \.self) { d in
                         ScrollView {
                             VStack(alignment: .leading, spacing: 12) {
+                                quest(g)
                                 members(g, on: d)
-                                scores(g)
                             }
                             .padding(.horizontal, 16)
                             .padding(.top, 8)
@@ -59,7 +59,7 @@ struct GroupView: View {
             } else {
                 ScrollView {
                     TitledCard("Groups") {
-                        Text("See your friends’ rings, current activity and schedules in one place.")
+                        Text("See each other's schedules, planned and actual, and pick one task a day for each other. Finished picks fill the group's weekly quest.")
                         Button("Start or Join a Group") { adding = true }.buttonStyle(.borderedProminent)
                     }
                     .padding(.horizontal, 16)
@@ -104,7 +104,7 @@ struct GroupView: View {
                 Text("No members yet.").foregroundStyle(.secondary)
             }
             ForEach(members.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { member in
-                GroupMemberCard(member: member, isYou: member.id == g.memberId, live: isToday)
+                GroupMemberCard(member: member, isYou: member.id == g.memberId, live: isToday, groupId: g.id)
             }
         } else if d == day && activityUnavailable {
             Text("Group activity is unavailable. Pull to refresh or try again later.").foregroundStyle(.secondary)
@@ -148,6 +148,7 @@ struct GroupView: View {
         guard (groups.first { $0.id == groupId } ?? groups.first)?.id == group.id else { return }
         board = fetched.map { (group.id, $0) }
         activityUnavailable = fetched == nil
+        if isToday, let fetched { model.noteGroupBoard(fetched, for: group) }
     }
 
     private func groupHeader(_ g: BoardGroup, groups: [BoardGroup]) -> some View {
@@ -182,31 +183,29 @@ struct GroupView: View {
         }
     }
 
-    private func scores(_ group: BoardGroup) -> some View {
-        let rows = model.state.leaderboard.boards[group.id].map {
-            Leaderboard.rows($0, metric: .work, you: group.memberId, today: Date(), calendar: .current)
-        } ?? []
-        return TitledCard("Group Work", detail: "Total work in the last 7 days") {
-            ForEach(rows) { row in
-                HStack(spacing: 12) {
-                    Text(row.rank > 0 ? "\(row.rank)" : "–").monospacedDigit().frame(width: 22)
-                    Text(row.isYou ? "\(row.name) (you)" : row.name)
-                    Spacer()
-                    Text(row.label).fontWeight(.semibold).monospacedDigit()
-                }
-                .accessibilityElement(children: .combine)
+    /// v1.8: one shared quest instead of a ranking: this week's picks, done together.
+    @ViewBuilder private func quest(_ group: BoardGroup) -> some View {
+        let q = model.groupQuests[group.id] ?? GroupQuest(done: 0, picked: 0)
+        TitledCard("Group Quest", detail: "This week") {
+            if q.picked == 0 {
+                Text("Pick a task for someone today. Each one finished counts for everyone.").foregroundStyle(.secondary)
+            } else {
+                Text("\(q.done) of \(q.picked) picked tasks done").font(.headline)
+                ProgressView(value: Double(q.done), total: Double(max(1, q.picked))).tint(.green)
             }
-            if rows.isEmpty { Text("No work logged yet.").foregroundStyle(.secondary) }
         }
     }
 }
 
 private struct GroupMemberCard: View {
+    @Environment(AppModel.self) private var model
     let member: GroupActivityBoard.Member
     let isYou: Bool
     /// Today's live card; false for a past day (its last post, nothing running).
     var live = true
+    var groupId: String = ""
     @State private var showingSchedule = false
+    @State private var picking = false
 
     var body: some View {
         TitledCard(isYou ? "\(member.name) (you)" : member.name) {
@@ -239,6 +238,20 @@ private struct GroupMemberCard: View {
                 }
             } else {
                 Text(live ? "No activity shared today yet." : "Nothing shared that day.").foregroundStyle(.secondary)
+            }
+            if live {
+                if let pick = GroupQuest.today(member, now: Date(), calendar: .current) {
+                    Label("\(isYou ? "Your" : "Today's") pick: \(pick.title) · from \(pick.byName)",
+                          systemImage: pick.done ? "checkmark.circle.fill" : "flag")
+                        .font(.subheadline).foregroundStyle(pick.done ? .green : .primary)
+                } else if !isYou {
+                    Button("Pick Their Task for Today", systemImage: "flag") { picking = true }
+                }
+            }
+        }
+        .sheet(isPresented: $picking) {
+            GroupPickSheet(name: member.name, options: Array(Set((member.activity?.planned ?? []).map(\.title))).sorted()) { title in
+                await model.pickTask(title, for: member.id, in: groupId)
             }
         }
     }
@@ -375,7 +388,7 @@ struct JoinLeaderboardSheet: View {
                 Section {
                     TextField("Your name", text: $name).textContentType(.nickname)
                 } header: { Text("Shown to your friends") } footer: {
-                    Text("Group membership automatically shares your name, work totals, rings, and today’s activity titles, categories and times. Leave the group to stop sharing.")
+                    Text("Everyone in a group sees each other's full schedules, planned and what actually happened, plus work totals and what's running now. Raw signals (location, motion, phone use), mood and your Whiteboard stay private. Each day another member can pick one of your tasks; it counts for the group's quest once you finish it. Leave the group to stop sharing.")
                 }
                 if model.pendingInvite == nil {
                     Section {
@@ -416,4 +429,45 @@ struct JoinLeaderboardSheet: View {
 
 private extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+private struct GroupPickSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let name: String
+    let options: [String]
+    let send: (String) async -> Bool
+    @State private var title = ""
+    @State private var working = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if !options.isEmpty {
+                    Section("On \(name)'s Schedule Today") {
+                        ForEach(options, id: \.self) { o in Button(o) { submit(o) } }
+                    }
+                }
+                Section {
+                    TextField("A task", text: $title)
+                    Button("Pick") { submit(title) }.disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                } footer: {
+                    Text("It's binding for the group quest: \(name) sees it on Today, with whether it fits their day.")
+                }
+            }
+            .disabled(working)
+            .navigationTitle("Pick for \(name)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func submit(_ t: String) {
+        working = true
+        Task {
+            let ok = await send(t)
+            working = false
+            if ok { dismiss() }
+        }
+    }
 }

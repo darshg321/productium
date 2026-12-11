@@ -22,23 +22,25 @@ extension AppModel {
         let changed = progress?.current != result.current
         progress = result
         if changed { syncNowActivity() }
-        noteMilestones(result)
     }
 
-    /// A level reached or a streak week completed gets a moment, once each.
-    private func noteMilestones(_ p: TrackingStreak) {
-        let progress = ProductiumLevel(xp: p.xp(goalsCompleted: completedGoals)), level = progress.level
-        let seenLevel = LocalStore.defaults.integer(forKey: "progress.level")
-        let seenStreak = LocalStore.defaults.integer(forKey: "progress.streak")
-        LocalStore.defaults.set(max(seenLevel, level), forKey: "progress.level")
-        LocalStore.defaults.set(p.current, forKey: "progress.streak")
-        guard state.rewardSettings.level != .off else { return }
-        if seenLevel > 0 && level > seenLevel {
-            present(RewardMoment(kind: .milestone, intensity: .big, title: "Level \(level)",
-                                 detail: "\(progress.required - progress.earned) XP to Level \(level + 1)", at: Date()))
-        } else if p.current > seenStreak && p.current > 0 && p.current % 7 == 0 {
-            present(RewardMoment(kind: .milestone, intensity: .medium, title: "\(p.current)-day streak",
-                                 detail: "\(p.longest == p.current ? "Your longest yet" : "Longest: \(p.longest) days")", at: Date()))
-        }
+    /// v1.8: finished tasks and steps, this week and toward the next milestone (no XP for minutes logged).
+    var stepProgress: StepProgress {
+        StepProgress.make(items: state.items, history: state.taskHistory, goals: state.lifeGoals, now: Date(), calendar: cal)
+    }
+
+    var nextActions: [NextAction] {
+        let now = Date()
+        let skipped = cal.isDate(skippedNext.day, inSameDayAs: now) ? skippedNext.ids : []
+        return NextActions.make(plan: state.plan, items: state.items, entries: state.entries, running: running, skipped: skipped,
+                                now: now, calendar: cal)
+    }
+
+    func notNow(_ id: UUID) {
+        let now = Date()
+        var ids = cal.isDate(skippedNext.day, inSameDayAs: now) ? skippedNext.ids : []
+        ids.insert(id)
+        skippedNext = (now, ids)
+        log(.planner, "not_now", ["task": Ref.task(id)])
     }
 }

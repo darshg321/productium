@@ -72,7 +72,7 @@ public struct Feedback: Codable, Hashable, Identifiable, Sendable {
 
 public struct AppState: Codable, Sendable {
     /// 8 = v1.6, the first of the new line (`Migrations`); older stored data is refused with `BeforeBaseline`.
-    public static let schema = 14
+    public static let schema = 16
     public var schema = AppState.schema
     public var onboarded = false
     /// v1.2 Part 0: everything timed (classes, events, sessions, sleep, the log, the plan's blocks).
@@ -110,6 +110,7 @@ public struct AppState: Codable, Sendable {
     public var leaderboard = LeaderboardState()
     public var prefs = Preferences()
     public var items: [WorkItem] = []
+    public var taskApprovalReceipts: [String: TaskApprovalReceipt] = [:]
     public var planHistory: [String: [PlannedBlock]] = [:]
     /// Planned bedtime per night, keyed by the morning (for "in bed on time").
     public var plannedBedtimes: [String: Date] = [:]
@@ -161,6 +162,8 @@ public struct AppState: Codable, Sendable {
     public var feedback: [Feedback] = []
     /// v1.6 C1: a session on pause (nil: nothing paused).
     public var paused: PausedSession?
+    /// v1.8: the one optional change from Review you chose to try, followed up the next week.
+    public var experiment: ReviewExperiment?
 
     public var dumpState: DumpState {
         get {
@@ -231,6 +234,7 @@ public struct AppState: Codable, Sendable {
         pinnedCharts = v(.pinnedCharts, d.pinnedCharts)
         prefs = v(.prefs, d.prefs)
         items = v(.items, d.items)
+        taskApprovalReceipts = v(.taskApprovalReceipts, d.taskApprovalReceipts)
         planHistory = v(.planHistory, d.planHistory)
         plannedBedtimes = v(.plannedBedtimes, d.plannedBedtimes)
         progress = v(.progress, d.progress)
@@ -270,6 +274,7 @@ public struct AppState: Codable, Sendable {
         backup = v(.backup, d.backup)
         feedback = v(.feedback, d.feedback)
         paused = v(.paused, d.paused)
+        experiment = v(.experiment, d.experiment)
         if stored < AppState.schema { Migrations.upgrade(&self, from: stored) }
     }
 

@@ -44,7 +44,7 @@ final class ScenarioTests: XCTestCase {
         XCTAssertEqual(a.approvals.count, 1)
         XCTAssertEqual(a.inference.pending.first?.question, "Were you out for a walk?")
         let plan = Planner.plan(Fx.input(now: now, items: a.items, entries: a.entries, categories: a.categories))
-        XCTAssertFalse(plan.warnings.isEmpty, "the lab report can't fit")
+        XCTAssertFalse(FitDecisions.make(plan: plan, items: a.items, now: now).isEmpty, "the lab report can't fit")
         let l = Scenarios.make(.leaderboard, now: now, calendar: cal)
         let g = l.leaderboard.groups[0]
         let post = Leaderboard.post(name: "You", today: now, calendar: cal) {
