@@ -43,7 +43,7 @@ struct TodayView: View {
                             ForEach(model.approvals.filter { $0.turnId == nil }) { a in Card { ApprovalRow(approval: a) } }
                             ForEach(model.state.inference.pending) { QuestionCard(question: $0) }
                         }
-                        FocusCard(now: now)
+                        if let ask = model.progressToAsk { ProgressAskCard(item: ask.item) }
                         NextCard(now: now).id("upnext")
                         StartList(now: now).id("grid")
                         MoodButtons(now: now)
@@ -71,10 +71,6 @@ struct TodayView: View {
                 }
             }
             .fullScreenCover(isPresented: $showingWhiteboard) { WhiteboardView() }
-            .sheet(isPresented: Bindable(model).showShortcutsGuide) { ShortcutsGuideView(inSheet: true) }
-            .fileImporter(isPresented: Bindable(model).pickBackupFolder, allowedContentTypes: [.folder]) { result in
-                if case .success(let url) = result { model.chooseBackupFolder(url) }
-            }
         }
     }
 }
@@ -253,30 +249,17 @@ struct TileLabel: View {
     let title: String
     let symbol: String
     let color: Color
-    let on: Bool
-    var pinned = false
 
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: symbol)
                 .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(.white)
-                .symbolEffect(.pulse, options: .repeating, isActive: on)
                 .frame(width: 58, height: 58)
                 .background(color, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                 .padding(4)
-                .overlay {
-                    if on { RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(color, lineWidth: 2.5) }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if pinned {
-                        Image(systemName: "pin.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                            .padding(4).background(Circle().fill(Color(.systemGray)))
-                    }
-                }
-            Text(on ? "Running" : title)
-                .font(.caption.weight(on ? .semibold : .regular))
-                .foregroundStyle(on ? color : .primary)
+            Text(title)
+                .font(.caption)
                 .lineLimit(1).minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity)
@@ -384,22 +367,9 @@ struct MoodButtons: View {
     }
 }
 
-/// v1.8: no after-block focus survey; only "how far along" after you stop unfinished task work.
-struct FocusCard: View {
-    @Environment(AppModel.self) private var model
-    let now: Date
-
-    var body: some View {
-        if let ask = model.progressToAsk {
-            ProgressAskCard(entry: ask.entry, item: ask.item)
-        }
-    }
-}
-
 /// v1.8: after you stop unfinished task work, once: how much is done, or how long is left.
 struct ProgressAskCard: View {
     @Environment(AppModel.self) private var model
-    let entry: Entry
     let item: WorkItem
     @State private var editing = false
     @State private var left = 30
@@ -595,127 +565,6 @@ struct PastDueCard: View {
                 }
             }
         }
-    }
-}
-
-/// v1.5: places you keep going to, named one at a time (like Did These Happen?).
-struct PlaceNameCard: View {
-    @Environment(AppModel.self) private var model
-    @State private var name = ""
-    @FocusState private var typing: Bool
-
-    var body: some View {
-        let queue = model.placesToName
-        if let p = queue.first {
-            VStack(alignment: .leading, spacing: 8) {
-                SectionHeader("What's This Place?")
-                PeekStack(remaining: queue.count, next: queue.dropFirst().first.map { $0.address ?? $0.title }) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(alignment: .top) {
-                            IconTile(symbol: "mappin.and.ellipse", color: .red)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(p.address ?? p.title).font(.body).lineLimit(2)
-                                Text("You've been here \(p.visits) times").font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 4)
-                            Button { withAnimation { model.skipNaming(p.id) } } label: { Image(systemName: "xmark") }
-                                .buttonStyle(.borderless).foregroundStyle(.secondary).accessibilityLabel("Don't ask about this place")
-                        }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(suggestions(p), id: \.self) { s in
-                                    Button(s) { save(p, s) }.buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 8))
-                                }
-                            }
-                        }
-                        .font(.subheadline)
-                        HStack {
-                            TextField("Name", text: $name).focused($typing).submitLabel(.done)
-                                .onSubmit { save(p, name) }
-                            Button("Save") { save(p, name) }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-                        }
-                    }
-                    .id(p.id)
-                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
-                }
-            }
-        }
-    }
-
-    private func suggestions(_ p: Place) -> [String] {
-        var out = ["Home", "School"]
-        if let poi = p.poi, poi != p.address { out.insert(poi, at: 0) }
-        let taken = Set(model.state.placeBook.places.filter(\.confirmed).compactMap { $0.name?.lowercased() })
-        return out.filter { !taken.contains($0.lowercased()) }
-    }
-
-    private func save(_ p: Place, _ text: String) {
-        let t = text.trimmingCharacters(in: .whitespaces)
-        guard !t.isEmpty else { return }
-        withAnimation { model.renamePlace(p.id, t) }
-        name = ""
-        typing = false
-    }
-}
-
-struct Drill: Identifiable { let id: String }
-
-// MARK: - G4: Up Next
-
-struct UpNextCard: View {
-    @Environment(AppModel.self) private var model
-    let now: Date
-    @State private var clearing: WorkItem?
-    @State private var showing: WorkItem?
-
-    var body: some View {
-        let cal = Calendar.current
-        let end = Days.dayInterval(now, cal).end
-        let blocks = model.state.plan.blocks.filter { $0.isStudy && $0.end > now && $0.start < end }
-        let items = model.state.items
-        let atRisk = Set(items.filter { $0.isOpen && model.state.taskHistory.atRisk($0) }.map(\.id))
-        // H3: usually-dropped kinds first.
-        let ordered = blocks.sorted { (atRisk.contains($0.itemId ?? UUID()) ? 0 : 1, $0.start) < (atRisk.contains($1.itemId ?? UUID()) ? 0 : 1, $1.start) }
-        let tree = model.state.categories
-        VStack(alignment: .leading, spacing: 8) {
-            SectionHeader("Up Next")
-            Card {
-                if ordered.isEmpty {
-                    Text("Nothing else planned today").font(.subheadline).foregroundStyle(.secondary)
-                }
-                ForEach(Array(ordered.enumerated()), id: \.element.id) { i, b in
-                    let item = b.itemId.flatMap { id in items.first { $0.id == id } }
-                    // Each task keeps the colour and kind symbol it has in Tasks, so two sessions of different tasks never look alike.
-                    let color = item.map { Theme.color(for: $0, in: model.state) } ?? Theme.focus
-                    if i > 0 { Divider().padding(.leading, 46) }
-                    HStack(alignment: .center, spacing: 12) {
-                        IconTile(symbol: item?.kind.symbol ?? "pencil.line", color: color, size: 34)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(b.title).font(i == 0 ? .headline : .body).lineLimit(1)
-                            Text("\(b.start.hm) – \(b.end.hm) · \(minutesLabel(b.minutes))")
-                                .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer(minLength: 4)
-                        if let item {
-                            Button { model.startTask(item) } label: { Image(systemName: "play.fill") }
-                                .buttonStyle(.borderedProminent).buttonBorderShape(.circle).tint(color)
-                                .accessibilityLabel("Start \(item.title)")
-                            Menu {
-                                Button("Done", systemImage: "checkmark") { model.complete(item.id) }
-                                Button("Not Today", systemImage: "arrow.uturn.forward") { model.notToday(blockId: b.id) }
-                                Button("Clear (not doing it)", systemImage: "xmark.circle") { clearing = item }
-                                Button("Delete (made by mistake)", systemImage: "trash", role: .destructive) { model.delete(item.id) }
-                            } label: { Image(systemName: "ellipsis.circle").font(.title3) }
-                        }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .contentShape(Rectangle())
-                    .onTapGesture { showing = item }
-                }
-            }
-        }
-        .sheet(item: $clearing) { ClearSheet(item: $0) }
-        .sheet(item: $showing) { i in NavigationStack { TaskDetailView(itemId: i.id) } }
     }
 }
 

@@ -26,7 +26,7 @@ final class TaskEstimatesTests: XCTestCase {
         }
         XCTAssertEqual(TaskProgress.remaining(item, entries: entries, now: now), 5)
         item.isDone = true
-        let record = TaskHistory.record(item, cleared: false, entries: entries, now: now, calendar: Fx.cal)
+        let record = TaskHistory.record(item, entries: entries, now: now, calendar: Fx.cal)
         XCTAssertEqual(record.actual, 65)
     }
 

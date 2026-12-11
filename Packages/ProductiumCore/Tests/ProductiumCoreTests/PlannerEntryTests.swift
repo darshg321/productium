@@ -57,7 +57,6 @@ final class PlannerEntryTests: XCTestCase {
         var reading = WorkItem(title: "Reading", kind: .reading, due: Fx.mon(20, plusDays: 5), estimateMinutes: 180)
         let done = Entry(title: "Reading", start: Fx.mon(8), end: Fx.mon(8, 40), category: CategoryTree.studying,
                          taskId: reading.id, source: .you, createdAt: Fx.mon(8))
-        reading.completedMinutes = 40
         reading.notBefore = cal.startOfDay(for: Fx.mon(0, plusDays: 1))
         let plan = Planner.plan(input(now: Fx.mon(16), items: [reading], entries: timetable + [done]))
         let study = plan.study(for: reading.id).sorted { $0.start < $1.start }

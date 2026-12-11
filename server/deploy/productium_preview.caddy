@@ -10,13 +10,13 @@ preview.productium.darsh.app {
 		output file /var/log/caddy/productium-preview.log
 	}
 	request_body /v1/backup {
-		max_size 40MB
+		max_size 40MiB
 	}
 	request_body /v1/wb/* {
-		max_size 16MB
+		max_size 16MiB
 	}
 
-	@productium path /v1/g/* /v1/backup /v1/backup/* /v1/wb /v1/wb/* /whiteboard /whiteboard/*
+	@productium path /v1/g/* /v1/backup /v1/backup/* /v1/wb /v1/wb/* / /whiteboard /whiteboard/*
 	handle @productium {
 		reverse_proxy 127.0.0.1:8791
 	}

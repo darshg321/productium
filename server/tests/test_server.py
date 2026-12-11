@@ -13,19 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from productium_server.app import Settings, create_app  # noqa: E402
 from productium_server.backups import BackupStore  # noqa: E402
 
-GOOD = "cs_good-key"
-
-
-def upstream(request: httpx.Request) -> httpx.Response:
-    assert request.url.path == "/v1/usage"
-    return httpx.Response(200 if request.headers.get("x-api-key") == GOOD else 401, json={})
-
-
-@pytest.fixture()
-def client(tmp_path):
-    s = Settings(data_dir=tmp_path, max_backup_bytes=1000, backups_kept=2)
-    with TestClient(create_app(s, transport=httpx.MockTransport(upstream))) as c:
-        yield c
+from conftest import GOOD, upstream  # noqa: E402
 
 
 G, M, K = "group-abcdefgh", "member-abcdefgh", "memberkey-abcdefgh"
@@ -199,3 +187,14 @@ def test_group_picks_are_binding_and_one_a_day(client):
     assert client.delete(friend, headers=friend_auth).status_code == 200
     rows = client.get(me + "/activity", headers=auth).json()["members"]
     assert next(r for r in rows if r["id"] == M)["picks"] == []
+
+
+def test_a_failed_write_leaves_nothing_behind(tmp_path):
+    store = BackupStore(tmp_path, keep=2)
+    owner = hashlib.sha256(b"k").hexdigest()
+    folder = tmp_path / owner
+    folder.mkdir()
+    (folder / ".123.tmp").write_bytes(b"half a backup")
+    store.put(owner, b"sealed")
+    assert [p.name for p in folder.iterdir() if p.name.endswith(".tmp")] == []
+    assert store.newest(owner)[1] == b"sealed"

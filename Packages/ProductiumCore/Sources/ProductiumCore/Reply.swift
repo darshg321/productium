@@ -91,10 +91,6 @@ public struct AIResponse: Decodable, Sendable {
 
     public var structured: JSONValue? { candidates.first }
 
-    public func structured(for schema: JSONValue) -> JSONValue? {
-        candidates.first.map { StructuredRepair.coerce($0, to: schema) }
-    }
-
     public func decoded<T: Decodable>(_ type: T.Type, schema: JSONValue, accept: (T) -> Bool = { _ in true }) -> T? {
         for c in candidates {
             if let v = try? StructuredRepair.coerce(c, to: schema).decode(T.self), accept(v) { return v }

@@ -7,7 +7,7 @@ final class ExportTests: XCTestCase {
         let now = Fx.mon(12)
         s.onboarded = true
         s.prefs.sleepNeedMinutes = 560
-        let task = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(23, plusDays: 4), completedMinutes: 30)
+        let task = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(23, plusDays: 4))
         var linked = task
         let source = TaskSourceLink(board: "board", request: "op-example", elementIds: ["requirement"], text: "Essay due Friday")
         linked.sourceLinks = [source]
@@ -38,12 +38,11 @@ final class ExportTests: XCTestCase {
         s.categoryRules.correct("Shower", from: CategoryTree.other, to: "essentials.shower", at: now)
         s.outbox.add("gym with sam", source: .notification, at: now)
         s.prompts.asked = [.init(at: now, stretchStart: now, past: false)]
-        s.taskHistory.add(TaskHistory.record(task, cleared: true, why: "no time", entries: [], now: now, calendar: Fx.cal))
+        s.taskHistory.add(TaskHistory.record(task, why: "no time", entries: [], now: now, calendar: Fx.cal))
         s.inference.learner.answered(.walk, yes: true)
         s.inference.alarmStops = [AlarmStop(ringAt: now, stoppedAt: now.addingTimeInterval(600))]
         s.approvals = [Approval(ops: [BoxOp(.entry, .add, BoxFields(title: "Wake", start: "06:40", alert: "alarm"))], why: "alarm",
                                 source: .insight, at: now)]
-        s.pinnedCharts = [PinnedChart(title: "Math", query: TimeQuery(id: "q1", range: .init(last: "28d"), filter: .init(categories: ["School › Math"])), pinnedAt: now)]
         s.plan = Planner.plan(Fx.input(now: Fx.mon(7), items: [task]))
         s.places = [SavedPlace(id: "home", name: "Home", latitude: 43.6, longitude: -79.4)]
         s.integrations.health = true
@@ -60,7 +59,7 @@ final class ExportTests: XCTestCase {
         s.insightAt = now
         s.rewardSettings = RewardSettings(level: .subtle, surpriseRate: 0.1)
         var rlog = RewardLog()
-        Rewards.respond(to: .planFinished(freeMinutesLeft: 40), log: &rlog, settings: s.rewardSettings, now: now, calendar: Fx.cal)
+        Rewards.respond(to: .goalClosed(title: "Studying", weekly: true, daysThisMonth: nil), log: &rlog, settings: s.rewardSettings, now: now, calendar: Fx.cal)
         s.rewards = rlog
         var ds = s.dumpState
         s.changes.apply(InsightRun(at: now, note: "n", model: "sonnet"),
@@ -105,7 +104,7 @@ final class ExportTests: XCTestCase {
             XCTAssertTrue(keys.contains(label), "AppState.\(label) isn't in the export (set it in populated() if it's new)")
         }
         let bundleKeys = Set(Mirror(reflecting: bundle(s)).children.compactMap(\.label))
-        for store in ExportBundle.nonStateStores {
+        for store in ["aboutMe", "callLog", "appDefaults", "files"] {
             XCTAssertTrue(bundleKeys.contains(store), "\(store) isn't in the export")
         }
     }
@@ -138,6 +137,18 @@ final class ExportTests: XCTestCase {
         let before = s.entries.count
         s.prune(now: Fx.mon(12))
         XCTAssertEqual(s.entries.count, before)
+    }
+
+    func testPruneBoundsOpensPlansAndDailyDismissals() {
+        var s = AppState()
+        let now = Fx.mon(12)
+        s.appOpens = [Fx.mon(9, plusDays: -200), Fx.mon(9, plusDays: -100), Fx.mon(9, plusDays: -2)]
+        s.dayPlans = ["2026-01-01": [UUID(): 30], DayKeys.key(now, Fx.cal): [UUID(): 45]]
+        s.dismissed = ["setup:health:2026-11-01", "setup:health:2026-11-16", "fit:x:snooze:2026-10-01", "place:abc"]
+        s.prune(now: now)
+        XCTAssertEqual(s.appOpens, [Fx.mon(9, plusDays: -200), Fx.mon(9, plusDays: -2)], "the first open dates tracking")
+        XCTAssertEqual(Array(s.dayPlans.keys), [DayKeys.key(now, Fx.cal)])
+        XCTAssertEqual(s.dismissed, ["setup:health:2026-11-16", "place:abc"])
     }
 
     func testRestoreSkipsWhatThisInstallAsked() {

@@ -2,7 +2,7 @@ import Foundation
 import FoundationNetworking
 import ProductiumCore
 
-// v1.2 cases from real prompts (V12Cases.swift): `--v12-reference` checks the cases with reference answers, no
+// v1.2 cases from real prompts (cases.swift): `--v12-reference` checks the cases with reference answers, no
 // network; `--v12-nothing` checks that doing nothing fails every case; `--v12` asks the model through the box.
 // `--v12 <case id part>` runs only matching cases; `-v` prints every transcript.
 if let mode = CommandLine.arguments.dropFirst().first, mode.hasPrefix("--v12q") {

@@ -111,7 +111,7 @@ public struct TaskIntakeSuggestion: Decodable, Sendable {
             f.dateFormat = format
             guard let parsed = f.date(from: c.date), f.string(from: parsed) == c.date else { continue }
             let dayOnly = c.date.count == 10
-            let date = dayOnly ? Days.dayInterval(parsed, calendar).end.addingTimeInterval(-60) : parsed
+            let date = dayOnly ? Days.endOfDay(parsed, calendar) : parsed
             let deadline = TaskDeadline(date: date, precision: dayOnly ? .day : .time, timeZone: calendar.timeZone,
                                         sourceKey: source.key, quote: evidence.quote, fileId: evidence.fileId)
             if !result.contains(where: { $0.date == deadline.date && $0.precision == deadline.precision }) { result.append(deadline) }

@@ -64,7 +64,7 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         NSSupportsLiveActivities: true
-        UIBackgroundModes: [fetch, processing, location]
+        UIBackgroundModes: [fetch, location]
         BGTaskSchedulerPermittedIdentifiers: [app.productium.refresh]
         NSHealthShareUsageDescription: Productium reads sleep, wake time, steps and daylight to plan around how rested you are and when you wake up.
         NSHealthUpdateUsageDescription: Productium saves the moods you log as State of Mind.

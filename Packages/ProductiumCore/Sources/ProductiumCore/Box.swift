@@ -146,20 +146,17 @@ public enum BoxSchema {
 public struct BoxContextInput: Sendable {
     public var now: Date
     public var calendar: Calendar
+    /// Its `planned` (the planner's future entries, `PlanEntries.from`) show as planned.
     public var state: BoxState
-    /// The planner's future entries (`PlanEntries.from`), shown as planned.
-    public var planned: [Entry]
     public var aboutMe: String
     public var settings: String
-    public var trackingStreak: String = ""
     /// H2: how tasks of each kind usually end (`TaskHistory.summary`).
     public var trackRecord: [String] = []
 
-    public init(now: Date, calendar: Calendar, state: BoxState, planned: [Entry] = [], aboutMe: String = "", settings: String = "") {
+    public init(now: Date, calendar: Calendar, state: BoxState, aboutMe: String = "", settings: String = "") {
         self.now = now
         self.calendar = calendar
         self.state = state
-        self.planned = planned
         self.aboutMe = aboutMe
         self.settings = settings
     }
@@ -182,7 +179,6 @@ public enum BoxContext {
         var l: [String] = []
         l.append("Now: \(f("EEE yyyy-MM-dd HH:mm").string(from: now)) (\(cal.timeZone.identifier), \(parity(now)))")
         if !c.settings.isEmpty { l.append("Settings: \(c.settings)") }
-        if !c.trackingStreak.isEmpty { l.append(c.trackingStreak) }
         l.append("About the student: \(c.aboutMe.isEmpty ? "nothing yet" : c.aboutMe)")
         if let r = TimeLog.running(s.entries) {
             l.append("Running now: \(EntryRef.entry(r.id)) \"\(r.title)\" since \(hm.string(from: r.start)) · \(path(r.category))\(task(r.taskId))")
@@ -190,7 +186,8 @@ public enum BoxContext {
             l.append("Running now: nothing")
         }
 
-        let series = s.entries.filter { $0.repeats != nil }.sorted { ($0.start.timeOfDay, $0.title) < ($1.start.timeOfDay, $1.title) }
+        func clock(_ d: Date) -> TimeInterval { d.timeIntervalSince(cal.startOfDay(for: d)) }
+        let series = s.entries.filter { $0.repeats != nil }.sorted { (clock($0.start), $0.title) < (clock($1.start), $1.title) }
         if !series.isEmpty {
             l.append("Repeating (change the series by its ref; one day of it by ref@yyyy-MM-dd):")
             for e in series {
@@ -206,7 +203,7 @@ public enum BoxContext {
         l.append("Days (past entries are assumed unless confirmed; planned = the planner's, moving one makes it yours):")
         for i in -daysBack...daysAhead {
             let day = cal.date(byAdding: .day, value: i, to: today)!
-            let occ = Days.on(day, s.entries + c.planned, now: now, book: s.dayRules, calendar: cal, includeSkipped: true)
+            let occ = Days.on(day, s.entries + s.planned, now: now, book: s.dayRules, calendar: cal, includeSkipped: true)
                 .filter { cal.isDate($0.start, inSameDayAs: day) }
             let label = i == 0 ? " (today)" : i == 1 ? " (tomorrow)" : i == -1 ? " (yesterday)" : ""
             l.append("\(dayF.string(from: day)), \(parity(day))\(label):\(occ.isEmpty ? " nothing" : "")")
@@ -283,10 +280,6 @@ public enum BoxContext {
         guard let a else { return "" }
         return " [\(a.kind.rawValue)\(a.minutesBefore > 0 ? " \(a.minutesBefore)m before" : "")\(a.edge == .end ? " the end" : "")]"
     }
-}
-
-extension Date {
-    fileprivate var timeOfDay: Double { timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 86400) }
 }
 
 // MARK: - Prompt

@@ -51,9 +51,8 @@ final class ScenarioTests: XCTestCase {
             DayScore.make($0, asked: l.dayPlans[DayKeys.key($0, self.cal)] ?? [:], entries: l.entries, items: l.items,
                           tree: l.categories, now: self.now, calendar: self.cal)
         }
-        let rows = Leaderboard.rows(Leaderboard.withYou(l.leaderboard.boards[g.id]!, you: g.memberId, post: post), metric: .score,
-                                    you: g.memberId, today: now, calendar: cal)
-        XCTAssertEqual(rows.count, 5)
-        XCTAssertEqual(rows.filter(\.isYou).count, 1)
+        let board = Leaderboard.withYou(l.leaderboard.boards[g.id]!, you: g.memberId, post: post)
+        XCTAssertEqual(board.members.count, 5)
+        XCTAssertEqual(board.members.filter { $0.id == g.memberId }.count, 1)
     }
 }

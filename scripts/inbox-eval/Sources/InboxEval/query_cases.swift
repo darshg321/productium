@@ -89,7 +89,6 @@ enum V12Queries {
     static func run(reference: Bool, nothing: Bool = false, only: String? = nil, verbose: Bool = false) async -> Bool {
         var passed = 0, total = 0, tokensOut = 0
         let s = world()
-        let planned: [Entry] = []
         for c in cases where only.map({ c.id.contains($0) }) ?? true {
             total += 1
             var queries: [TimeQuery] = [], reply = "", fails: [String] = []
@@ -98,7 +97,7 @@ enum V12Queries {
                 queries = [c.reference]
                 reply = "{q1.total}"
             } else {
-                let context = BoxContext.make(BoxContextInput(now: now, calendar: W.cal, state: s, planned: planned, settings: W.settings))
+                let context = BoxContext.make(BoxContextInput(now: now, calendar: W.cal, state: s, settings: W.settings))
                 let (req, _) = BoxTurn.request(Conversation(startedAt: now), context: context, text: c.text)
                 do {
                     let res = try await V12.send(req)

@@ -2,37 +2,16 @@ import SwiftUI
 import ProductiumCore
 
 enum Theme {
-    // Category colours come from `CategoryPalette` (core, J1): their lightness differs enough to tell apart in grayscale.
+    // Category colours are `Palette` names (core).
     // Each category also has a symbol and a word wherever it's shown, and inferred time is hatched, never only paler.
     static let focus = Color.blue
-    static let free = Color.yellow
     static let sleep = Color.indigo
-    static let fixed = Color.gray
     static let screen = Color.teal
     static let alert = Color.red
 
     static let background = Color(.systemGroupedBackground)
     static let card = Color(.secondarySystemGroupedBackground)
     static let cardRadius: CGFloat = 16
-
-    static func color(for kind: BlockKind) -> Color {
-        switch kind {
-        case .work, .review: return focus
-        case .free, .gap, .breakTime: return free
-        case .sleep, .windDown: return sleep
-        case .commitment, .event, .meal, .routine: return fixed
-        }
-    }
-
-    static func color(for c: TimeCategory) -> Color {
-        switch c {
-        case .sleep: return sleep
-        case .study: return focus
-        case .free: return free
-        case .screen: return screen
-        case .school, .activities, .commute, .routine: return fixed
-        }
-    }
 
     static func color(for kind: TaskKind) -> Color {
         switch kind {
@@ -70,25 +49,9 @@ enum Theme {
         }
     }
 
-    static func color(for block: PlannedBlock) -> Color { named(block.color) ?? color(for: block.kind) }
-
     static func color(for item: WorkItem, in state: AppState) -> Color {
         let parent = item.parentId.flatMap { id in state.items.first { $0.id == id } }
         return named(Palette.color(for: item, parent: parent, colors: state.prefs.colors)) ?? color(for: item.kind)
-    }
-
-    static func symbol(for kind: BlockKind) -> String {
-        switch kind {
-        case .work: return "pencil.line"
-        case .review: return "brain.head.profile"
-        case .breakTime: return "cup.and.saucer.fill"
-        case .free, .gap: return "sun.max.fill"
-        case .commitment: return "building.2.fill"
-        case .event: return "calendar"
-        case .meal: return "fork.knife"
-        case .routine: return "figure.walk"
-        case .windDown, .sleep: return "moon.fill"
-        }
     }
 
     static func color(for f: AIFeature) -> Color {
@@ -118,8 +81,6 @@ enum Theme {
         let colour = tree.path(id).reversed().map(\.colour).first { $0 != "gray" } ?? "gray"
         return named(colour) ?? Color(.systemGray)
     }
-
-    static func color(group g: CategoryGroup?) -> Color { g.flatMap { named($0.colour) } ?? Color(.systemGray4) }
 
     static func symbol(category id: CategoryID, tree: CategoryTree) -> String {
         id == CategoryTree.untracked ? "questionmark.circle" : (tree.node(id)?.symbol ?? "circle")
@@ -356,36 +317,6 @@ struct RoundControl: View {
     }
 }
 
-/// One number on Review's grid: a coloured symbol and name, the value large, a line under it.
-struct StatTile: View {
-    let title: String
-    let symbol: String
-    let color: Color
-    let value: String
-    var unit: String?
-    var progress: Double?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(title, systemImage: symbol)
-                .font(.footnote.weight(.semibold)).foregroundStyle(color).lineLimit(1)
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value).font(.system(.title2, design: .rounded).weight(.semibold)).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                if let unit { Text(unit).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary) }
-            }
-            if let progress {
-                ProgressView(value: min(1, max(0, progress))).tint(color)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-        .accessibilityElement(children: .combine)
-    }
-}
-
 struct Notice: View {
     let text: String
     var undo: (() -> Void)?
@@ -408,9 +339,8 @@ struct Notice: View {
 struct ConfettiView: View {
     private struct Piece { var x: Double; var speed: Double; var size: Double; var hue: Double; var spin: Double; var phase: Double }
     @State private var start = Date()
-    private let pieces: [Piece] = (0..<70).map { i in
+    private let pieces: [Piece] = (0..<70).map { _ in
         var g = SystemRandomNumberGenerator()
-        _ = i
         return Piece(x: Double.random(in: 0...1, using: &g), speed: Double.random(in: 0.25...0.6, using: &g),
                      size: Double.random(in: 5...9, using: &g), hue: Double.random(in: 0...1, using: &g),
                      spin: Double.random(in: -4...4, using: &g), phase: Double.random(in: 0...0.4, using: &g))

@@ -19,11 +19,16 @@ ENV=/etc/$NAME.env
 id "$NAME" &>/dev/null || useradd --system --home-dir "$STATE" --shell /usr/sbin/nologin "$NAME"
 install -d -o "$NAME" -g "$NAME" -m 700 "$STATE"
 
-# v1.8 Whiteboard page (served at /whiteboard): built from web/ when Node is installed, else /whiteboard says so.
-if command -v npm >/dev/null; then
-  (cd "$SRC/web" && npm ci --no-audit --no-fund --silent && node build.mjs) || echo "Whiteboard page not built" >&2
+# Whiteboard page (served at / and /whiteboard), built from web/ only when its sources changed. A failed build stops
+# the deploy before anything is copied, so the live page stays.
+BUILT="$SRC/productium_server/web"
+WEB_HASH=$(cd "$SRC/web" && { cat package-lock.json build.mjs; find src -type f | sort | xargs cat; } | sha256sum | cut -d' ' -f1)
+if [[ -f "$APP/productium_server/web/index.html" && "$(cat "$APP/productium_server/web/.build-hash" 2>/dev/null)" == "$WEB_HASH" ]]; then
+  rm -rf "$BUILT" && cp -a "$APP/productium_server/web" "$BUILT"
 else
-  echo "npm not found: the Whiteboard page isn't built" >&2
+  command -v npm >/dev/null || { echo "npm not found: can't build the Whiteboard page" >&2; exit 1; }
+  (cd "$SRC/web" && npm ci --no-audit --no-fund --silent && node build.mjs) || { echo "Whiteboard page build failed" >&2; exit 1; }
+  echo "$WEB_HASH" > "$BUILT/.build-hash"
 fi
 
 install -d "$APP"
@@ -58,12 +63,20 @@ if caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2
   systemctl reload caddy
 else
   echo "Caddy config invalid; keeping the old site" >&2
-  [[ -f "$CONF.old" ]] && mv "$CONF.old" "$CONF"
+  if [[ -f "$CONF.old" ]]; then
+    mv "$CONF.old" "$CONF"
+  else
+    rm -f "$CONF"
+    sed -i "\|^import $CONF\$|d" /etc/caddy/Caddyfile
+  fi
   exit 1
 fi
 
 for _ in $(seq 1 15); do
-  curl -fs --max-time 3 "http://127.0.0.1:$PORT/health" >/dev/null && { echo "$NAME is up"; exit 0; }
+  if curl -fs --max-time 3 "http://127.0.0.1:$PORT/health" >/dev/null; then
+    curl -fs --max-time 3 "http://127.0.0.1:$PORT/whiteboard" >/dev/null || { echo "$NAME is up but the Whiteboard page isn't" >&2; exit 1; }
+    echo "$NAME is up"; exit 0
+  fi
   sleep 1
 done
 echo "$NAME didn't answer" >&2

@@ -3,18 +3,6 @@ import UIKit
 import ProductiumCore
 
 extension AppModel {
-    // MARK: v1.5: how focused a session was
-
-    /// 1 unfocused, 2 focused; 0 = you skipped the question.
-    func rateFocus(_ id: UUID, _ focus: Int) {
-        guard let i = state.entries.firstIndex(where: { $0.id == id }) else { return }
-        state.entries[i].focus = focus
-        log(.log, "focus_rated", ["title": state.entries[i].title, "focus": "\(focus)"])
-        NotificationService.clearDelivered(prefixes: ["rate.\(id)"])
-        Haptics.tap()
-        save()
-    }
-
     // MARK: v1.8: how much is left, after stopping task work
 
     var progressToAsk: (entry: Entry, item: WorkItem)? {
@@ -66,14 +54,6 @@ extension AppModel {
                                          gaps: 0, limitMinutes: 0, limitGoal: ringLimit)
     }
 
-    /// F1: the days the rings page through (oldest first, up to 30, from when you started).
-    var ringDays: [Date] {
-        let today = cal.startOfDay(for: Date())
-        let first = max(trackingStart, cal.date(byAdding: .day, value: -29, to: today) ?? today)
-        let n = max(0, cal.dateComponents([.day], from: first, to: today).day ?? 0)
-        return (0...n).compactMap { cal.date(byAdding: .day, value: $0 - n, to: today) }
-    }
-
     /// Today's resolved log (Today's cards share one computation per minute).
     func todaySlices(_ now: Date) -> [LogSlice] {
         memo("todaySlices", now: now) {
@@ -99,11 +79,6 @@ extension AppModel {
            let i = state.quickStarts.buttons.firstIndex(where: { $0.title == "Commute" && $0.origin == .template }) {
             state.quickStarts.buttons[i].topics.removeAll { $0 == "To school" }
         }
-        save()
-    }
-
-    func pinTile(_ b: QuickStart, at slot: Int?) {
-        state.quickStarts.pin(b.id, at: slot)
         save()
     }
 

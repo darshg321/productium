@@ -22,12 +22,13 @@ final class AlarmTests: XCTestCase {
     func desired(at now: Date, items: [WorkItem] = [], wake: Bool = true, nudges: Bool = true, calendar: Calendar? = nil,
                  replans: [Date]? = nil) -> [PlannedAlarm] {
         let c = calendar ?? cal
-        var s = NudgeSettings(); s.alarms = nudges
+        var p = Fx.v12Prompts
+        for k in [PromptKind.bedtime, .leave, .missedStart] { p[k] = nudges ? .alarm : .notification }
         var input = Fx.input(now: now, items: items)
         input.calendar = c
         let es = entries(replannedAt: replans ?? [now], items: items, calendar: c)
         input.entries = es
-        let n = NudgeInput(now: now, calendar: c, plan: Planner.plan(input), items: items, settings: s)
+        let n = Fx.nudgeInput(now: now, calendar: c, plan: Planner.plan(input), items: items, settings: NudgeSettings(), prompts: p)
         return AlarmPlanner.desired(n, entryAlarms: AlarmPlanner.entryAlarms(es, now: now, allowed: true, wake: wake, calendar: c))
     }
 
@@ -76,7 +77,7 @@ final class AlarmTests: XCTestCase {
         // Vancouver springs forward on Sunday 14 March 2027.
         let fri = cal.date(from: DateComponents(year: 2027, month: 3, day: 12, hour: 20))!
         let a = wakes(desired(at: fri, nudges: false))
-        XCTAssertEqual(a.map { AlarmPlanner.dayKey($0.at, cal) }, ["2027-03-13", "2027-03-14", "2027-03-15"])
+        XCTAssertEqual(a.map { DayKeys.key($0.at, cal) }, ["2027-03-13", "2027-03-14", "2027-03-15"])
         XCTAssertEqual(a.map { hm($0.at) }, ["08:30", "08:30", "07:20"])
         // Fall back, Sunday 7 November 2027.
         let fri2 = cal.date(from: DateComponents(year: 2027, month: 11, day: 5, hour: 20))!
@@ -89,7 +90,7 @@ final class AlarmTests: XCTestCase {
         let now = toronto.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 20))!
         let a = wakes(desired(at: now, nudges: false, calendar: toronto))
         XCTAssertEqual(hm(a[0].at, toronto), "07:20")
-        XCTAssertEqual(AlarmPlanner.dayKey(a[0].at, toronto), "2026-11-17")
+        XCTAssertEqual(DayKeys.key(a[0].at, toronto), "2026-11-17")
     }
 
     func testKeysAndTimesAreStableAcrossReplans() {
@@ -252,7 +253,7 @@ final class EntryAlarmWiringTests: XCTestCase {
         let occ = Days.expand([sleep], in: DateInterval(start: Fx.mon(12), duration: 3 * 86400), now: Fx.mon(12), calendar: cal)
         let entryAlarms = EntryAlerts.alarms(occ, now: Fx.mon(12), allowed: true)
         XCTAssertEqual(entryAlarms.count, 1)
-        let input = NudgeInput(now: Fx.mon(12), calendar: cal, plan: .empty, items: [], settings: NudgeSettings())
+        let input = Fx.nudgeInput(now: Fx.mon(12), calendar: cal, plan: .empty, items: [], settings: NudgeSettings())
         let wanted = AlarmPlanner.desired(input, entryAlarms: entryAlarms)
         XCTAssertEqual(wanted.map(\.at), [Fx.mon(7, plusDays: 1)])
         XCTAssertEqual(AlarmPlanner.desired(input, entryAlarms: []).count, 0)

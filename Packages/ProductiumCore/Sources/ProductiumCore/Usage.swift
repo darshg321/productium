@@ -252,7 +252,7 @@ public struct AICallLog: Codable, Hashable, Sendable {
 
     public init(calls: [AICall] = []) { self.calls = calls }
 
-    public mutating func append(_ c: AICall, now: Date = Date()) {
+    public mutating func append(_ c: AICall) {
         calls.append(c)
     }
 }

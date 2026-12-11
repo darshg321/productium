@@ -119,7 +119,7 @@ final class EntryTests: XCTestCase {
 
     func testStateRoundTripAndCleanBreak() throws {
         var e = school()
-        e.alert = .notify(before: 10)
+        e.alert = Alert(.notify, minutesBefore: 10)
         e.marks["2026-11-17"] = .skipped
         let enc = ExportBundle.encoder(), dec = ExportBundle.decoder()
         var s = AppState()
@@ -151,7 +151,7 @@ final class EntryTests: XCTestCase {
         let dentist = Entry(title: "Dentist", start: Fx.mon(10, plusDays: 1), end: Fx.mon(11, plusDays: 1),
                             category: CategoryTree.other, alert: Alert(.alarm, minutesBefore: 30), source: .you)
         let quiz = Entry(title: "Quiz review", start: Fx.mon(11, 30, plusDays: 1), end: Fx.mon(11, 55, plusDays: 1),
-                         category: CategoryTree.studying, alert: .notify(before: 5), source: .plan)
+                         category: CategoryTree.studying, alert: Alert(.notify, minutesBefore: 5), source: .plan)
         let range = DateInterval(start: Fx.mon(12), end: Fx.mon(12, plusDays: 1))
         func occ() -> [DayEntry] { Days.expand([sleep, dentist, quiz], in: range, now: Fx.mon(12), calendar: cal) }
         XCTAssertEqual(EntryAlerts.due(occ(), now: Fx.mon(12)).map(\.title), ["Good morning", "Dentist in 30m", "Quiz review in 5m"])
@@ -192,5 +192,14 @@ final class EntryBuilderTests: XCTestCase {
         EntryBuilder.phoneAfterBedtime([EntryBuilder.PhoneUse(start: Fx.mon(23, 10), end: Fx.mon(23, 25))], entries: &entries,
                                        now: Fx.mon(8, plusDays: 1))
         XCTAssertFalse(entries.contains { $0.title == "Phone" })
+    }
+
+    func testAGlanceAtTheClockDoesntMoveSleep() {
+        let sleep = Entry(title: "Sleep", start: Fx.mon(23), end: Fx.mon(7, plusDays: 1), category: CategoryTree.sleep,
+                          alert: .wake, source: .plan)
+        var entries = [sleep]
+        let glance = EntryBuilder.PhoneUse(start: Fx.mon(2, plusDays: 1), end: Fx.mon(2, plusDays: 1).addingTimeInterval(10))
+        EntryBuilder.phoneAfterBedtime([glance], entries: &entries, now: Fx.mon(8, plusDays: 1))
+        XCTAssertEqual(entries.first { $0.id == sleep.id }?.start, Fx.mon(23))
     }
 }

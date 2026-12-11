@@ -41,8 +41,8 @@ struct DayAccountFacts {
     let limitMinutes: Int
 
     init(_ day: Date, asked: [UUID: Int], entries: [Entry], items: [WorkItem], tree: CategoryTree,
-         now: Date, book: DayRuleBook, calendar cal: Calendar) {
-        let slices = TimeLog.past(entries, in: Days.dayInterval(day, cal), now: now, book: book, calendar: cal)
+         now: Date, book: DayRuleBook, homeArrivals: [Date], calendar cal: Calendar) {
+        let slices = TimeLog.past(entries, in: Days.dayInterval(day, cal), now: now, book: book, homeArrivals: homeArrivals, calendar: cal)
         self.slices = slices
         account = Accountability.account(day, asked: asked, slices: slices, items: items, now: now, calendar: cal)
         wakingMinutes = slices.filter { $0.entry == nil || !tree.isUnder($0.category, CategoryTree.sleep) }.reduce(0) { $0 + $1.minutes }
@@ -88,8 +88,9 @@ public enum Accountability {
         let askedTotal = tasks.filter { !$0.deferred }.reduce(0) { $0 + $1.asked }
         let didTotal = tasks.reduce(0) { $0 + $1.did }
         let deferred = tasks.filter(\.deferred).reduce(0) { $0 + $1.asked - $1.did }
-        let due = items.filter { $0.due >= range.start && $0.due < range.end && $0.due <= now }
-        let met = due.filter { $0.isDone && ($0.doneAt ?? .distantFuture) <= $0.due }.map(\.id)
+        // A dropped task isn't a missed deadline; a done one without a time counts as on time.
+        let due = items.filter { $0.due >= range.start && $0.due < range.end && $0.due <= now && $0.state != .dropped }
+        let met = due.filter { $0.isDone && ($0.doneAt ?? $0.due) <= $0.due }.map(\.id)
         let missed = due.filter { !met.contains($0.id) }.map(\.id)
         return DayAccount(asked: askedTotal, did: didTotal, deferred: deferred, short: max(0, askedTotal - didTotal),
                           tasks: tasks, deadlinesMet: met, deadlinesMissed: missed)
@@ -105,11 +106,6 @@ public enum Accountability {
             out[kv.key] = min(kv.value, item.estimateMinutes)
         }
         return earlier.merging(asked(by: blocks, on: day, calendar: cal), uniquingKeysWith: max)
-    }
-
-    /// What a day's plan asks for, per task.
-    public static func asked(by plan: Plan, on day: Date, calendar cal: Calendar) -> [UUID: Int] {
-        asked(by: plan.blocks, on: day, calendar: cal)
     }
 
     private static func asked(by blocks: [PlannedBlock], on day: Date, calendar cal: Calendar) -> [UUID: Int] {
@@ -152,9 +148,10 @@ public struct DayScore: Hashable, Sendable {
     public var score: Int { Int(max(0, min(100, tracked + work + deadlines + scrolling + onPlan)).rounded()) }
 
     public static func make(_ day: Date, asked: [UUID: Int], entries: [Entry], items: [WorkItem], tree: CategoryTree,
-                            now: Date, book: DayRuleBook = DayRuleBook(), workTarget: Int = 60,
+                            now: Date, book: DayRuleBook = DayRuleBook(), homeArrivals: [Date] = [], workTarget: Int = 60,
                             limit: Int = DayRings.defaultLimit, calendar cal: Calendar) -> DayScore {
-        let day = DayAccountFacts(day, asked: asked, entries: entries, items: items, tree: tree, now: now, book: book, calendar: cal)
+        let day = DayAccountFacts(day, asked: asked, entries: entries, items: items, tree: tree, now: now, book: book,
+                                  homeArrivals: homeArrivals, calendar: cal)
         let acct = day.account
         return DayScore(wakingMinutes: day.wakingMinutes, untrackedMinutes: day.untrackedMinutes, workMinutes: day.workMinutes,
                         askedMinutes: acct.asked > 0 ? acct.asked : max(1, workTarget),
@@ -166,7 +163,7 @@ public struct DayScore: Hashable, Sendable {
     public static func make(_ day: Date, state: AppState, now: Date, calendar cal: Calendar) -> DayScore {
         make(day, asked: Accountability.asked(on: day, state: state, calendar: cal), entries: state.entries,
              items: state.items, tree: state.categories, now: now, book: state.dayRules,
-             workTarget: state.prefs.dailyWorkTarget ?? 60,
+             homeArrivals: state.homeArrivals(in: Days.dayInterval(day, cal)), workTarget: state.prefs.dailyWorkTarget ?? 60,
              limit: DayRings.limit(goals: state.goals, taper: state.taper, tree: state.categories), calendar: cal)
     }
 

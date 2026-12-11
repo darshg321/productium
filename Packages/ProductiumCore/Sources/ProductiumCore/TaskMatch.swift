@@ -83,13 +83,6 @@ public enum TaskMatch {
         return matches.count == 1 ? matches[0] : nil
     }
 
-    /// Open tasks the phrase is close to (half its words or more): more than none but no clear one is a question.
-    public static func near(_ phrase: String, in items: [WorkItem]) -> Int {
-        let p = words(phrase).filter { $0.count >= 4 }
-        guard !p.isEmpty else { return 0 }
-        return items.filter(\.isOpen).filter { coverage(p, words($0.title)).phrase >= 0.5 }.count
-    }
-
     /// v1.6 B2: an open task that a new one repeats: due the same day, and half its words (or its subject) match.
     public static func twin(of new: WorkItem, in items: [WorkItem], calendar cal: Calendar) -> Int? {
         let w = words(new.title).filter { $0.count >= 4 && !["study", "studying", "prepare", "review", "practice"].contains($0) }

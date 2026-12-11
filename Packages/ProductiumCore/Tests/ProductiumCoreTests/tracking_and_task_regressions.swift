@@ -2,7 +2,7 @@ import XCTest
 @testable import ProductiumCore
 
 /// v1.6 A: Schedule shows what happened (no copies, no phantom sessions, one sleep a night).
-final class V16ScheduleTests: XCTestCase {
+final class ScheduleRegressionTests: XCTestCase {
     let cal = Fx.cal
     let task = UUID()
 
@@ -83,7 +83,7 @@ private extension Entry {
 }
 
 /// v1.6 B5 / A3: the box changes tasks and settings; the planner places sessions.
-final class V16PlanningTests: XCTestCase {
+final class PlanningRegressionTests: XCTestCase {
     func testSessionMinutesSetsEveryBlock() {
         var item = WorkItem(title: "Prepare for Hamlet in-class write", kind: .essay, due: Fx.mon(12, plusDays: 4), estimateMinutes: 270)
         item.sessionMinutes = 90
@@ -112,7 +112,7 @@ final class V16PlanningTests: XCTestCase {
 }
 
 /// v1.6 A4: tracking links to the task.
-final class V16TaskMatchTests: XCTestCase {
+final class TaskMatchRegressionTests: XCTestCase {
     let items = [WorkItem(title: "Read Frankenstein", kind: .reading, due: Fx.mon(23)),
                  WorkItem(title: "Practice English presentation", kind: .other, due: Fx.mon(23)),
                  WorkItem(title: "Study for Data test", kind: .test, due: Fx.mon(23)),
@@ -138,7 +138,7 @@ final class V16TaskMatchTests: XCTestCase {
 
 }
 
-final class V16SleepTests: XCTestCase {
+final class SleepRegressionTests: XCTestCase {
     func testTheEstimatedNightStartsAfterYouStoppedBeingUp() {
         let cal = Fx.cal
         let morning = Fx.mon(0, plusDays: 1)
@@ -153,7 +153,7 @@ final class V16SleepTests: XCTestCase {
     }
 }
 
-final class V16LeftoverTests: XCTestCase {
+final class LeftoverRegressionTests: XCTestCase {
     func testPhoneAfterBedtimeIsMergedAndSlicesAreDropped() {
         let sleep = Entry(title: "Sleep", start: Fx.mon(23, 45), end: Fx.mon(7, 30, plusDays: 1), category: CategoryTree.sleep,
                           alert: .wake, source: .plan)
@@ -178,7 +178,7 @@ final class V16LeftoverTests: XCTestCase {
 }
 
 /// v1.6 B2: one copy of each task.
-final class V16TaskTwinTests: XCTestCase {
+final class TaskTwinRegressionTests: XCTestCase {
     func testStudyingForACalendarTestIsAddedToIt() {
         var cal = WorkItem(title: "Data Test", kind: .test, due: Fx.mon(13, 30, plusDays: 1), estimateMinutes: 180, source: .calendar)
         cal.externalId = "cal:x"
@@ -205,7 +205,7 @@ final class V16TaskTwinTests: XCTestCase {
     }
 }
 
-final class V16CategoryTests: XCTestCase {
+final class CategoryRegressionTests: XCTestCase {
     func testTaskWorkIsFiledUnderStudying() {
         var tree = CategoryTree()
         let english = tree.add("English", under: CategoryTree.school)!.id
@@ -220,7 +220,7 @@ final class V16CategoryTests: XCTestCase {
     }
 }
 
-final class V16CalendarTests: XCTestCase {
+final class CalendarRegressionTests: XCTestCase {
     func testEventsGoWithTheirClassOrTaskAndATestIsntATwin() {
         var tree = CategoryTree()
         let data = tree.add("Data Management", under: CategoryTree.school)!.id
@@ -241,7 +241,7 @@ final class V16CalendarTests: XCTestCase {
     }
 }
 
-final class V16SetupTests: XCTestCase {
+final class SetupRegressionTests: XCTestCase {
     func testProblemsAfterAReinstallShowOnceADay() {
         var x = SetupProblems.Input(now: Fx.mon(9))
         x.hasFolder = true
@@ -258,7 +258,7 @@ final class V16SetupTests: XCTestCase {
     }
 }
 
-final class V16PlacesTests: XCTestCase {
+final class PlacesRegressionTests: XCTestCase {
     func testForegroundFixesMakeAStay() {
         var t = LocationTrace()
         let school = (43.58, -79.65), home = (43.556, -79.709)
@@ -272,7 +272,7 @@ final class V16PlacesTests: XCTestCase {
     }
 }
 
-final class V16FocusTests: XCTestCase {
+final class FocusRegressionTests: XCTestCase {
     func testUnfocusedWorkCountsHalfInTheWorkRing() {
         let task = UUID()
         var e = Entry(title: "Essay", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.studying, taskId: task, source: .you,
@@ -286,7 +286,7 @@ final class V16FocusTests: XCTestCase {
     }
 }
 
-final class V16NudgeCapTests: XCTestCase {
+final class NudgeCapRegressionTests: XCTestCase {
     func testSleepOutranksLeavingAndTheLiveActivityTakesStarts() {
         let cal = Fx.cal
         func n(_ id: String, _ k: NudgeKind, _ h: Int) -> PlannedNudge { PlannedNudge(id: id, kind: k, at: Fx.mon(h), title: id, body: "") }
@@ -301,7 +301,7 @@ final class V16NudgeCapTests: XCTestCase {
     }
 }
 
-final class V16PauseTests: XCTestCase {
+final class PauseRegressionTests: XCTestCase {
     func testPauseResumeKeepsTheTimeLeftAndStopEndsAtThePause() {
         let task = UUID()
         var es = [Entry(title: "Essay", start: Fx.mon(16), end: nil, category: CategoryTree.studying, taskId: task, source: .you,
@@ -326,17 +326,18 @@ final class V16PauseTests: XCTestCase {
 
 
 
-final class V16OutboxTests: XCTestCase {
+final class OutboxRegressionTests: XCTestCase {
+
     func testAnOldReplyIsntSentByItself() {
         var box = Outbox()
         box.add("delet last annotated bibliography session", source: .app, at: Fx.mon(17, 47))
         XCTAssertEqual(box.due(now: Fx.mon(18)).count, 1)
         XCTAssertTrue(box.due(now: Fx.mon(12, plusDays: 2)).isEmpty)
-        XCTAssertEqual(box.stale(now: Fx.mon(12, plusDays: 2)).count, 1)
+        XCTAssertEqual(box.pending(now: Fx.mon(12, plusDays: 2)).count, 1)
     }
 }
 
-final class V16BackupSizeTests: XCTestCase {
+final class BackupSizeRegressionTests: XCTestCase {
     func testArchivedScreenshotsAreKeptOnceAndExportsCarryAWeekOfTelemetry() {
         var c = Conversation(startedAt: Fx.mon(9))
         let img: JSONValue = .array([.object(["type": .string("image"), "source": .object(["data": .string(String(repeating: "A", count: 1000))])]),
@@ -353,7 +354,7 @@ final class V16BackupSizeTests: XCTestCase {
     }
 }
 
-final class V16LeftoverPlanTests: XCTestCase {
+final class LeftoverPlanRegressionTests: XCTestCase {
     func testTaskWorkUnderAClassIsRefiled() {
         var tree = CategoryTree()
         let english = tree.add("English", under: CategoryTree.school)!.id
@@ -381,7 +382,7 @@ final class V16LeftoverPlanTests: XCTestCase {
     }
 }
 
-final class V16ButtonTests: XCTestCase {
+final class ButtonRegressionTests: XCTestCase {
     func testAButtonNamedForAFinishedTaskIsHidden() {
         var q = QuickStarts()
         q.buttons = [QuickStart(title: "Reading frankenstein", category: CategoryTree.studying, createdAt: Fx.mon(0)),

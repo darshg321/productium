@@ -35,9 +35,15 @@ env:
 jobs:
   core-tests:
     runs-on: ubuntu-latest
+    # 6.2.x, the latest patch (local runs use 6.2.1, AGENTS.md).
     container: swift:6.2-noble
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: Packages/ProductiumCore/.build
+          key: core-build-${{ runner.os }}-6.2-${{ hashFiles('Packages/ProductiumCore/Package.swift', 'Packages/ProductiumCore/Package.resolved') }}
+          restore-keys: core-build-${{ runner.os }}-6.2-
       - run: swift test
         working-directory: Packages/ProductiumCore
 
@@ -51,6 +57,11 @@ jobs:
         with: { xcode-version: latest-stable }
       - run: command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
       - run: xcodegen generate
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Developer/Xcode/DerivedData
+          key: derived-compile-${{ hashFiles('project.yml', 'Packages/ProductiumCore/Package.swift') }}-${{ github.sha }}
+          restore-keys: derived-compile-${{ hashFiles('project.yml', 'Packages/ProductiumCore/Package.swift') }}-
       - name: Compile (simulator, unsigned)
         run: |
           set -o pipefail
@@ -149,7 +160,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download dev-build -p Productium-dev.ipa -O dev.ipa
+          # The key is checked again with the IPA: a dev build that finished since `code-changed` looked would otherwise
+          # ship under this release (the step fails, and the app is built from source below).
+          dir=$(mktemp -d)
+          gh release download dev-build -p Productium-dev.ipa -p build-key.txt -D "$dir"
+          [ "$(cat "$dir/build-key.txt")" = "$(scripts/build_key.sh)" ] || { echo "dev-build changed; building instead"; exit 1; }
+          mv "$dir/Productium-dev.ipa" dev.ipa
           scripts/release_from_dev.sh dev.ipa Productium-free.ipa "$APP_ID" "$APP_NAME" "$APP_SCHEME" "$APP_ICON" \
             "${{ steps.version.outputs.version }}" "${{ github.run_number }}" app.ent
           echo "done=true" >> "$GITHUB_OUTPUT"

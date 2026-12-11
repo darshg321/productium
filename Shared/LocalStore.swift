@@ -14,7 +14,6 @@ enum LocalStore {
     enum Key {
         static let pendingDeepLink = "app.pendingDeepLink"
         static let frictionGraceUntil = "friction.graceUntil"
-        static let frictionPrefix = "friction.pauses."
         static let scrollLog = "friction.scrollLog"
         static let scrollCheckIns = "friction.checkIns"
         static let scrollCheckInIndex = "friction.checkInIndex"
@@ -24,12 +23,5 @@ enum LocalStore {
         static let runActive = "app.runActive"
         /// When "Opened an App" last sent the literal "App" (its App field isn't Shortcut Input).
         static let appLiteralAt = "apps.literalAt"
-    }
-
-    static func dayKey(_ date: Date = Date()) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: date)
     }
 }

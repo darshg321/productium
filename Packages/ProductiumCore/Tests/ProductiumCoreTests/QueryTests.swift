@@ -86,18 +86,18 @@ final class QueryTests: XCTestCase {
         XCTAssertEqual(count.total, 8)
         let avg = run(TimeQuery(id: "q2", range: .init(last: "28d"), filter: .init(categories: [math]), measure: "avgPerDay"))
         XCTAssertEqual(avg.total, Double(19 * 60) / 28, accuracy: 0.01)
+        XCTAssertEqual(QueryText.fill("{q2.avgPerDay}", [avg]), "41m", "divided once, not twice")
+        XCTAssertEqual(QueryText.fill("{q1.avgPerDay}", [count]), "\(minutesLabel(Int((Double(8 * 45) / 28).rounded())))",
+                       "minutes a day whatever the measure")
     }
-}
 
-final class PinnedChartTests: XCTestCase {
-    func testPinnedChartKeepsTheQueryAndSurvivesTheBackup() throws {
-        var s = AppState()
-        s.pinnedCharts = [PinnedChart(title: "Math class", query: TimeQuery(id: "q1", range: .init(last: "28d"),
-                                                                           filter: .init(categories: ["School › Math"]), chart: "bar"),
-                                      pinnedAt: Fx.mon(12))]
-        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        let back = try dec.decode(AppState.self, from: enc.encode(s))
-        XCTAssertEqual(back.pinnedCharts, s.pinnedCharts)
+    func testLastEndAfterMidnightIsTheNextMorning() {
+        entries.append(Entry(title: "Party", start: Fx.mon(22, plusDays: 26), end: Fx.mon(1, 30, plusDays: 27), category: CategoryTree.free,
+                             filedByYou: true, source: .you))
+        let r = run(TimeQuery(id: "q", range: .init(last: "7d"), filter: .init(titles: ["party"]), measure: "lastEnd"))
+        XCTAssertEqual(r.total, 25 * 60 + 30)
+        XCTAssertEqual(QueryText.fill("{q.total}", [r]), "1:30")
+        let f = run(TimeQuery(id: "q", range: .init(last: "7d"), filter: .init(titles: ["party"]), measure: "firstStart"))
+        XCTAssertEqual(f.total, 22 * 60)
     }
 }

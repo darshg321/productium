@@ -51,12 +51,17 @@ extension AppModel {
     }
 
     private static var lookingUp = false
+    /// When each place was last looked up: one that fails waits a day, so the others get their turn.
+    private static var lookedUp: [UUID: Date] = [:]
     /// Every place gets its street address (a few per refresh: the geocoder is rate-limited).
     func fillAddresses() async {
         guard !Self.lookingUp else { return }
         Self.lookingUp = true
         defer { Self.lookingUp = false }
-        for p in state.placeBook.places.filter({ $0.address == nil }).sorted(by: { $0.visits > $1.visits }).prefix(8) {
+        let dayAgo = Date().addingTimeInterval(-86400)
+        let due = state.placeBook.places.filter { $0.address == nil && (Self.lookedUp[$0.id] ?? .distantPast) < dayAgo }
+        for p in due.sorted(by: { $0.visits > $1.visits }).prefix(8) {
+            Self.lookedUp[p.id] = Date()
             await nameFromMap(p)
             try? await Task.sleep(nanoseconds: 1_200_000_000)
         }
@@ -115,17 +120,6 @@ extension AppModel {
         }
     }
 
-    /// Places you go to that you haven't named yet, most visited first (Today asks one at a time).
-    var placesToName: [Place] {
-        state.placeBook.places.filter { !$0.confirmed && $0.visits >= 2 && !state.dismissed.contains("place:\($0.id)") }
-            .sorted { $0.visits > $1.visits }
-    }
-
-    func skipNaming(_ id: UUID) {
-        state.dismissed.insert("place:\(id)")
-        save()
-    }
-
     func renamePlace(_ id: UUID, _ name: String) {
         state.placeBook.name(id, name)
         mergeSameNamedPlaces()
@@ -176,6 +170,7 @@ extension AppModel {
         state.categories = tree
         state.entries = es
         state.categoryRules = rules
+        state.remapCategories(run.merged ?? [:])
         state.taxonomy.runs.append(run)
         state.taxonomy.runs = Array(state.taxonomy.runs.suffix(30))
         toast = run.lines.count == 1 ? run.lines[0] : "Tidied categories: \(run.lines.prefix(2).joined(separator: ", "))…"
@@ -183,11 +178,13 @@ extension AppModel {
     }
 
     func revertTaxonomy(_ id: UUID) {
-        guard let i = state.taxonomy.runs.firstIndex(where: { $0.id == id && !$0.reverted }) else { return }
-        var tree = state.categories, es = state.entries
-        TaxonomyPass.revert(state.taxonomy.runs[i], tree: &tree, entries: &es)
+        guard state.taxonomy.revertible == id, let i = state.taxonomy.runs.firstIndex(where: { $0.id == id }) else { return }
+        var tree = state.categories, es = state.entries, rules = state.categoryRules
+        let gone = TaxonomyPass.revert(state.taxonomy.runs[i], tree: &tree, entries: &es, rules: &rules)
         state.categories = tree
         state.entries = es
+        state.categoryRules = rules
+        state.remapCategories(gone)
         state.taxonomy.runs[i].reverted = true
         replan()
     }

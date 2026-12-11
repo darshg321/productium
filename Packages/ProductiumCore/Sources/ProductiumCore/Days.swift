@@ -9,8 +9,7 @@ public enum Days {
     /// Skipped occurrences are left out unless `includeSkipped` (the entry sheet and receipts show them).
     public static func expand(_ entries: [Entry], in range: DateInterval, now: Date, book: DayRuleBook = DayRuleBook(),
                               calendar cal: Calendar, includeSkipped: Bool = false,
-                              evaluator: DayRuleEvaluator? = nil, keepWorkedPlans: Bool = false,
-                              replaceAssumedRoutines: Bool = true) -> [DayEntry] {
+                              evaluator: DayRuleEvaluator? = nil, keepWorkedPlans: Bool = false) -> [DayEntry] {
         let ev = evaluator ?? DayRuleEvaluator(book: book, calendar: cal)
         var out: [DayEntry] = []
         for e in entries {
@@ -29,8 +28,7 @@ public enum Days {
             e.category == CategoryTree.sleep && e.repeats == nil && e.start < range.end.addingTimeInterval(16 * 3600)
                 && (e.end ?? .distantPast) > range.start.addingTimeInterval(-16 * 3600)
         }
-        let shown = superseding(out, sleep: nearbySleep, now: now, calendar: cal, keepWorkedPlans: keepWorkedPlans,
-                                replaceAssumedRoutines: replaceAssumedRoutines)
+        let shown = superseding(out, sleep: nearbySleep, now: now, calendar: cal, keepWorkedPlans: keepWorkedPlans)
         return clean(shown, now: now).sorted { ($0.start, $0.end, $0.id) < ($1.start, $1.end, $1.id) }
     }
 
@@ -75,8 +73,7 @@ public enum Days {
     /// as the same), overlapping or starting within `supersedeMinutes`. v1.6: the same for one you said ahead ("dinner
     /// at 7:30"); a past planned task session with tracked time over it (A1); and a finished planned Sleep under a
     /// measured night (A5).
-    static func superseding(_ occ: [DayEntry], sleep: [Entry], now: Date, calendar cal: Calendar, keepWorkedPlans: Bool,
-                            replaceAssumedRoutines: Bool) -> [DayEntry] {
+    static func superseding(_ occ: [DayEntry], sleep: [Entry], now: Date, calendar cal: Calendar, keepWorkedPlans: Bool) -> [DayEntry] {
         let told = occ.filter { $0.source == .you && !$0.assumed && !$0.isPlannedSession && ($0.running || $0.end.timeIntervalSince($0.start) >= 180) }
         let measured = sleep.compactMap { e -> DateInterval? in
             guard let end = e.end, end <= now, end > e.start, e.title.plainKey != "nap",
@@ -105,7 +102,7 @@ public enum Days {
             if a.source == .plan && a.category == CategoryTree.sleep {
                 return !measuredOn(a.end) && !measured.contains { $0.start < a.end && a.start < $0.end }
             }
-            if replaceAssumedRoutines, a.source == .plan {
+            if a.source == .plan {
                 if [CategoryTree.gettingReady, CategoryTree.windDown].contains(a.category),
                    measured.contains(where: { $0.start < a.end && a.start < $0.end }) { return false }
                 if a.category == CategoryTree.windDown, sleep.contains(where: { planned in
@@ -137,6 +134,9 @@ public enum Days {
         let s = cal.startOfDay(for: day)
         return DateInterval(start: s, end: cal.date(byAdding: .day, value: 1, to: s) ?? s.addingTimeInterval(86400))
     }
+
+    /// 23:59 on `day`: what a due date without a time means.
+    public static func endOfDay(_ day: Date, _ cal: Calendar) -> Date { dayInterval(day, cal).end.addingTimeInterval(-60) }
 
     static func overlaps(_ d: DayEntry, _ r: DateInterval) -> Bool {
         if d.end <= d.start { return d.start >= r.start && d.start < r.end }
@@ -217,21 +217,6 @@ public enum Days {
     }
 
     public static let noSchoolLabel = "no-school"
-
-    /// Yes to every assumed occurrence overlapping `range` (one swipe across the morning: "school as usual").
-    /// Returns the refs confirmed.
-    @discardableResult
-    public static func confirm(in range: DateInterval, entries: inout [Entry], now: Date, book: DayRuleBook = DayRuleBook(),
-                               calendar cal: Calendar) -> [String] {
-        let clipped = DateInterval(start: range.start, end: max(range.start, min(range.end, now)))
-        var refs: [String] = []
-        for d in expand(entries, in: clipped, now: now, book: book, calendar: cal) where d.assumed {
-            guard let i = entries.firstIndex(where: { $0.id == d.entry.id }) else { continue }
-            entries[i].marks[d.occurrence ?? DayKeys.key(entries[i].start, cal)] = .confirmed
-            refs.append(d.ref)
-        }
-        return refs
-    }
 
     // MARK: - School days
 

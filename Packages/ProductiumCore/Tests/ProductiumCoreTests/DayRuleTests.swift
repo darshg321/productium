@@ -56,7 +56,6 @@ final class DayRuleTests: XCTestCase {
         XCTAssertEqual(e.index(in: "school", of: day(7)), 4)
         XCTAssertNil(e.index(in: "school", of: day(5)), "Saturday isn't a school day")
         XCTAssertEqual(e.index(in: "school", of: day(-3)), -1, "the Friday before the anchor")
-        XCTAssertEqual(e.days(b, from: day(0), count: 3), [day(1), day(4), day(8)])
     }
 
     func testSixDayRotation() {
@@ -64,7 +63,7 @@ final class DayRuleTests: XCTestCase {
         let e = DayRuleEvaluator(book: book, calendar: cal)
         let day3 = DayRule.nthOf(sequence: "school", mod: 6, eq: 2)
         // School days 0…: Mon16(0) Tue(1) Wed(2) Thu(3) Fri(4) Mon23(5) Tue24(6) Wed25(7) Thu26(8)
-        XCTAssertEqual(e.days(day3, from: day(0), count: 3), [day(2), day(10), day(18)])
+        XCTAssertEqual((0..<20).filter { e.matches(day3, on: day($0)) }.map(day), [day(2), day(10), day(18)])
     }
 
     func testNestedRules() {

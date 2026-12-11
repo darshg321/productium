@@ -59,13 +59,7 @@ if ! (cd "$RUNNER_DIR" && ./svc.sh status 2>/dev/null | grep -q "active (running
   note "Runner service started"
 fi
 
-# 5. The old deploy for productium (the workflow deploys main now).
-if [[ -f /etc/pi-deploy/productium.conf ]]; then
-  mv /etc/pi-deploy/productium.conf /etc/pi-deploy/productium.conf.disabled
-  note "Turned off pi-deploy for productium (/etc/pi-deploy/productium.conf.disabled)"
-fi
-
-# 6. The first preview deploy (dev's newest commit).
+# 5. The first preview deploy (dev's newest commit).
 /usr/local/sbin/productium-deploy preview "$(git -C "$SRC" rev-parse origin/dev)"
 note "Deployed preview on 127.0.0.1:8791"
 
@@ -73,6 +67,6 @@ echo
 echo "Done:"; printf '  - %s\n' "${done_list[@]}"
 echo "Left for you:"
 echo "  - DNS: CNAME preview.productium.darsh.app → the same target as productium.darsh.app (productium.duckdns.org)."
-echo "    Caddy gets its certificate once that resolves; then https://preview.productium.darsh.app/whiteboard loads."
+echo "    Caddy gets its certificate once that resolves; then https://preview.productium.darsh.app loads."
 echo "  - If /etc/productium-server.env has settings beyond the example, copy them to /etc/productium-server-preview.env"
 echo "    and run: sudo systemctl restart productium-server-preview"

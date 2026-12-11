@@ -5,7 +5,6 @@ import Foundation
 // nothing starts. Never in sleep, wind-down, a planned study block or school; after 2 ignored in a row, not again that
 // day (the stretch still counts against the goal). Time already past gets one question in the past tense.
 // A7: the morning "Slept about …?" when nothing measured the night.
-// D6: the running entry's passive notification (the Live Activity's fallback).
 
 /// What was asked and answered (for the back-off), kept a few days.
 public struct PromptLog: Codable, Hashable, Sendable {
@@ -44,6 +43,8 @@ public struct PromptLog: Codable, Hashable, Sendable {
 }
 
 public struct TrackPromptInput: Sendable {
+    /// Getting home, from location (`AppState.homeArrivals`), for Mixed Home Time.
+    public var homeArrivals: [Date] = []
     public var now: Date
     public var calendar: Calendar
     public var entries: [Entry]
@@ -109,7 +110,7 @@ public enum TrackPrompts {
         let hm = DateFormatter.local("H:mm", cal)
         let actions = Array(x.buttons.prefix(3))
         let today = Days.dayInterval(now, cal)
-        let slices = TimeLog.past(x.entries, in: DateInterval(start: today.start, end: now), now: now, book: x.book, calendar: cal)
+        let slices = TimeLog.past(x.entries, in: DateInterval(start: today.start, end: now), now: now, book: x.book, homeArrivals: x.homeArrivals, calendar: cal)
 
         // Past tense: closed untracked stretches today, ≥30 min, after wake, not asked yet. One question at a time.
         let wake = x.plan.wakePlans.first { cal.isDate($0.wake, inSameDayAs: now) }?.wake ?? today.start.addingTimeInterval(7 * 3600)
@@ -161,12 +162,13 @@ public enum TrackPrompts {
     // MARK: A7
 
     /// At 10:00, when nothing measured last night (no Health night, nothing you said): "Slept about 11:20–7:05?"
-    public static func sleepQuestion(entries: [Entry], now: Date, log: PromptLog, calendar cal: Calendar) -> PlannedNudge? {
+    public static func sleepQuestion(entries: [Entry], now: Date, log: PromptLog, book: DayRuleBook = DayRuleBook(),
+                                     calendar cal: Calendar) -> PlannedNudge? {
         let day = cal.startOfDay(for: now)
         let key = DayKeys.key(day, cal)
         guard !log.sleepAnswered.contains(key), let ten = cal.date(bySettingHour: 10, minute: 0, second: 0, of: day), now < ten else { return nil }
         let night = DateInterval(start: day.addingTimeInterval(-6 * 3600), end: day.addingTimeInterval(13 * 3600))
-        let occ = Days.expand(entries, in: night, now: now, calendar: cal).filter { $0.category == CategoryTree.sleep || $0.title == "Sleep" }
+        let occ = Days.expand(entries, in: night, now: now, book: book, calendar: cal).filter { $0.category == CategoryTree.sleep || $0.title == "Sleep" }
         if occ.contains(where: { $0.source == .health || ($0.source == .you && !$0.assumed) || $0.mark == .confirmed
             || ($0.source == .sensor && $0.entry.note == "estimated from last phone use and first pickup") }) { return nil }
         guard let guess = occ.filter({ $0.source == .sensor }).max(by: { $0.minutes < $1.minutes })
@@ -176,20 +178,5 @@ public enum TrackPrompts {
                             title: "Slept about \(hm.string(from: guess.start))–\(hm.string(from: guess.end))?",
                             body: "Yes logs it. Change, or press and hold to type the right times.",
                             window: DateInterval(start: guess.start, end: guess.end))
-    }
-
-    // MARK: D6
-
-    /// The running entry's notification, replaced every 10 minutes for two hours (passive, no sound).
-    public static func running(_ e: Entry?, tree: CategoryTree, goalLine: String?, now: Date) -> [PlannedNudge] {
-        guard let e, e.isRunning else { return [] }
-        let path = tree.pathText(e.category)
-        return (0...12).map { k in
-            let at = now.addingTimeInterval(Double(k) * 600)
-            let mins = max(0, Int(at.timeIntervalSince(e.start) / 60))
-            var body = "\(minutesLabel(mins)) · \(path)"
-            if let g = goalLine { body += " · \(g)" }
-            return PlannedNudge(id: "running.\(k)", kind: .running, at: at, title: e.title, body: body)
-        }
     }
 }

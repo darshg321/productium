@@ -2,7 +2,7 @@ import SwiftUI
 import ProductiumCore
 
 /// Goals in one place: what you're working toward (with milestones and linked tasks), the time targets that measure
-/// it, and everyday targets that belong to no goal. Each goal is a skill on the Skills tab.
+/// it, and everyday targets that belong to no goal. Finished steps linked to a goal show under Review → Progress.
 struct GoalsEditor: View {
     @Environment(AppModel.self) private var model
     @State private var editing: LifeGoal?
@@ -14,7 +14,7 @@ struct GoalsEditor: View {
         let suggestions = model.suggestedGoals
         VStack(alignment: .leading, spacing: 16) {
             SectionHeader("Goals")
-            Text("Something you want to achieve. Add milestones, link tasks from task details, and give it a target like “Studying 5h a week”. Time toward a goal levels it up on the Skills tab.")
+            Text("Something you want to achieve. Add milestones, link tasks from task details, and give it a target like “Studying 5h a week”. Finished tasks linked to it show under Review → Progress.")
                 .font(.subheadline).foregroundStyle(.secondary)
             ForEach(model.state.lifeGoals.filter { $0.parentId == nil }) { goal in
                 Card {
@@ -150,7 +150,7 @@ private struct LifeGoalForm: View {
         }
         if goal.completedAt != nil && !wasDone && model.state.rewardSettings.level != .off {
             model.present(RewardMoment(kind: .milestone, intensity: .big, title: "\(goal.title) achieved",
-                                       detail: "+\(TrackingStreak.xpPerGoal) XP", at: Date()))
+                                       detail: nil, at: Date()))
         }
         model.save()
         dismiss()

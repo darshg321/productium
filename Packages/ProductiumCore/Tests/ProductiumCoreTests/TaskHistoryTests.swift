@@ -15,8 +15,8 @@ final class TaskHistoryTests: XCTestCase {
         let partly = reading(2, daysAgo: 9)
         let e = Entry(title: "Chapter 2 reading", start: Fx.mon(21, plusDays: -10), end: Fx.mon(21, 20, plusDays: -10),
                       category: CategoryTree.studying, taskId: partly.id, source: .you)
-        h.add(TaskHistory.record(done, cleared: false, entries: [], now: Fx.mon(9, plusDays: -10), calendar: cal))
-        h.add(TaskHistory.record(partly, cleared: true, why: "no time", entries: [e], now: Fx.mon(9, plusDays: -8), calendar: cal))
+        h.add(TaskHistory.record(done, entries: [], now: Fx.mon(9, plusDays: -10), calendar: cal))
+        h.add(TaskHistory.record(partly, why: "no time", entries: [e], now: Fx.mon(9, plusDays: -8), calendar: cal))
         XCTAssertEqual(h.records.map(\.outcome), [.done, .partly])
         XCTAssertEqual(h.records[1].actual, 20)
         XCTAssertEqual(h.records[1].hour, 21)
@@ -36,12 +36,12 @@ final class TaskHistoryTests: XCTestCase {
             if n == 3 { t.isDone = true }
             let late = Entry(title: t.title, start: Fx.mon(21, 30, plusDays: -20 + n), end: Fx.mon(21, 40, plusDays: -20 + n),
                              category: CategoryTree.studying, taskId: t.id, source: .you)
-            h.add(TaskHistory.record(t, cleared: n != 3, entries: n == 3 ? [] : [late], now: Fx.mon(9, plusDays: -19 + n), calendar: cal))
+            h.add(TaskHistory.record(t, entries: n == 3 ? [] : [late], now: Fx.mon(9, plusDays: -19 + n), calendar: cal))
         }
         for n in 1...3 {
             var essay = WorkItem(title: "Essay \(n)", kind: .essay, due: Fx.mon(9, plusDays: -n))
             essay.isDone = true
-            h.add(TaskHistory.record(essay, cleared: false, entries: [], now: Fx.mon(9, plusDays: -n), calendar: cal))
+            h.add(TaskHistory.record(essay, entries: [], now: Fx.mon(9, plusDays: -n), calendar: cal))
         }
         let next = WorkItem(title: "Chapter 6 reading", kind: .reading, due: Fx.mon(9, plusDays: 3))
         XCTAssertTrue(h.atRisk(next))

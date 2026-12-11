@@ -196,7 +196,6 @@ struct ChangeRow: View {
         switch change.status {
         case .applied: return "Changed \(change.at.formatted(date: .abbreviated, time: .omitted))"
         case .reverted: return "Undone \((change.revertedAt ?? change.at).formatted(date: .abbreviated, time: .omitted))"
-        case .declined: return "You turned this down"
         }
     }
 

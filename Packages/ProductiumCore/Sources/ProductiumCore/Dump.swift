@@ -14,7 +14,6 @@ public struct DumpState: Sendable {
     public var scrollingApps: [String: Bool] = [:]
     public var screenAverages: [ScreenDay] = []
     public var dayRules = DayRuleBook()
-    public var metricTiles: [MetricID] = MetricID.defaultTiles
     /// Read-only here: whether the device has allowed alarms (the box can't grant that).
     public var alarmsAllowed = false
     public var rewardSettings = RewardSettings()

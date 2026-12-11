@@ -34,7 +34,7 @@ final class BoxOpsTests: XCTestCase {
 
     func testDoneClosesLastStepAndParentAndUndoRestoresBoth() {
         let parent = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(21))
-        let step = WorkItem(title: "Draft", kind: .essay, due: Fx.mon(20), completedMinutes: 20, parentId: parent.id)
+        let step = WorkItem(title: "Draft", kind: .essay, due: Fx.mon(20), parentId: parent.id)
         let running = Entry(title: step.title, start: Fx.mon(17, 40), end: nil, category: CategoryTree.studying,
                             taskId: step.id, source: .you, createdAt: Fx.mon(17, 40))
         let plan = Entry(title: step.title, start: Fx.mon(19), end: Fx.mon(19, 30), category: CategoryTree.studying,
@@ -49,15 +49,12 @@ final class BoxOpsTests: XCTestCase {
             XCTAssertEqual(Set(s.taskHistory.records.map(\.id)), Set([step.id, parent.id]))
             XCTAssertEqual(s.entries.first?.end, now)
             XCTAssertTrue(s.planned.isEmpty)
-            XCTAssertEqual(s.learned.estimateRatio[step.kind.rawValue]?.weight, LearnedModel.priorWeight + 1)
             _ = apply([done], &s, approved: approved)
-            XCTAssertEqual(s.learned.estimateRatio[step.kind.rawValue]?.weight, LearnedModel.priorWeight + 1)
             BoxApplier.undo(r, in: &s)
             XCTAssertEqual(Set(s.items), Set([parent, step]))
             XCTAssertEqual(s.entries, [running])
             XCTAssertEqual(s.planned, [plan])
             XCTAssertTrue(s.taskHistory.records.isEmpty)
-            XCTAssertTrue(s.learned.estimateRatio.isEmpty)
         }
     }
 
@@ -291,5 +288,83 @@ final class BoxOpsTests: XCTestCase {
         let r = BoxApplier.apply([BoxOp(.task, .change, ref: Ref.task(item.id), BoxFields(text: "reopen"))], to: &s, now: Fx.mon(18), calendar: Fx.cal)
         XCTAssertEqual(r.lines, ["Reopened: Essay"])
         XCTAssertEqual(s.items[0].state, .open)
+    }
+}
+
+extension BoxOpsTests {
+    func testChangingAOneOffWithADateEditsThatEntry() {
+        let a = Entry(title: "Essay", start: Fx.mon(10), end: Fx.mon(11), category: CategoryTree.studying, source: .you, createdAt: Fx.mon(8))
+        let b = Entry(title: "Piano", start: Fx.mon(12), end: Fx.mon(13), category: CategoryTree.free, source: .you, createdAt: Fx.mon(8))
+        var s = BoxState(entries: [a, b])
+        let r = apply([BoxOp(.entry, .change, ref: EntryRef.entry(a.id, occurrence: "2026-11-16"), BoxFields(title: "Essay plan"))], &s)
+        XCTAssertTrue(r.problems.isEmpty, "\(r.problems)")
+        XCTAssertEqual(s.entries.first { $0.id == a.id }?.title, "Essay plan")
+        XCTAssertEqual(s.entries.first { $0.id == b.id }?.title, "Piano")
+    }
+
+    func testAFailedChangeLeavesAPlannedBlockPlanned() {
+        let p = Entry(title: "Reading", start: Fx.mon(19), end: Fx.mon(20), category: CategoryTree.studying, source: .plan, createdAt: Fx.mon(8))
+        var s = BoxState()
+        s.planned = [p]
+        let r = apply([BoxOp(.entry, .change, ref: EntryRef.entry(p.id), BoxFields(start: "2026-11-16 21:00", end: "2026-11-16 20:30"))], &s)
+        XCTAssertFalse(r.problems.isEmpty)
+        XCTAssertEqual(s.planned, [p])
+        XCTAssertTrue(s.entries.isEmpty)
+    }
+
+    func testABareEndBeforeTheStartIsTheNextMorning() {
+        var s = BoxState()
+        let r = apply([BoxOp(.entry, .add, BoxFields(title: "Sleep", start: "23:00", end: "07:00", day: "2026-11-15", category: "Sleep"))], &s)
+        XCTAssertTrue(r.problems.isEmpty, "\(r.problems)")
+        XCTAssertEqual(s.entries.first?.end, Fx.mon(7))
+    }
+
+    func testRemovingATaskTakesItsStepsAndPlannedSessions() {
+        let parent = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(21))
+        let step = WorkItem(title: "Draft", kind: .essay, due: Fx.mon(20), parentId: parent.id)
+        let plan = Entry(title: step.title, start: Fx.mon(19), end: Fx.mon(19, 30), category: CategoryTree.studying,
+                         taskId: step.id, source: .plan, createdAt: Fx.mon(8))
+        var s = BoxState(items: [parent, step])
+        s.planned = [plan]
+        let r = apply([BoxOp(.task, .remove, ref: Ref.task(parent.id))], &s, approved: true)
+        XCTAssertTrue(r.problems.isEmpty, "\(r.problems)")
+        XCTAssertTrue(s.items.isEmpty)
+        XCTAssertTrue(s.planned.isEmpty)
+        BoxApplier.undo(r, in: &s)
+        XCTAssertEqual(Set(s.items), Set([parent, step]))
+        XCTAssertEqual(s.planned, [plan])
+    }
+
+    func testRemovingACategoryMovesTasksButtonsGoalsAndRules() {
+        var tree = CategoryTree()
+        let chess = tree.add("Chess", under: CategoryTree.free)!
+        var item = WorkItem(title: "Chess puzzles", kind: .other, due: Fx.mon(21))
+        item.category = chess.id
+        var s = BoxState(entries: [Entry(title: "Chess", start: Fx.mon(10), end: Fx.mon(11), category: chess.id, source: .you, createdAt: Fx.mon(8))],
+                         items: [item], categories: tree)
+        s.quickStarts.buttons = [QuickStart(title: "Chess", category: chess.id, createdAt: Fx.mon(8))]
+        s.goals = [Goal(title: "Chess", measure: .category(chess.id), period: .day, target: 30, createdAt: Fx.mon(8))]
+        s.categoryRules.learn("Chess", chess.id, byYou: false, at: Fx.mon(8))
+        let r = apply([BoxOp(.category, .remove, ref: chess.id)], &s, approved: true)
+        XCTAssertTrue(r.problems.isEmpty, "\(r.problems)")
+        XCTAssertNil(s.categories.node(chess.id))
+        XCTAssertEqual(s.entries[0].category, CategoryTree.free)
+        XCTAssertEqual(s.items[0].category, CategoryTree.free)
+        XCTAssertEqual(s.quickStarts.buttons[0].category, CategoryTree.free)
+        XCTAssertEqual(s.goals[0].measure, .category(CategoryTree.free))
+        XCTAssertEqual(s.categoryRules.learned[CategoryRules.key("Chess")]?.category, CategoryTree.free)
+        BoxApplier.undo(r, in: &s)
+        XCTAssertEqual(s.items[0].category, chess.id)
+        XCTAssertEqual(s.quickStarts.buttons[0].category, chess.id)
+    }
+}
+
+extension BoxOpsTests {
+    func testADateOnlyDueIsTheEndOfThatDay() {
+        var s = BoxState()
+        let r = apply([BoxOp(.task, .add, BoxFields(title: "Essay", due: "2026-11-18"))], &s, approved: true)
+        XCTAssertTrue(r.problems.isEmpty, "\(r.problems)")
+        XCTAssertEqual(s.items.first?.due, Fx.mon(23, 59, plusDays: 2))
+        XCTAssertEqual(AIMapper.parseDate("2026-11-18", timeZone: cal.timeZone), Fx.mon(23, 59, plusDays: 2))
     }
 }

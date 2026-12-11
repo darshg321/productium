@@ -504,7 +504,9 @@ enum V12 {
                     ops = referenceOps(c, turn: i, s)
                 } else {
                     let planned = PlanEntries.from(World.plan(s, now: at), items: s.items, now: at)
-                    var input = BoxContextInput(now: at, calendar: World.cal, state: s, planned: planned, settings: World.settings)
+                    var shown = s
+                    shown.planned = planned
+                    var input = BoxContextInput(now: at, calendar: World.cal, state: shown, settings: World.settings)
                     input.trackRecord = c.trackRecord
                     context = BoxContext.make(input)
                     if ProcessInfo.processInfo.environment["V12_CTX"] != nil { print("----- context, turn \(i + 1)\n" + context) }

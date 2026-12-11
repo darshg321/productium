@@ -91,16 +91,11 @@ public enum CapacityLearner {
                                progress: [ProgressEntry], isSchoolDay: (Date) -> Bool, eveningFree: (Date) -> Int? = { _ in nil },
                                calendar cal: Calendar) -> [DayRecord] {
         days.map { d in
-            let key = dayKey(d, cal)
+            let key = DayKeys.key(d, cal)
             let fromHistory = planHistory[key]?.filter(\.isStudy).reduce(0) { $0 + $1.minutes }
             let planned = fromHistory ?? dayPlans[key]?.values.reduce(0, +) ?? 0
             let done = WorkDone.minutes(on: d, entries: entries, tree: tree, now: now, book: book, progress: progress, calendar: cal)
             return DayRecord(day: cal.startOfDay(for: d), isSchoolDay: isSchoolDay(d), planned: planned, done: done, eveningFree: eveningFree(d))
         }
-    }
-
-    public static func dayKey(_ d: Date, _ cal: Calendar) -> String {
-        let c = cal.dateComponents([.year, .month, .day], from: d)
-        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 }

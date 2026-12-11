@@ -297,7 +297,7 @@ public enum Prompts {
 
     public static func context(now: Date, items: [WorkItem], plan: Plan, summary: PeriodSummary?, moods: [MoodEntry],
                                taper: ScreenTaper, learned: LearnedModel, calendar cal: Calendar,
-                               aboutMe: AboutMe = .empty, beliefs: String? = nil, changes: String? = nil) -> String {
+                               aboutMe: AboutMe = .empty, beliefs: String? = nil, changes: String? = nil, entries: [Entry] = []) -> String {
         let df = DateFormatter.local("EEE MMM d HH:mm", cal)
         var lines = ["Now: \(df.string(from: now))"]
         if !aboutMe.isEmpty { lines.append(aboutMe.promptText) }
@@ -305,7 +305,7 @@ public enum Prompts {
         if let changes { lines.append(changes) }
         let open = items.filter { $0.isOpen && $0.parentId == nil }.sorted { $0.due < $1.due }.prefix(8)
         if !open.isEmpty {
-            lines.append("Coming up: " + open.map { "\($0.title) (\(df.string(from: $0.due)), \($0.completedMinutes)/\($0.estimateMinutes)m)" }
+            lines.append("Coming up: " + open.map { "\($0.title) (\(df.string(from: $0.due)), \(TaskProgress.logged($0.id, entries: entries, now: now))/\($0.estimateMinutes)m)" }
                 .joined(separator: "; "))
         }
         if !plan.warnings.isEmpty { lines.append("Planner warnings: " + plan.warnings.map(\.message).joined(separator: " | ")) }
@@ -340,7 +340,10 @@ public enum AIMapper {
             f.timeZone = timeZone
             f.dateFormat = fmt
             if let d = f.date(from: s) {
-                return fmt == "yyyy-MM-dd" ? d.addingTimeInterval(23 * 3600 + 59 * 60) : d
+                guard fmt == "yyyy-MM-dd" else { return d }
+                var cal = Calendar(identifier: .gregorian)
+                cal.timeZone = timeZone
+                return Days.endOfDay(d, cal)
             }
         }
         return nil

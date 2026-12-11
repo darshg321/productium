@@ -209,7 +209,7 @@ extension AppModel {
 
     func pickTask(_ title: String, for member: String, in groupId: String) async -> Bool {
         guard let g = state.leaderboard.groups.first(where: { $0.id == groupId }) else { return false }
-        let day = DateFormatter.local("yyyy-MM-dd", cal).string(from: Date())
+        let day = DayKeys.key(Date(), cal)
         do {
             try await LeaderboardClient.pick(title, for: member, day: day, in: g)
             log(.lifecycle, "group_pick", ["group": g.name])

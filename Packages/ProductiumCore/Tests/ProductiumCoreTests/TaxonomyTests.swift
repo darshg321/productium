@@ -40,7 +40,7 @@ final class TaxonomyTests: XCTestCase {
         XCTAssertEqual(es.reduce(0) { $0 + $1.minutes() }, total, "no time lost")
         XCTAssertEqual(tree.pathText("work.gaming"), "Free Time › Gaming")
         XCTAssertTrue(tree.nodes.count < before.nodes.count)
-        TaxonomyPass.revert(run!, tree: &tree, entries: &es)
+        TaxonomyPass.revert(run!, tree: &tree, entries: &es, rules: &rules)
         XCTAssertEqual(tree, before)
         XCTAssertEqual(es.filter { $0.category == "work.extracurricular.bball" }.count, 1)
     }
@@ -97,7 +97,46 @@ final class TaxonomyTests: XCTestCase {
         XCTAssertTrue(refused.isEmpty, refused.description)
         XCTAssertEqual(es.last?.category, CategoryTree.studying)
         XCTAssertEqual(rules.category(for: "Data review", tree: tree), CategoryTree.studying)
-        TaxonomyPass.revert(run!, tree: &tree, entries: &es)
+        TaxonomyPass.revert(run!, tree: &tree, entries: &es, rules: &rules)
         XCTAssertEqual(es.last?.category, CategoryTree.other)
+    }
+
+    func testOnlyTheNewestRunRevertsAndKeepsWhatWasMadeSince() {
+        var (tree, es, rules) = fixture()
+        var log = TaxonomyLog()
+        let (first, _) = TaxonomyPass.apply([TaxonomyOp(op: "merge", id: "work.extracurricular.bball",
+                                                        into: "work.extracurricular.basketballpractice", reason: "same")],
+                                           tree: &tree, entries: &es, rules: &rules, now: Fx.mon(20))
+        log.runs.append(first!)
+        XCTAssertEqual(first?.merged, ["work.extracurricular.bball": "work.extracurricular.basketballpractice"])
+        let (second, _) = TaxonomyPass.apply([TaxonomyOp(op: "create", name: "Pottery", under: CategoryTree.free, reason: "new")],
+                                            tree: &tree, entries: &es, rules: &rules, now: Fx.mon(21))
+        log.runs.append(second!)
+        XCTAssertEqual(log.revertible, second!.id)
+        let mine = tree.add("Chess", under: CategoryTree.free, yours: true)!
+        let pottery = Entry(title: "Pottery", start: Fx.mon(10), end: Fx.mon(11), category: "free.pottery", source: .you, createdAt: Fx.mon(8))
+        es.append(pottery)
+        let gone = TaxonomyPass.revert(second!, tree: &tree, entries: &es, rules: &rules)
+        XCTAssertNil(tree.node("free.pottery"))
+        XCTAssertNotNil(tree.node(mine.id), "made since the run")
+        XCTAssertNil(tree.node("work.extracurricular.bball"), "the older run stays")
+        XCTAssertEqual(gone, ["free.pottery": CategoryTree.free])
+        XCTAssertEqual(es.last?.category, CategoryTree.free)
+    }
+}
+
+final class TaxonomyRequestTests: XCTestCase {
+    func testTheTidyPassTakesNamesForIdsAndSeesRecentTitles() {
+        var tree = CategoryTree()
+        var rules = CategoryRules()
+        var es = [Entry(title: "Post Icey reel", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.work, source: .you,
+                        createdAt: Fx.mon(17))]
+        let reels = tree.add("Reels", under: CategoryTree.work)!
+        let text = TaxonomyPass.request(tree: tree, entries: es, rules: rules, now: Fx.mon(18), calendar: Fx.cal)
+        XCTAssertTrue(text.contains("\"Post Icey reel\" → Work"), text)
+        let (run, refused) = TaxonomyPass.apply([TaxonomyOp(op: "file", into: "Work › Reels", name: "Post Icey reel", reason: "r")],
+                                                tree: &tree, entries: &es, rules: &rules, now: Fx.mon(18))
+        XCTAssertNotNil(run, refused.joined())
+        XCTAssertEqual(es[0].category, reels.id)
     }
 }

@@ -115,15 +115,12 @@ public struct InferenceLearner: Codable, Hashable, Sendable {
 
     public static let auto = 0.8, ask = 0.5
 
-    static func key(_ k: Inference.Kind, _ place: UUID?) -> String { k.rawValue + (place.map { "@\($0.uuidString.prefix(8))" } ?? "") }
-
-    public mutating func answered(_ k: Inference.Kind, place: UUID? = nil, yes: Bool) {
-        if yes { confirmed[Self.key(k, place), default: 0] += 1 } else { rejected[Self.key(k, place), default: 0] += 1 }
+    public mutating func answered(_ k: Inference.Kind, yes: Bool) {
+        if yes { confirmed[k.rawValue, default: 0] += 1 } else { rejected[k.rawValue, default: 0] += 1 }
     }
 
-    public func adjusted(_ base: Double, _ k: Inference.Kind, place: UUID? = nil) -> Double {
-        let keys = [Self.key(k, nil)] + (place.map { [Self.key(k, $0)] } ?? [])
-        let yes = keys.reduce(0) { $0 + (confirmed[$1] ?? 0) }, no = keys.reduce(0) { $0 + (rejected[$1] ?? 0) }
+    public func adjusted(_ base: Double, _ k: Inference.Kind) -> Double {
+        let yes = confirmed[k.rawValue] ?? 0, no = rejected[k.rawValue] ?? 0
         return max(0, min(1, base + 0.045 * Double(yes) - 0.11 * Double(no)))
     }
 

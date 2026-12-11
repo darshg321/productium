@@ -1,4 +1,4 @@
-// Builds the self-hosted Whiteboard page into ../productium_server/web (served at /whiteboard).
+// Builds the self-hosted Whiteboard page into ../productium_server/web (served at / and /whiteboard).
 import { build } from "esbuild";
 import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 

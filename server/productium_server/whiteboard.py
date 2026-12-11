@@ -2,9 +2,10 @@
 
 Elements merge one by one the way Excalidraw reconciles them (higher `version` wins, ties go to the lower
 `versionNonce`); a losing edit to an element that changed since the client last saw it is kept in `conflicts`, never
-dropped. Every accepted change bumps the board's revision, so clients pull only what changed (`since`). Pasted images
+dropped (it stays in the database for repair by hand). Every accepted change bumps the board's revision, so clients pull only what changed (`since`). Pasted images
 are stored by Excalidraw file id with their SHA-256; the same id with different bytes is refused. Checkpoints keep whole
-scenes; nothing expires on its own. Task approvals are queued operations the phone applies and answers.
+Task approvals are queued operations the phone applies and answers. Old push receipts, answered approvals and kept
+conflicts are pruned (`prune`); the scene and its images never expire.
 
 Browsers never hold the API key: the phone asks for a one-use pairing code, the browser trades it for a session
 token (stored as SHA-256, revocable).
@@ -44,11 +45,15 @@ class Whiteboard:
     MAX_ELEMENT_BYTES = 64 << 10
     MAX_FILE_BYTES = 12 << 20
     PAIRING_SECONDS = 600
+    SEEN_EVERY = 300
+    KEEP_PUSHES = 1000
+    KEEP_SETTLED_DAYS = 30
 
     def __init__(self, root: Path):
         self.files = root / "whiteboard-files"
         self.files.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self._lock = threading.Lock()
+        # The app runs these in worker threads (`asyncio.to_thread`): one connection, one lock, reads included.
+        self._lock = threading.RLock()
         self.db = sqlite3.connect(root / "whiteboard.db", check_same_thread=False)
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
@@ -58,7 +63,6 @@ class Whiteboard:
             CREATE TABLE IF NOT EXISTS pushes (owner TEXT, op TEXT, rev INTEGER, PRIMARY KEY (owner, op));
             CREATE TABLE IF NOT EXISTS files (owner TEXT, id TEXT, mime TEXT, sha256 TEXT, bytes INTEGER, at REAL,
                                               PRIMARY KEY (owner, id));
-            CREATE TABLE IF NOT EXISTS checkpoints (owner TEXT, rev INTEGER, at REAL, body TEXT);
             CREATE TABLE IF NOT EXISTS views (owner TEXT, client TEXT, body TEXT, PRIMARY KEY (owner, client));
             CREATE TABLE IF NOT EXISTS pairing (code TEXT PRIMARY KEY, owner TEXT, expires REAL);
             CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, id TEXT, owner TEXT, label TEXT, at REAL,
@@ -100,14 +104,16 @@ class Whiteboard:
         if not token or len(token) > 200:
             return None
         with self._lock, self.db:
-            row = self.db.execute("SELECT owner FROM sessions WHERE token = ? AND revoked = 0", (_hash(token),)).fetchone()
-            if row:
+            row = self.db.execute("SELECT owner, seen FROM sessions WHERE token = ? AND revoked = 0", (_hash(token),)).fetchone()
+            # Every request asks; writing `seen` each time would wear the Pi's SD card, so at most every SEEN_EVERY.
+            if row and time.time() - (row[1] or 0) > self.SEEN_EVERY:
                 self.db.execute("UPDATE sessions SET seen = ? WHERE token = ?", (time.time(), _hash(token)))
         return row[0] if row else None
 
     def sessions(self, owner: str) -> list[dict]:
-        rows = self.db.execute("SELECT id, label, at, seen FROM sessions WHERE owner = ? AND revoked = 0 ORDER BY at",
-                               (owner,)).fetchall()
+        with self._lock:
+            rows = self.db.execute("SELECT id, label, at, seen FROM sessions WHERE owner = ? AND revoked = 0 ORDER BY at",
+                                   (owner,)).fetchall()
         return [{"id": r[0], "label": r[1], "at": r[2], "seen": r[3]} for r in rows]
 
     def revoke(self, owner: str, sid: str) -> bool:
@@ -117,7 +123,8 @@ class Whiteboard:
     # ----- the scene -----
 
     def rev(self, owner: str) -> int:
-        row = self.db.execute("SELECT rev FROM boards WHERE owner = ?", (owner,)).fetchone()
+        with self._lock:
+            row = self.db.execute("SELECT rev FROM boards WHERE owner = ?", (owner,)).fetchone()
         return row[0] if row else 0
 
     def push(self, owner: str, op: str, elements: list[dict], seen: dict[str, int]) -> dict:
@@ -143,35 +150,29 @@ class Whiteboard:
                     rejected.append(eid)
             self.db.execute("INSERT INTO boards VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET rev = excluded.rev", (owner, rev))
             self.db.execute("INSERT INTO pushes VALUES (?, ?, ?)", (owner, op, rev))
+            self._prune(owner)
         return {"rev": rev, "accepted": accepted, "rejected": rejected}
 
+    def _prune(self, owner: str) -> None:
+        """Push receipts only guard retries of recent pushes; answered approvals and kept conflicts age out."""
+        self.db.execute("""DELETE FROM pushes WHERE owner = ? AND rev < (SELECT MIN(rev) FROM
+                           (SELECT rev FROM pushes WHERE owner = ? ORDER BY rev DESC LIMIT ?))""", (owner, owner, self.KEEP_PUSHES))
+        cutoff = time.time() - self.KEEP_SETTLED_DAYS * 86400
+        self.db.execute("DELETE FROM ops WHERE owner = ? AND status != 'pending' AND at < ?", (owner, cutoff))
+        self.db.execute("DELETE FROM conflicts WHERE owner = ? AND at < ?", (owner, cutoff))
+
     def pull(self, owner: str, since: int) -> dict:
-        rows = self.db.execute("SELECT body FROM elements WHERE owner = ? AND rev > ? ORDER BY rev", (owner, since)).fetchall()
-        return {"rev": self.rev(owner), "elements": [json.loads(r[0]) for r in rows]}
-
-    def conflicts(self, owner: str) -> list[dict]:
-        rows = self.db.execute("SELECT id, at, body FROM conflicts WHERE owner = ? ORDER BY at", (owner,)).fetchall()
-        return [{"id": r[0], "at": r[1], "element": json.loads(r[2])} for r in rows]
-
-    def search(self, owner: str, q: str) -> list[dict]:
-        """Elements whose text (or linked task's title) contains every word."""
-        words = [w for w in q.lower().split() if w]
-        out = []
-        for (body,) in self.db.execute("SELECT body FROM elements WHERE owner = ?", (owner,)):
-            e = json.loads(body)
-            if e.get("isDeleted"):
-                continue
-            hay = " ".join(str(x) for x in [e.get("text", ""), (e.get("customData") or {}).get("taskTitle", "")]).lower()
-            if words and all(w in hay for w in words):
-                out.append({"id": e["id"], "text": e.get("text", ""), "x": e.get("x", 0), "y": e.get("y", 0)})
-        return out[:50]
+        with self._lock:
+            rows = self.db.execute("SELECT body FROM elements WHERE owner = ? AND rev > ? ORDER BY rev", (owner, since)).fetchall()
+            return {"rev": self.rev(owner), "elements": [json.loads(r[0]) for r in rows]}
 
     def set_view(self, owner: str, client: str, view: dict) -> None:
         with self._lock, self.db:
             self.db.execute("INSERT OR REPLACE INTO views VALUES (?, ?, ?)", (owner, client[:64], json.dumps(view)[:4096]))
 
     def view(self, owner: str, client: str) -> dict | None:
-        row = self.db.execute("SELECT body FROM views WHERE owner = ? AND client = ?", (owner, client[:64])).fetchone()
+        with self._lock:
+            row = self.db.execute("SELECT body FROM views WHERE owner = ? AND client = ?", (owner, client[:64])).fetchone()
         return json.loads(row[0]) if row else None
 
     # ----- pasted images -----
@@ -195,7 +196,8 @@ class Whiteboard:
         return "stored"
 
     def get_file(self, owner: str, fid: str) -> tuple[str, bytes] | None:
-        row = self.db.execute("SELECT mime, sha256 FROM files WHERE owner = ? AND id = ?", (owner, fid)).fetchone()
+        with self._lock:
+            row = self.db.execute("SELECT mime, sha256 FROM files WHERE owner = ? AND id = ?", (owner, fid)).fetchone()
         if not row:
             return None
         data = self._file_path(owner, fid).read_bytes()
@@ -203,43 +205,15 @@ class Whiteboard:
             raise OSError(f"file {fid} failed its integrity check")
         return row[0], data
 
-    def file_list(self, owner: str) -> list[dict]:
-        rows = self.db.execute("SELECT id, mime, sha256, bytes, at FROM files WHERE owner = ? ORDER BY at", (owner,)).fetchall()
-        return [{"id": r[0], "mimeType": r[1], "sha256": r[2], "bytes": r[3], "at": r[4]} for r in rows]
-
-    # ----- checkpoints, export, delete -----
-
-    def checkpoint(self, owner: str) -> int:
-        scene = self.export(owner)
-        with self._lock, self.db:
-            self.db.execute("INSERT INTO checkpoints VALUES (?, ?, ?, ?)", (owner, scene["rev"], time.time(), json.dumps(scene)))
-        return scene["rev"]
-
-    def checkpoints(self, owner: str) -> list[dict]:
-        rows = self.db.execute("SELECT rev, at FROM checkpoints WHERE owner = ? ORDER BY at DESC", (owner,)).fetchall()
-        return [{"rev": r[0], "at": r[1]} for r in rows]
-
-    def export(self, owner: str) -> dict:
-        rows = self.db.execute("SELECT body FROM elements WHERE owner = ? ORDER BY rev", (owner,)).fetchall()
-        return {"type": "excalidraw", "version": 2, "source": "productium", "rev": self.rev(owner),
-                "elements": [json.loads(r[0]) for r in rows], "files": self.file_list(owner)}
-
-    def delete(self, owner: str) -> None:
-        with self._lock, self.db:
-            for table in ("boards", "elements", "conflicts", "pushes", "files", "checkpoints", "views", "ops"):
-                self.db.execute(f"DELETE FROM {table} WHERE owner = ?", (owner,))
-            folder = self.files / owner
-            if folder.is_dir():
-                for p in folder.iterdir():
-                    p.unlink()
-                folder.rmdir()
-
     # ----- task approvals (web or phone → the phone's planner → back) -----
 
     def add_op(self, owner: str, op: dict) -> dict | None:
         with self._lock, self.db:
             row = self.db.execute("SELECT body, status, result FROM ops WHERE owner = ? AND id = ?", (owner, op["id"])).fetchone()
-            if row:
+            if row and row[1] == "failed":
+                # Sending a failed approval again is a retry, not a repeat of the answer.
+                self.db.execute("DELETE FROM ops WHERE owner = ? AND id = ?", (owner, op["id"]))
+            elif row:
                 return {**json.loads(row[0]), "status": row[1], "result": json.loads(row[2]) if row[2] else None}
             elements = []
             versions = op.pop("versions", {})
@@ -266,7 +240,8 @@ class Whiteboard:
 
     def ops(self, owner: str, status: str | None) -> list[dict]:
         q = "SELECT body, status, result FROM ops WHERE owner = ?" + (" AND status = ?" if status else "") + " ORDER BY at"
-        rows = self.db.execute(q, (owner, status) if status else (owner,)).fetchall()
+        with self._lock:
+            rows = self.db.execute(q, (owner, status) if status else (owner,)).fetchall()
         return [{**json.loads(b), "status": s, "result": json.loads(r) if r else None} for b, s, r in rows]
 
     def answer_op(self, owner: str, oid: str, status: str, result: dict) -> bool:

@@ -10,8 +10,7 @@ final class HealthService {
 
     private var readTypes: Set<HKObjectType> {
         var types: Set<HKObjectType> = [HKQuantityType(.stepCount), HKCategoryType(.sleepAnalysis), HKQuantityType(.timeInDaylight),
-                                        HKQuantityType(.restingHeartRate), HKQuantityType(.appleExerciseTime), HKObjectType.workoutType(),
-                                        HKQuantityType(.heartRateVariabilitySDNN)]
+                                        HKQuantityType(.restingHeartRate), HKQuantityType(.appleExerciseTime), HKObjectType.workoutType()]
         if #available(iOS 18.0, *) { types.insert(HKObjectType.stateOfMindType()) }
         return types
     }
@@ -45,12 +44,11 @@ final class HealthService {
         async let steps = dailySum(.stepCount, unit: .count(), from: start, to: end, cal: cal)
         async let daylight = dailySum(.timeInDaylight, unit: .minute(), from: start, to: end, cal: cal)
         async let rhr = dailyAverage(.restingHeartRate, unit: HKUnit.count().unitDivided(by: .minute()), from: start, to: end, cal: cal)
-        async let hrv = dailyAverage(.heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), from: start, to: end, cal: cal)
         async let nights = sleepNights(from: start, to: end, cal: cal)
         async let exercise = dailySum(.appleExerciseTime, unit: .minute(), from: start, to: end, cal: cal)
         async let workouts = workoutMinutes(from: start, to: end, cal: cal)
         var (s, d, r, sl) = await (steps, daylight, rhr, nights)
-        let (ex, wo, hv) = await (exercise, workouts, hrv)
+        let (ex, wo) = await (exercise, workouts)
         // No Health permission for steps? The phone's own pedometer has the last 7 days.
         if s.isEmpty {
             for (day, n) in await MotionService.shared.stepsByDay(back: min(n, 7), calendar: cal) { s[day] = Double(n) }
@@ -64,7 +62,7 @@ final class HealthService {
                                  bedtime: night?.bed, wake: night?.wake, daylightMinutes: d[day].map { Int($0) },
                                  restingHeartRate: r[day], sleepSource: night == nil ? nil : .health,
                                  exerciseMinutes: ex[day].map { Int($0) }, workoutMinutes: wo[day].map { Int($0) },
-                                 sleepDevice: device, naps: night.map { $0.naps }, hrv: hv[day]))
+                                 sleepDevice: device, naps: night.map { $0.naps }))
             day = cal.date(byAdding: .day, value: 1, to: day)!
         }
         let last = sl.nights.max { $0.key < $1.key }?.value
@@ -184,8 +182,12 @@ final class HealthService {
         return (out, samples.count, nil)
     }
 
+    private var observingSleep = false
+
+    /// Once per launch: turning Health on later starts it too.
     func observeSleep(_ handler: @escaping () -> Void) {
-        guard available else { return }
+        guard available, !observingSleep else { return }
+        observingSleep = true
         let type = HKCategoryType(.sleepAnalysis)
         let q = HKObserverQuery(sampleType: type, predicate: nil) { _, completion, _ in
             handler()

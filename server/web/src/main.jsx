@@ -3,16 +3,17 @@
 // Edits and pasted images wait in IndexedDB until the server has them, so nothing is lost offline or on reload.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { CaptureUpdateAction, Excalidraw, MainMenu, reconcileElements } from "@excalidraw/excalidraw";
+import { CaptureUpdateAction, Excalidraw, MainMenu, WelcomeScreen, hashElementsVersion, reconcileElements } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import "./style.css";
-import { createStore, del, get, set, update } from "idb-keyval";
+import { createStore, del, get, keys, set, update } from "idb-keyval";
 
 window.EXCALIDRAW_ASSET_PATH = "/whiteboard/assets/";
 const native = window.__PRODUCTIUM__ || null;
 const AUTH_KEY = "productium.whiteboard.session";
 const notifyPhone = (event) => window.webkit?.messageHandlers?.whiteboard?.postMessage(event);
 const CLIENT_KEY = "productium.whiteboard.client";
+const THEME_KEY = "productium.whiteboard.theme";
 
 const randomId = (prefix) => `${prefix}-${crypto.getRandomValues(new Uint32Array(2)).join("").slice(0, 16)}`;
 const clientId = () => native?.client || localStorage.getItem(CLIENT_KEY) || (() => {
@@ -25,7 +26,8 @@ function api(token) {
   return async (path, options = {}) => {
     const r = await fetch(path, { ...options, headers: { ...(options.headers || {}), Authorization: `Bearer ${token}` } });
     if (r.status === 401) throw Object.assign(new Error("signed out"), { signedOut: true });
-    if (!r.ok && r.status !== 409) throw new Error(`${path} answered ${r.status}`);
+    // 409 (already there) and 413 / 415 (an image the server won't keep) are answers the caller handles.
+    if (!r.ok && ![409, 413, 415].includes(r.status)) throw new Error(`${path} answered ${r.status}`);
     return r;
   };
 }
@@ -67,7 +69,9 @@ function Board({ session, onSignedOut }) {
   const [status, setStatus] = useState({ kind: "loading" });
   const [selection, setSelection] = useState([]);
   const [ops, setOps] = useState([]);
-  const [query, setQuery] = useState("");
+  const [dropped, setDropped] = useState(null);
+  const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) || "light");
+  const initialData = useMemo(() => ({ appState: { theme }, libraryItems: get("library", store).then((items) => items || []) }), [store]);
   const rev = useRef(0);
   const sent = useRef(new Map());      // element id → version the server has
   const uploaded = useRef(new Set());  // file ids the server has
@@ -119,6 +123,12 @@ function Board({ session, onSignedOut }) {
       for (const [id, file] of Object.entries(files)) {
         const blob = await (await fetch(file.dataURL)).blob();
         const response = await call(`/v1/wb/files/${id}`, { method: "PUT", headers: { "content-type": file.mimeType }, body: blob });
+        if (response.status === 413 || response.status === 415) {
+          // Never accepted, so never retried: it would hold up every later edit from this device.
+          setDropped(response.status === 413 ? "An image over 12 MB wasn't saved." : `A ${file.mimeType || "file"} image wasn't saved: use PNG, JPEG, GIF or WebP.`);
+          await update("pendingFiles", (current = {}) => { delete current[id]; return current; }, store);
+          continue;
+        }
         if (!response.ok) throw new Error("A pasted image could not be synced.");
         uploaded.current.add(id);
         await update("pendingFiles", (current = {}) => { delete current[id]; return current; }, store);
@@ -153,6 +163,22 @@ function Board({ session, onSignedOut }) {
     return pushing.current;
   }, [call, fail, pull, store]);
 
+  // Polls only what's waiting; the full list when something left it (answered) or on first load. Selection keys of
+  // ops that are no longer waiting are dropped so the store doesn't grow.
+  const waitingOps = useRef(null);
+  const refreshOps = useCallback(async (full) => {
+    const pending = (await (await call("/v1/wb/ops?status=pending")).json()).ops;
+    const ids = pending.map((o) => o.id).sort().join(",");
+    if (!full && ids === waitingOps.current) return;
+    const changedSet = waitingOps.current !== null;
+    waitingOps.current = ids;
+    setOps(full || changedSet ? (await (await call("/v1/wb/ops")).json()).ops : pending);
+    const live = new Set(pending.map((o) => o.id));
+    for (const k of await keys(store)) {
+      if (String(k).startsWith("selection:") && !live.has(await get(k, store))) await del(k, store);
+    }
+  }, [call, store]);
+
   // First load: the whole scene, the files it uses, where you left the view; then what's still queued.
   useEffect(() => {
     if (!excalidraw) return;
@@ -170,7 +196,7 @@ function Board({ session, onSignedOut }) {
         if (Object.keys(pendingFiles).length) excalidraw.addFiles(Object.entries(pendingFiles).map(([id, f]) => ({ id, ...f })));
         ready.current = true;
         await flush();
-        setOps((await (await call("/v1/wb/ops")).json()).ops);
+        await refreshOps(true);
       } catch (e) {
         fail(e);
       }
@@ -183,7 +209,7 @@ function Board({ session, onSignedOut }) {
       try {
         await flush();
         if (ready.current) await pull();
-        setOps((await (await call("/v1/wb/ops")).json()).ops);
+        await refreshOps(false);
       } catch (e) { fail(e); }
     }, 5000);
     const online = () => flush();
@@ -204,8 +230,16 @@ function Board({ session, onSignedOut }) {
     }, store);
   }, [store]);
   const changed = useRef(null);
+  const seen = useRef("");
+  useEffect(() => localStorage.setItem(THEME_KEY, theme), [theme]);
   const onChange = useCallback((elements, appState, files) => {
-    setSelection(Object.keys(appState.selectedElementIds || {}).filter((id) => appState.selectedElementIds[id]));
+    setTheme(appState.theme);
+    const selected = Object.keys(appState.selectedElementIds || {}).filter((id) => appState.selectedElementIds[id]);
+    // onChange fires on every Excalidraw render, so only real changes may set state or save.
+    setSelection((current) => (current.length === selected.length && current.every((id, i) => id === selected[i]) ? current : selected));
+    const mark = [hashElementsVersion(elements), Object.keys(files).length, appState.scrollX, appState.scrollY, appState.zoom.value].join(":");
+    if (mark === seen.current) return;
+    seen.current = mark;
     clearTimeout(changed.current);
     changed.current = setTimeout(async () => {
       if (!ready.current) return;
@@ -235,23 +269,18 @@ function Board({ session, onSignedOut }) {
     try {
       await queue(excalidraw.getSceneElementsIncludingDeleted(), excalidraw.getFiles());
       if (!(await flush()) && !(await flush())) throw new Error("Sync the selection before sending it to Tasks.");
+      // The same selection resends the same op id (a retry after a dropped connection isn't a second task), unless
+      // that op failed: then it's a new try.
       const key = `selection:${JSON.stringify(op)}`;
       let id = await get(key, store);
-      if (!id) { id = randomId("op"); await set(key, id, store); }
+      if (!id || ops.some((o) => o.id === id && o.status === "failed")) { id = randomId("op"); await set(key, id, store); }
       const response = await call("/v1/wb/ops", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...op, id }) });
       if (!response.ok) throw new Error("Select synced text or images, then try again.");
       const r = await response.json();
+      if (r.status !== "pending") await del(key, store);
       setOps((list) => [...list.filter((o) => o.id !== r.id), r]);
       if (native && r.status === "pending") notifyPhone("review");
     } catch (e) { fail(e); }
-  };
-
-  const find = async (e) => {
-    e.preventDefault();
-    const { hits } = await (await call(`/v1/wb/search?q=${encodeURIComponent(query)}`)).json();
-    const target = hits.length && excalidraw.getSceneElements().find((el) => el.id === hits[0].id);
-    if (target) excalidraw.scrollToContent(target, { fitToContent: true, animate: true });
-    else setStatus((s) => ({ ...s, note: "Nothing found" }));
   };
 
   const label = { loading: "Loading…", synced: "Synced", saving: `Saving ${status.waiting || ""}`.trim(),
@@ -263,22 +292,33 @@ function Board({ session, onSignedOut }) {
     <div className="board">
       <Excalidraw
         excalidrawAPI={setExcalidraw}
+        initialData={initialData}
         onChange={onChange}
+        onLibraryChange={(items) => set("library", items, store)}
         viewModeEnabled={!ready.current}
         UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: { saveFileToDisk: true } } }}
         renderTopRightUI={() => (
-          <div className={`status ${status.kind}`} role="status" aria-live="polite">{label}</div>
+          <div className={`status ${status.kind}`} role="status" aria-live="polite">{label}{dropped ? ` · ${dropped}` : ""}</div>
         )}
       >
         <MainMenu>
           <MainMenu.DefaultItems.SaveAsImage />
           <MainMenu.DefaultItems.Export />
-          <MainMenu.DefaultItems.ToggleTheme />
+          <MainMenu.DefaultItems.SearchMenu />
+          <MainMenu.DefaultItems.Help />
+          <MainMenu.DefaultItems.ClearCanvas />
           {!native && <MainMenu.Item onSelect={onSignedOut}>Disconnect This Browser</MainMenu.Item>}
+          <MainMenu.Separator />
+          <MainMenu.DefaultItems.ToggleTheme />
+          <MainMenu.DefaultItems.ChangeCanvasBackground />
         </MainMenu>
+        <WelcomeScreen>
+          <WelcomeScreen.Hints.MenuHint />
+          <WelcomeScreen.Hints.ToolbarHint />
+          <WelcomeScreen.Hints.HelpHint />
+        </WelcomeScreen>
       </Excalidraw>
-      <div className="dock">
-        <form onSubmit={find}><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find on the board" /></form>
+      <div className={`dock ${theme}`}>
         {selection.length > 0 && (
           <div className="actions">
             <button onClick={() => approve("refine")}>Refine</button>

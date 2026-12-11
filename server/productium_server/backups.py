@@ -16,6 +16,7 @@ OWNER = re.compile(r"^[0-9a-f]{64}$")
 class BackupStore:
     def __init__(self, root: Path, keep: int = 6):
         self.root, self.keep = root, keep
+        # Puts run in worker threads (`asyncio.to_thread`), so two at once really can race.
         self._lock = threading.Lock()
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
 
@@ -37,10 +38,19 @@ class BackupStore:
             d.mkdir(exist_ok=True, mode=0o700)
             newest = self._files(owner)
             at = max(int(time.time() * 1000), (newest[0][0] + 1) if newest else 0)
+            # A write that failed part way leaves a temp file; any left from before go first (each can be 40 MB).
+            for stale in d.glob(".*.tmp"):
+                stale.unlink(missing_ok=True)
             tmp = d / f".{at}.tmp"
-            tmp.write_bytes(data)
-            os.chmod(tmp, 0o600)
-            tmp.replace(d / f"{at}.bin")
+            try:
+                with open(tmp, "wb") as f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.chmod(tmp, 0o600)
+                tmp.replace(d / f"{at}.bin")
+            finally:
+                tmp.unlink(missing_ok=True)
             for _, old in self._files(owner)[self.keep:]:
                 old.unlink(missing_ok=True)
         return at

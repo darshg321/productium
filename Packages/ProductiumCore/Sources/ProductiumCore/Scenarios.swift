@@ -122,7 +122,7 @@ public enum Scenarios {
         st.entries = [school, soccer, dinner]
         st.items = [
             WorkItem(id: essay, title: "History essay", kind: .essay, subject: "History", due: at(day(-4), 23, 59),
-                     estimateMinutes: 180, completedMinutes: 40, importance: 4, createdAt: day(6)),
+                     estimateMinutes: 180, importance: 4, createdAt: day(6)),
             WorkItem(id: math, title: "Math unit test", kind: .test, subject: "Math", due: at(day(-2), 8, 30),
                      estimateMinutes: 120, importance: 5, topics: ["derivatives", "chain rule"], createdAt: day(5)),
             WorkItem(id: reading, title: "Read Gatsby ch. 7–8", kind: .reading, subject: "English", due: at(day(-1), 23, 59),
@@ -184,8 +184,8 @@ public enum Scenarios {
             for i in 0..<5 {
                 var t = WorkItem(title: "Reading \(i + 1)", kind: .reading, subject: "English", due: day(20 - i * 3),
                                  estimateMinutes: 40, createdAt: day(25 - i * 3))
-                if i == 2 { t.isDone = true; t.doneAt = day(20 - i * 3); t.completedMinutes = 40 }
-                st.taskHistory.add(TaskHistory.record(t, cleared: i != 2, entries: [], now: day(19 - i * 3), calendar: cal))
+                if i == 2 { t.isDone = true; t.doneAt = day(20 - i * 3) }
+                st.taskHistory.add(TaskHistory.record(t, entries: [], now: day(19 - i * 3), calendar: cal))
             }
         }
         st.entries += log

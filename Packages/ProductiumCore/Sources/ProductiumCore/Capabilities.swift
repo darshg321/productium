@@ -101,7 +101,6 @@ public enum Registry {
 
     public static let knobs: [KnobSpec] = [
         KnobSpec("color.<category>", .data, colorFormat, note: "categories: \(Palette.categories.joined(separator: "|")), subject:<name>, task:<kind>"),
-        KnobSpec("interests", .data, "comma list"),
         KnobSpec("schoolDays", .data, "weekday numbers, e.g. 2,3,4,5,6"),
         KnobSpec("autoWake", .data, "true|false (work the wake-up back from the first class)"),
         KnobSpec("windDownMinutes", .data, "0-90"),
@@ -110,14 +109,12 @@ public enum Registry {
         KnobSpec("alarms", .data, "true|false"), KnobSpec("wakeAlarms", .data, "true|false (the morning alarm)"),
         KnobSpec("movementNudges", .data, "true|false"), KnobSpec("daylightNudges", .data, "true|false"),
         KnobSpec("celebrations", .data, "full|subtle|off"), KnobSpec("celebrationSound", .data, "true|false"),
-        KnobSpec("metricTiles", .data, "comma list of: \(MetricID.allCases.map(\.rawValue).joined(separator: "|")) (the Review tiles, in order)"),
         KnobSpec("scrollingApps", .data, "App:on|off, … (what counts as scrolling)"), KnobSpec("scrollCheckIns", .data, "true|false"),
         KnobSpec("arrivingHome", .data, "true|false"), KnobSpec("deadlineNudges", .data, "true|false"),
         KnobSpec("prompt.<kind>", .data, "off|quiet|live activity|notification|alarm",
                  note: "kinds: \(PromptKind.allCases.map(\.rawValue).joined(separator: "|"))"),
         KnobSpec("sleepNeedMinutes", .learned, "450-600", reflectionForbidden: true),
         KnobSpec("sleepFloorMinutes", .learned, "360-480", reflectionForbidden: true),
-        KnobSpec("allowSleepTradeoffs", .learned, "true|false", reflectionForbidden: true),
         KnobSpec("schoolDayWake", .learned, "HH:mm"), KnobSpec("freeDayWake", .learned, "HH:mm"),
         KnobSpec("wake", .learned, "HH:mm, + \"free days\" or \"every day\" (default school days)"),
         KnobSpec("sleep", .learned, "hours of sleep needed, e.g. 9 h", reflectionForbidden: true),
@@ -307,12 +304,6 @@ public enum Knobs {
             guard let l = CelebrationLevel(rawValue: lowerValue) else { return .refused("celebrations is full, subtle or off") }
             s.rewardSettings.level = l
             return .changed("Celebrations → \(l.title)")
-        case "metricTiles":
-            let ids = value.split(whereSeparator: { $0 == "," || $0 == " " }).compactMap { MetricID(rawValue: String($0).trimmingCharacters(in: .whitespaces)) }
-            guard !ids.isEmpty else { return .refused("metricTiles is a list like scrolling, sleep, focus") }
-            var seen = Set<MetricID>()
-            s.metricTiles = ids.filter { seen.insert($0).inserted }.prefix(12).map { $0 }
-            return .changed("Review tiles: \(s.metricTiles.map(\.rawValue).joined(separator: ", "))")
         case "celebrationSound":
             guard let b = ["true", "on", "yes"].contains(lowerValue) ? true : ["false", "off", "no"].contains(lowerValue) ? false : nil else { return .refused("celebrationSound is true or false") }
             s.rewardSettings.sound = b
@@ -327,7 +318,7 @@ public enum Knobs {
             }
             return n > 0 ? .changed("Scrolling apps: \(n) updated") : .refused("scrollingApps looks like Instagram:on, Slack:off")
         case "wakeAlarms":
-            if ["true", "on", "yes", "1"].contains(lowerValue), !s.prefs.wakeAlarms, !s.alarmsAllowed {
+            if ["true", "on", "yes", "1"].contains(lowerValue), s.prefs.prompts[.wake] != .alarm, !s.alarmsAllowed {
                 return .refused("The morning alarm needs alarms allowed first: Settings → Connections → Wake-Up Alarms")
             }
         default: break
@@ -366,25 +357,21 @@ enum PreferenceKnobs {
         case "autowake": guard let b = bool() else { return nil }; p.autoWake = b
         case "assumeroutines": guard let b = bool() else { return nil }; p.assumeRoutines = b
         case "winddownminutes": guard let n = int(0, 90) else { return nil }; p.windDownMinutes = n
-        case "allowsleeptradeoffs": guard let b = bool() else { return nil }; p.allowSleepTradeoffs = b
         case "schooldays":
             let days = Set(t.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }.filter { (1...7).contains($0) })
             guard !days.isEmpty || lower == "none" else { return nil }
             p.schoolDays = days
-        case "interests":
-            p.interests = t.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         case "nudgelevel":
             guard let l = NudgeLevel(rawValue: lower) else { return nil }; p.nudges.level = l
         case "alarms":
             guard let b = bool() else { return nil }
-            p.nudges.alarms = b
             for k in [PromptKind.bedtime, .leave, .missedStart] { p.prompts[k] = b ? .alarm : .notification }
-        case "wakealarms": guard let b = bool() else { return nil }; p.wakeAlarms = b; p.prompts[.wake] = b ? .alarm : .notification
-        case "movementnudges": guard let b = bool() else { return nil }; p.nudges.movement = b; p.prompts[.movement] = b ? .notification : .off
-        case "daylightnudges": guard let b = bool() else { return nil }; p.nudges.daylight = b; p.prompts[.daylight] = b ? .notification : .off
-        case "scrollcheckins": guard let b = bool() else { return nil }; p.nudges.scrollCheckIns = b; p.prompts[.scrollCheckIns] = b ? .notification : .off
+        case "wakealarms": guard let b = bool() else { return nil }; p.prompts[.wake] = b ? .alarm : .notification
+        case "movementnudges": guard let b = bool() else { return nil }; p.prompts[.movement] = b ? .notification : .off
+        case "daylightnudges": guard let b = bool() else { return nil }; p.prompts[.daylight] = b ? .notification : .off
+        case "scrollcheckins": guard let b = bool() else { return nil }; p.prompts[.scrollCheckIns] = b ? .notification : .off
         case "arrivinghome": guard let b = bool() else { return nil }; p.nudges.arrivingHome = b
-        case "deadlinenudges": guard let b = bool() else { return nil }; p.nudges.deadlines = b; p.prompts[.deadline] = b ? .notification : .off
+        case "deadlinenudges": guard let b = bool() else { return nil }; p.prompts[.deadline] = b ? .notification : .off
         default: return nil
         }
         return "\(raw) → \(t)"

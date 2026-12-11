@@ -3,7 +3,7 @@ import Foundation
 // v1.2 Part T: a development log kept on the phone and written into every backup, so a problem found while using
 // the app can be traced from the export alone (what happened, in what order, what the code decided). Record anything
 // that could ever be useful: the app isn't released, and the log only leaves the phone in a backup you make.
-// Bounded only so the backup stays a reasonable size: the newest `maxEvents`, at most `maxAgeDays` old.
+// Bounded only so the backup stays a reasonable size: the newest `maxEvents`, kept 3 days in memory and 7 in exports.
 //
 // Record at decisions and boundaries, not in loops: a box turn and its receipt, a replan and what it couldn't fit,
 // every sensor / Health read (count, error), notifications scheduled and answered, alarms reconciled, intents run,
@@ -37,7 +37,6 @@ public struct TelemetryEvent: Codable, Hashable, Sendable {
 
 public struct Telemetry: Codable, Hashable, Sendable {
     public static let maxEvents = 20000
-    public static let maxAgeDays = 60
     public static let maxValueLength = 4000
 
     public var events: [TelemetryEvent] = []
@@ -51,16 +50,6 @@ public struct Telemetry: Codable, Hashable, Sendable {
         events.append(TelemetryEvent(at: at, area: area, name: name, level: level,
                                      detail: detail.mapValues { String($0.prefix(Self.maxValueLength)) }))
         if events.count > Self.maxEvents + 1000 { events.removeFirst(events.count - Self.maxEvents) }
-    }
-
-    public mutating func prune(now: Date) {
-        let cutoff = now.addingTimeInterval(-Double(Self.maxAgeDays) * 86400)
-        events.removeAll { $0.at < cutoff }
-        if events.count > Self.maxEvents { events.removeFirst(events.count - Self.maxEvents) }
-    }
-
-    public func recent(_ area: TelemetryEvent.Area? = nil, atLeast level: TelemetryEvent.Level = .debug, limit: Int = 50) -> [TelemetryEvent] {
-        Array(events.filter { (area == nil || $0.area == area) && $0.level >= level }.suffix(limit))
     }
 
     /// One box turn: what you said, what was asked for, what was applied, held and refused.

@@ -16,6 +16,8 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Claude").font(.title3.weight(.semibold))
                             Text(claudeStatus).font(.subheadline).foregroundStyle(.secondary)
+                            Text("\(model.usageLabel)\(model.paysInDollars ? "" : " tokens") used today")
+                                .font(.subheadline).foregroundStyle(Theme.meter(model.usageFraction))
                         }
                     }
                     .padding(.vertical, 4)
@@ -23,11 +25,6 @@ struct SettingsView: View {
                 NavigationLink { PastPromptsView() } label: {
                     LabeledContent { Text("\(model.state.archive.conversations.count)") } label: {
                         SettingsLabel(title: "Past Prompts", symbol: "tray.full.fill", color: .blue)
-                    }
-                }
-                NavigationLink { UsageView(inSheet: false) } label: {
-                    LabeledContent { Text("\(model.usageLabel) today") } label: {
-                        SettingsLabel(title: "AI Usage", symbol: "gauge.with.dots.needle.33percent", color: Theme.meter(model.usageFraction))
                     }
                 }
             }
@@ -137,31 +134,37 @@ struct ClaudeSettings: View {
             } header: { Text("Model") } footer: {
                 Text("What you type is read by Sonnet at low effort, so it answers quickly. Opus only runs in the background, after your task is already saved: a second look at a task's steps and the weekly review. If it's unavailable, what you saved stays as it is.")
             }
+
+            UsageSections()
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Claude")
         .navigationBarTitleDisplayMode(.inline)
+        .usageRefresh()
     }
 }
 
 struct UsageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    var inSheet = true
 
     var body: some View {
-        if inSheet {
-            NavigationStack {
-                content
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            }
-            .presentationDetents([.medium, .large])
-        } else {
-            content
+        NavigationStack {
+            List { UsageSections() }
+                .listStyle(.insetGrouped)
+                .navigationTitle("AI Usage")
+                .navigationBarTitleDisplayMode(.inline)
+                .usageRefresh()
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        .presentationDetents([.medium, .large])
     }
+}
 
-    private var content: some View {
+struct UsageSections: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
         @Bindable var m = model
         let cal = Calendar.current
         let now = Date()
@@ -170,50 +173,34 @@ struct UsageView: View {
         let dollars = model.paysInDollars
         let f = model.usageFraction
         let week = ledger.daily(lastDays: 7, now: now, calendar: cal)
-        return List {
-            ProviderSection()
+        ProviderSection()
 
-            Section {
-                HStack(spacing: 18) {
-                    ZStack {
-                        Circle().stroke(Color(.tertiarySystemFill), lineWidth: 8)
-                        Circle().trim(from: 0, to: min(1, max(0.001, f)))
-                            .stroke(Theme.meter(f), style: StrokeStyle(lineWidth: 8, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                        Text("\(Int((f * 100).rounded()))%").font(.subheadline.weight(.semibold).monospacedDigit())
-                    }
-                    .frame(width: 64, height: 64)
-                    VStack(alignment: .leading, spacing: 2) {
-                        BigValue(value: dollars ? dollarsLabel(model.dollarsToday) : tokensLabel(today.counted),
-                                 unit: dollars ? "spent today" : "output tokens today")
-                        Text(dollars ? "of a \(dollarsLabel(HackClubAI.dailyDollars)) daily limit" : "of a \(tokensLabel(ledger.dailyBudget)) daily budget")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
+        Section {
+            HStack(spacing: 18) {
+                ZStack {
+                    Circle().stroke(Color(.tertiarySystemFill), lineWidth: 8)
+                    Circle().trim(from: 0, to: min(1, max(0.001, f)))
+                        .stroke(Theme.meter(f), style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Text("\(Int((f * 100).rounded()))%").font(.subheadline.weight(.semibold).monospacedDigit())
                 }
-                .padding(.vertical, 6)
-                if dollars {
-                    Chart {
-                        ForEach(ledger.dailyDollars(lastDays: 7, now: now, calendar: cal), id: \.day) { d in
-                            BarMark(x: .value("Day", d.day, unit: .day), y: .value("Dollars", d.dollars))
-                                .foregroundStyle(Theme.meter(d.dollars / HackClubAI.dailyDollars).gradient)
-                                .cornerRadius(3)
-                        }
-                        RuleMark(y: .value("Limit", HackClubAI.dailyDollars))
-                            .foregroundStyle(.secondary)
-                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    }
-                    .chartXAxis { AxisMarks(values: .stride(by: .day)) { _ in AxisValueLabel(format: .dateTime.weekday(.narrow)) } }
-                    .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) }
-                    .frame(height: 120)
-                    .padding(.vertical, 4)
-                } else {
+                .frame(width: 64, height: 64)
+                VStack(alignment: .leading, spacing: 2) {
+                    BigValue(value: dollars ? dollarsLabel(model.dollarsToday) : tokensLabel(today.counted),
+                             unit: dollars ? "spent today" : "output tokens today")
+                    Text(dollars ? "of a \(dollarsLabel(HackClubAI.dailyDollars)) daily limit" : "of a \(tokensLabel(ledger.dailyBudget)) daily budget")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 6)
+            if dollars {
                 Chart {
-                    ForEach(week, id: \.day) { d in
-                        BarMark(x: .value("Day", d.day, unit: .day), y: .value("Tokens", d.tokens))
-                            .foregroundStyle(Theme.meter(Double(d.tokens) / Double(max(1, ledger.dailyBudget))).gradient)
+                    ForEach(ledger.dailyDollars(lastDays: 7, now: now, calendar: cal), id: \.day) { d in
+                        BarMark(x: .value("Day", d.day, unit: .day), y: .value("Dollars", d.dollars))
+                            .foregroundStyle(Theme.meter(d.dollars / HackClubAI.dailyDollars).gradient)
                             .cornerRadius(3)
                     }
-                    RuleMark(y: .value("Budget", ledger.dailyBudget))
+                    RuleMark(y: .value("Limit", HackClubAI.dailyDollars))
                         .foregroundStyle(.secondary)
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 }
@@ -221,131 +208,155 @@ struct UsageView: View {
                 .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) }
                 .frame(height: 120)
                 .padding(.vertical, 4)
+            } else {
+            Chart {
+                ForEach(week, id: \.day) { d in
+                    BarMark(x: .value("Day", d.day, unit: .day), y: .value("Tokens", d.tokens))
+                        .foregroundStyle(Theme.meter(Double(d.tokens) / Double(max(1, ledger.dailyBudget))).gradient)
+                        .cornerRadius(3)
                 }
-            } footer: {
-                if dollars {
-                    Text("What Hack Club AI charges for each request, from its prices and the tokens used. Last 7 days: "
-                         + "\(dollarsLabel(ledger.dailyDollars(lastDays: 7, now: now, calendar: cal).reduce(0) { $0 + $1.dollars })).")
-                } else {
-                    Text("Counts the tokens Claude writes, including its hidden thinking. Last 7 days: "
-                         + "\(tokensLabel(ledger.total(lastDays: 7, now: now, calendar: cal).counted)).")
-                }
+                RuleMark(y: .value("Budget", ledger.dailyBudget))
+                    .foregroundStyle(.secondary)
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
             }
-
-            Section {
-                if dollars {
-                    let parts = ledger.dollarsByFeature(on: now, calendar: cal)
-                    if parts.isEmpty { Text("No AI used yet today.").foregroundStyle(.secondary) }
-                    ForEach(parts, id: \.feature) { p in
-                        LabeledContent {
-                            Text("\(dollarsLabel(p.dollars)) · \(p.requests)×").monospacedDigit()
-                        } label: {
-                            SettingsLabel(title: p.feature.title, symbol: Theme.symbol(for: p.feature), color: Theme.color(for: p.feature))
-                        }
-                    }
-                } else {
-                    let parts = ledger.byFeature(on: now, calendar: cal)
-                    if parts.isEmpty { Text("No AI used yet today.").foregroundStyle(.secondary) }
-                    ForEach(parts, id: \.feature) { p in
-                        LabeledContent {
-                            Text("\(tokensLabel(p.tokens)) · \(p.requests)×").monospacedDigit()
-                        } label: {
-                            SettingsLabel(title: p.feature.title, symbol: Theme.symbol(for: p.feature), color: Theme.color(for: p.feature))
-                        }
-                    }
-                }
-            } header: { Text("Today") }
-
+            .chartXAxis { AxisMarks(values: .stride(by: .day)) { _ in AxisValueLabel(format: .dateTime.weekday(.narrow)) } }
+            .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) }
+            .frame(height: 120)
+            .padding(.vertical, 4)
+            }
+        } footer: {
             if dollars {
-                Section {
-                    LabeledContent("Daily limit", value: dollarsLabel(HackClubAI.dailyDollars))
-                } header: { Text("Budget") } footer: {
-                    Text("Once today's \(dollarsLabel(HackClubAI.dailyDollars)) is spent, everything that uses AI, the box included, waits until tomorrow.")
+                Text("What Hack Club AI charges for each request, from its prices and the tokens used. Last 7 days: "
+                     + "\(dollarsLabel(ledger.dailyDollars(lastDays: 7, now: now, calendar: cal).reduce(0) { $0 + $1.dollars })).")
+            } else {
+                Text("Counts the tokens Claude writes, including its hidden thinking. Last 7 days: "
+                     + "\(tokensLabel(ledger.total(lastDays: 7, now: now, calendar: cal).counted)).")
+            }
+        }
+
+        Section {
+            if dollars {
+                let parts = ledger.dollarsByFeature(on: now, calendar: cal)
+                if parts.isEmpty { Text("No AI used yet today.").foregroundStyle(.secondary) }
+                ForEach(parts, id: \.feature) { p in
+                    LabeledContent {
+                        Text("\(dollarsLabel(p.dollars)) · \(p.requests)×").monospacedDigit()
+                    } label: {
+                        SettingsLabel(title: p.feature.title, symbol: Theme.symbol(for: p.feature), color: Theme.color(for: p.feature))
+                    }
                 }
             } else {
-                Section {
-                    Stepper(value: $m.state.usage.dailyBudget, in: 1_000...100_000, step: 1_000) {
-                        LabeledContent("Daily budget", value: tokensLabel(model.state.usage.dailyBudget))
-                    }
-                    Toggle("Pause background AI over budget", isOn: $m.state.usage.pauseBackgroundOverBudget)
-                } header: { Text("Budget") } footer: {
-                    Text("The box always works. Project steps and the weekly note wait until tomorrow once the budget is spent.")
-                }
-
-                SubscriptionSection()
-            }
-
-            if !dollars {
-            Section {
-                if let u = model.serverUsage {
-                    LabeledContent("Today (server day, UTC)", value: "\(tokensLabel(u.todayTokens)) · \(u.todayRequests)×")
-                    LabeledContent("Last 7 days", value: tokensLabel(u.weekTokens))
-                    if let d = u.key?.daily, let r = u.key?.rpm {
-                        LabeledContent("Key limits", value: "\(r)/min · \(d)/day")
-                    }
-                    if let t = u.key?.tokens_daily, t > 0 {
-                        LabeledContent("Token limit", value: "\(tokensLabel(u.key?.tokens_today ?? 0)) of \(tokensLabel(t)) today")
-                    }
-                    if let t = u.key?.tokens_weekly, t > 0 {
-                        LabeledContent("Weekly token limit", value: "\(tokensLabel(u.key?.tokens_week ?? 0)) of \(tokensLabel(t))")
-                    }
-                } else {
-                    Text(ClaudeClient.shared.isConfigured ? "Loading…" : "Connect Claude to see the server's count.")
-                        .foregroundStyle(.secondary)
-                }
-            } header: { Text("Server") } footer: {
-                Text("Output tokens claude-server counted for this key. Cached answers count there but use no subscription tokens.")
-            }
-            }
-
-            let recent = Array(ledger.records.suffix(8).reversed())
-            Section {
-                ForEach(recent, id: \.at) { r in
-                    NavigationLink {
-                        if let c = model.call(r.callId) { AICallDetailView(call: c) }
-                        else { ContentUnavailableView("Not kept", systemImage: "doc.text.magnifyingglass",
-                                                      description: Text("This request is older than the saved log, or from before it existed.")) }
+                let parts = ledger.byFeature(on: now, calendar: cal)
+                if parts.isEmpty { Text("No AI used yet today.").foregroundStyle(.secondary) }
+                ForEach(parts, id: \.feature) { p in
+                    LabeledContent {
+                        Text("\(tokensLabel(p.tokens)) · \(p.requests)×").monospacedDigit()
                     } label: {
-                        HStack(spacing: 12) {
-                            IconTile(symbol: Theme.symbol(for: r.feature), color: Theme.color(for: r.feature), size: 24)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(r.feature.title).font(.subheadline)
-                                Text("\(r.at.relativeDay.capitalized), \(r.at.hm) · \(r.model)").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 1) {
-                                if let cost = HackClubAI.dollars(model: r.model, tokens: r.tokens) {
-                                    Text(dollarsLabel(cost)).font(.subheadline.monospacedDigit())
-                                    Text("\(tokensLabel(r.tokens.counted)) out").font(.caption2).foregroundStyle(.secondary)
-                                } else {
-                                    Text(tokensLabel(r.tokens.counted)).font(.subheadline.monospacedDigit())
-                                    Text("out").font(.caption2).foregroundStyle(.secondary)
-                                }
+                        SettingsLabel(title: p.feature.title, symbol: Theme.symbol(for: p.feature), color: Theme.color(for: p.feature))
+                    }
+                }
+            }
+        } header: { Text("Today") }
+
+        if dollars {
+            Section {
+                LabeledContent("Daily limit", value: dollarsLabel(HackClubAI.dailyDollars))
+            } header: { Text("Budget") } footer: {
+                Text("Once today's \(dollarsLabel(HackClubAI.dailyDollars)) is spent, everything that uses AI, the box included, waits until tomorrow.")
+            }
+        } else {
+            Section {
+                Stepper(value: $m.state.usage.dailyBudget, in: 1_000...100_000, step: 1_000) {
+                    LabeledContent("Daily budget", value: tokensLabel(model.state.usage.dailyBudget))
+                }
+                Toggle("Pause background AI over budget", isOn: $m.state.usage.pauseBackgroundOverBudget)
+            } header: { Text("Budget") } footer: {
+                Text("The box always works. Project steps and the weekly note wait until tomorrow once the budget is spent.")
+            }
+
+            SubscriptionSection()
+        }
+
+        if !dollars {
+        Section {
+            if let u = model.serverUsage {
+                LabeledContent("Today (server day, UTC)", value: "\(tokensLabel(u.todayTokens)) · \(u.todayRequests)×")
+                LabeledContent("Last 7 days", value: tokensLabel(u.weekTokens))
+                if let d = u.key?.daily, let r = u.key?.rpm {
+                    LabeledContent("Key limits", value: "\(r)/min · \(d)/day")
+                }
+                if let t = u.key?.tokens_daily, t > 0 {
+                    LabeledContent("Token limit", value: "\(tokensLabel(u.key?.tokens_today ?? 0)) of \(tokensLabel(t)) today")
+                }
+                if let t = u.key?.tokens_weekly, t > 0 {
+                    LabeledContent("Weekly token limit", value: "\(tokensLabel(u.key?.tokens_week ?? 0)) of \(tokensLabel(t))")
+                }
+            } else {
+                Text(ClaudeClient.shared.isConfigured ? "Loading…" : "Connect Claude to see the server's count.")
+                    .foregroundStyle(.secondary)
+            }
+        } header: { Text("Server Usage") } footer: {
+            Text("Output tokens claude-server counted for this key. Cached answers count there but use no subscription tokens.")
+        }
+        }
+
+        let recent = Array(ledger.records.suffix(8).reversed())
+        Section {
+            ForEach(recent, id: \.at) { r in
+                NavigationLink {
+                    if let c = model.call(r.callId) { AICallDetailView(call: c) }
+                    else { ContentUnavailableView("Not kept", systemImage: "doc.text.magnifyingglass",
+                                                  description: Text("This request is older than the saved log, or from before it existed.")) }
+                } label: {
+                    HStack(spacing: 12) {
+                        IconTile(symbol: Theme.symbol(for: r.feature), color: Theme.color(for: r.feature), size: 24)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(r.feature.title).font(.subheadline)
+                            Text("\(r.at.relativeDay.capitalized), \(r.at.hm) · \(r.model)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 1) {
+                            if let cost = HackClubAI.dollars(model: r.model, tokens: r.tokens) {
+                                Text(dollarsLabel(cost)).font(.subheadline.monospacedDigit())
+                                Text("\(tokensLabel(r.tokens.counted)) out").font(.caption2).foregroundStyle(.secondary)
+                            } else {
+                                Text(tokensLabel(r.tokens.counted)).font(.subheadline.monospacedDigit())
+                                Text("out").font(.caption2).foregroundStyle(.secondary)
                             }
                         }
                     }
                 }
-                NavigationLink {
-                    AICallListView()
-                } label: {
-                }
-            } header: { Text("Recent Requests") } footer: {
-                Text("Tap one to see the exact prompt that was sent and the reply that came back, failed ones included.")
             }
-        }
-        .listStyle(.insetGrouped)
-        .navigationTitle("AI Usage")
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await model.refreshServerUsage() }
-        .task {
-            while !Task.isCancelled {
-                await model.refreshSubscription()
-                try? await Task.sleep(nanoseconds: 60_000_000_000)
+            NavigationLink {
+                AICallListView()
+            } label: {
+                Text("All Requests")
             }
+        } header: { Text("Recent Requests") } footer: {
+            Text("Tap one to see the exact prompt that was sent and the reply that came back, failed ones included.")
         }
-        .onChange(of: model.state.usage.dailyBudget) { _, _ in model.save() }
-        .onChange(of: model.state.usage.pauseBackgroundOverBudget) { _, _ in model.save() }
     }
+}
+
+private struct UsageRefresh: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content
+            .task { await model.refreshServerUsage() }
+            .task {
+                while !Task.isCancelled {
+                    await model.refreshSubscription()
+                    try? await Task.sleep(nanoseconds: 60_000_000_000)
+                }
+            }
+            .onChange(of: model.state.usage.dailyBudget) { _, _ in model.save() }
+            .onChange(of: model.state.usage.pauseBackgroundOverBudget) { _, _ in model.save() }
+    }
+}
+
+extension View {
+    func usageRefresh() -> some View { modifier(UsageRefresh()) }
 }
 
 /// v1.7.4: where Claude runs. Hack Club AI uses the same model, and its budget is dollars, not tokens.
@@ -562,7 +573,6 @@ struct ScreenTimeSettings: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Screen Time")
-        .onChange(of: model.state.prefs) { _, _ in model.replan() }
     }
 
     private func heard(_ k: AppKind, _ log: ScrollLog) -> String {
@@ -728,6 +738,7 @@ struct ConnectionSettings: View {
                     var answered = !on
                     if on { do { try await HealthService.shared.requestAuthorization(); answered = true } catch {} }
                     m.state.integrations.health = on && answered
+                    model.observeSleepIfOn()
                     await model.refresh(full: false, force: true)
                 }
                 toggle("Read Calendar", "calendar", .red, model.state.integrations.calendarImport) { on in
@@ -1120,14 +1131,12 @@ struct InstallSettings: View {
             if let e = model.signatureExpiry {
                 Section { LabeledContent("Works Until", value: e.formatted(date: .abbreviated, time: .shortened)) }
             }
-            do {
             Section {
                 Text("Free signing lasts 7 days. SideStore re-signs it on your phone over Wi-Fi: open SideStore, connect LocalDevVPN, tap Refresh All.")
                 Text("To make it automatic, add a daily Shortcuts automation with SideStore's “Refresh All Apps” action.")
                     .foregroundStyle(.secondary)
             }
             .font(.subheadline)
-            }
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Keeping It Installed")

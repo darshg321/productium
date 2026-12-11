@@ -13,6 +13,7 @@ extension AppModel {
                 finishRefinement(parent.id) { $0.failed = true }
                 continue
             }
+            let asked = TaskRefinements.numbered(parent, items: state.items).map(\.id)
             let user = TaskRefinements.prompt(parent, items: state.items, history: state.taskHistory, calendar: cal)
             do {
                 let reply = try await ClaudeClient.shared.structured(feature: .refine, system: TaskRefinements.system, user: user,
@@ -20,7 +21,7 @@ extension AppModel {
                                                                      maxTokens: 1500)
                 guard let current = state.items.first(where: { $0.id == parent.id }), current.isOpen,
                       var r = current.refinement, r.isPending else { continue }
-                TaskRefinements.read(reply, into: &r, parent: current, items: state.items, now: Date())
+                TaskRefinements.read(reply, into: &r, asked: asked, items: state.items, now: Date())
                 finishRefinement(parent.id) { $0 = r }
                 log(.ai, "refined", ["task": Ref.task(parent.id), "changes": "\(r.changes?.count ?? 0)", "added": "\(r.newSteps?.count ?? 0)"])
             } catch {

@@ -14,7 +14,6 @@ public struct Routine: Codable, Identifiable, Hashable, Sendable {
     public var category: TimeCategory
     public var defaultMinutes: Int
     public var samples: [Int]
-    public var stated: Int?
     public var enabled: Bool
 
     public static let maxSamples = 15
@@ -33,27 +32,14 @@ public struct Routine: Codable, Identifiable, Hashable, Sendable {
 
     public static let samplesToTrust = 3
 
-    /// What you said is the prior until three real samples exist; then the median takes over.
-    public var minutes: Int {
-        if samples.count >= Self.samplesToTrust { return samples.median ?? defaultMinutes }
-        return stated ?? samples.median ?? defaultMinutes
-    }
+    public var minutes: Int { samples.median ?? defaultMinutes }
 
     public var confidence: BeliefConfidence {
-        if let s = stated {
-            guard samples.count >= Self.samplesToTrust, let m = samples.median else { return .stated }
-            return Double(abs(s - m)) <= max(Double(s) * 0.15, 10) ? .confirmed : .learned
-        }
         switch samples.count {
         case 0: return .assumed
         case 1, 2: return .learning
         default: return .learned
         }
-    }
-
-    public var disagreement: String? {
-        guard let s = stated, samples.count >= Self.samplesToTrust, confidence == .learned, let m = samples.median else { return nil }
-        return "You said \(s) min, it's been \(m) min lately"
     }
 
     public var safeMinutes: Int {

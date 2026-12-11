@@ -100,7 +100,8 @@ class Board:
     HISTORY_DAYS = 14
 
     def __init__(self, path: Path):
-        self._lock = threading.Lock()
+        # The app runs these in worker threads (`asyncio.to_thread`): one connection, one lock.
+        self._lock = threading.RLock()
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("""CREATE TABLE IF NOT EXISTS members (
@@ -139,17 +140,25 @@ class Board:
             row = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
         return row[0] if row else None
 
-    def count(self, group: str) -> int:
-        with self._lock:
-            return self._db.execute("SELECT COUNT(*) FROM members WHERE grp=? AND expires >= ?",
-                                    (group, time.time())).fetchone()[0]
-
-    def put(self, group: str, member: str, key_hash: str, post: dict) -> None:
+    def put(self, group: str, member: str, key_hash: str, post: dict) -> int:
+        """Your row: the first write claims it with your key. The check and the write are one transaction."""
         row = {**post, "at": int(time.time() * 1000)}
-        with self._lock:
+        with self._lock, self._db:
+            self._prune()
+            owner = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
+            if owner and owner[0] != key_hash:
+                return 403
+            if not owner and self._db.execute("SELECT COUNT(*) FROM members WHERE grp=?", (group,)).fetchone()[0] >= self.MAX_MEMBERS:
+                return 409
             self._db.execute("INSERT OR REPLACE INTO members VALUES (?,?,?,?,?)",
                              (group, member, key_hash, json.dumps(row), time.time() + self.TTL))
-            self._db.commit()
+        return 200
+
+    def is_member(self, group: str, member: str, key_hash: str) -> bool:
+        with self._lock, self._db:
+            self._prune()
+            row = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
+        return bool(row) and row[0] == key_hash
 
     def activity_members(self, group: str, at: int | None = None) -> list[dict]:
         """Each member's live day, or with `at` (epoch seconds) the day of theirs that contains it."""
@@ -226,10 +235,13 @@ class Board:
                               post["dayEnd"] + self.HISTORY_DAYS * 86400))
         return 200
 
-    def delete(self, group: str, member: str) -> None:
-        with self._lock:
+    def delete(self, group: str, member: str, key_hash: str) -> int:
+        with self._lock, self._db:
+            owner = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
+            if owner and owner[0] != key_hash:
+                return 403
             self._db.execute("DELETE FROM members WHERE grp=? AND member=?", (group, member))
             self._db.execute("DELETE FROM group_activity WHERE grp=? AND member=?", (group, member))
             self._db.execute("DELETE FROM group_activity_days WHERE grp=? AND member=?", (group, member))
             self._db.execute("DELETE FROM group_picks WHERE grp=? AND (member=? OR by_member=?)", (group, member, member))
-            self._db.commit()
+        return 200

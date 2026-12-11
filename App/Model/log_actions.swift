@@ -143,8 +143,9 @@ extension AppModel {
     var goalsAll: [Goal] { Goals.all(state.goals) }
 
     func progress(_ g: Goal, at day: Date? = nil) -> GoalProgress {
-        Goals.progress(g, entries: state.entries, tree: state.categories, items: state.items, now: Date(), book: state.dayRules,
-                       calendar: cal, at: day)
+        let r = Goals.range(g.period, now: day ?? Date(), calendar: cal)
+        return Goals.progress(g, entries: state.entries, tree: state.categories, items: state.items, now: Date(), book: state.dayRules,
+                              homeArrivals: state.homeArrivals(in: r), calendar: cal, at: day)
     }
 
     var suggestedGoals: [Goal] {
@@ -171,7 +172,8 @@ extension AppModel {
             let p = progress(g)
             if p.met {
                 let n = g.period == .day ? Goals.daysMet(g, days: days, entries: state.entries, tree: state.categories, items: state.items,
-                                                        now: now, book: state.dayRules, calendar: cal) : nil
+                                                        now: now, book: state.dayRules,
+                                                        homeArrivals: state.homeArrivals(in: month ?? Days.dayInterval(now, cal)), calendar: cal) : nil
                 celebrate(.goalClosed(title: g.title, weekly: g.period == .week, daysThisMonth: n))
             }
         }
@@ -192,28 +194,8 @@ extension AppModel {
     /// A day the log can say something about. Health and Screen Time from before it still count; the log doesn't.
     func isTracked(_ day: Date) -> Bool { cal.startOfDay(for: day) >= trackingStart }
 
-    /// The day's score, or nil for a day before you used Productium.
-    func trackedScore(_ day: Date) -> DayScore? { isTracked(day) ? dayScore(day) : nil }
-
     func dayScore(_ day: Date) -> DayScore {
         DayScore.make(day, state: state, now: Date(), calendar: cal)
-    }
-
-    /// Today's score against the median of your similar days (the last 4 same weekdays): (score, usual, label, top differences).
-    func scoreVsUsual(_ now: Date) -> (Int, Int, String, [String])? {
-        let today = cal.startOfDay(for: now)
-        let weekday = cal.component(.weekday, from: today)
-        let same = (1...28).compactMap { cal.date(byAdding: .day, value: -$0, to: today) }
-            .filter { cal.component(.weekday, from: $0) == weekday && isTracked($0) }.prefix(4)
-        let scores = same.map { dayScore($0).score }.sorted()
-        guard scores.count >= 3 else { return nil }
-        let usual = scores[scores.count / 2]
-        let minutes = { (d: Date) in
-            DayCompare.minutes(d, entries: self.state.entries, tree: self.state.categories, now: Date(), book: self.state.dayRules, calendar: self.cal)
-        }
-        let diffs = DayCompare.changes(today: minutes(today), usual: same.map(minutes), tree: state.categories)
-            .map { "\($0.name) \($0.minutes >= 0 ? "+" : "−")\(minutesLabel(abs($0.minutes)))" }
-        return (dayScore(today).score, usual, "usual \(DateFormatter.local("EEEE", cal).string(from: today))", diffs)
     }
 
     func addFeedback(_ text: String) {
@@ -235,33 +217,6 @@ extension AppModel {
     func deleteFeedback(_ id: UUID) {
         state.feedback.removeAll { $0.id == id }
         save()
-    }
-
-    /// How much of `day` (awake) has something in it already.
-    func plannedShare(_ day: Date) -> PlannedShare {
-        PlannedShare.make(day, entries: state.entries, tree: state.categories, now: Date(), book: state.dayRules, calendar: cal)
-    }
-
-    /// The last 7 days, for Review → Your Week.
-    func weekRecap() async -> WeekRecap? {
-        let snapshot = state, cal = cal, now = Date(), first = trackingStart
-        let key = memoKey(snapshot, minute: Int(now.timeIntervalSince1970 / 60))
-        if let cache = recapCache, cache.key == key, cache.moods == snapshot.moods, cache.first == first { return cache.value }
-        let value = await Task.detached(priority: .userInitiated) {
-            let today = cal.startOfDay(for: now)
-            func days(_ offsets: [Int]) -> [Date] {
-                offsets.compactMap { cal.date(byAdding: .day, value: -$0, to: today) }.filter { $0 >= first }
-            }
-            func score(_ day: Date) -> DayScore {
-                DayScore.make(day, state: snapshot, now: now, calendar: cal)
-            }
-            let week = days(Array((0..<7).reversed()))
-            return WeekRecap.make(days: week, scores: week.map(score), before: days(Array(7..<35)).map(score),
-                                  entries: snapshot.entries, tree: snapshot.categories, moods: snapshot.moods,
-                                  now: now, book: snapshot.dayRules, taper: snapshot.taper, calendar: cal)
-        }.value
-        recapCache = (key, snapshot.moods, first, value)
-        return value
     }
 }
 

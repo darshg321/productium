@@ -29,9 +29,9 @@ final class MotionTests: XCTestCase {
         let walk = spans.first { $0.kind == .walking }!
         XCTAssertEqual(walk.start, Fx.mon(8, 2))
         XCTAssertEqual(walk.end, Fx.mon(8, 16), "records of the same kind merge")
-        let markers = [CheckIn(at: Fx.mon(15), phrase: "left school", activity: "from_school", category: .commute, phase: .start),
-                       CheckIn(at: Fx.mon(15, 30), phrase: "home", activity: "from_school", category: .commute, phase: .end)]
-        let segs = TimelineBuilder.segments(DayInputs(day: Fx.mon(12), entries: Fx.log(markers), routines: Routine.defaults,
+        let home = Entry(title: "Home from school", start: Fx.mon(15), end: Fx.mon(15, 30), category: CategoryTree.travel,
+                         topics: ["from_school"], source: .you, createdAt: Fx.mon(15, 30))
+        let segs = TimelineBuilder.segments(DayInputs(day: Fx.mon(12), entries: Fx.schoolEntries + [home], routines: Routine.defaults,
                                                       health: nil, screen: nil, prefs: Preferences(), motion: spans),
                                             calendar: cal, now: Fx.mon(18))
         XCTAssertEqual(segs.first { $0.label == "Walk" }?.start, Fx.mon(8, 2))
@@ -42,7 +42,6 @@ final class MotionTests: XCTestCase {
         XCTAssertFalse(segs.contains { $0.label == "To school" && $0.inferred && $0.start < Fx.mon(8, 16) && $0.end > Fx.mon(8, 2) },
                        "the walk beats the assumed routine")
 
-        XCTAssertEqual(MotionTimeline.summary(spans, on: Fx.mon(0), calendar: cal), "walk 14 min 08:02, in a vehicle 22 min 15:05")
     }
 
     func testOvernightStillnessIsFound() {

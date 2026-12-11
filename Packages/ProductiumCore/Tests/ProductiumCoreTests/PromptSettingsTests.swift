@@ -28,14 +28,14 @@ final class PromptSettingsTests: XCTestCase {
         XCTAssertTrue(p.rings(.bedtime, alarmsAllowed: true))
         XCTAssertFalse(p.rings(.bedtime, alarmsAllowed: false))
         XCTAssertFalse(p.notifies(.untracked))
-        XCTAssertFalse(p.notifies(.untracked, liveActivity: false), "v1.8: Today shows it, not a push")
+        XCTAssertFalse(p.notifies(.untracked), "v1.8: Today shows it, not a push")
     }
 
     func testPlannersReadIt() {
         let essay = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(23, plusDays: 1), estimateMinutes: 120)
         let plan = Planner.plan(Fx.input(now: Fx.mon(12), items: [essay]))
         func input(_ p: PromptSettings, alarms: Bool = true) -> NudgeInput {
-            NudgeInput(now: Fx.mon(12), calendar: cal, plan: plan, items: [essay], settings: NudgeSettings(), prompts: p, alarmsAllowed: alarms)
+            Fx.nudgeInput(now: Fx.mon(12), calendar: cal, plan: plan, items: [essay], settings: NudgeSettings(), prompts: p, alarmsAllowed: alarms)
         }
         let defaults = NudgePlanner.plan(input(PromptSettings()))
         XCTAssertFalse(defaults.contains { [.deadline, .start, .leadUp, .followUp, .checkIn, .windDown].contains($0.kind) }, "\(defaults)")

@@ -9,7 +9,7 @@ public enum PlanHistory {
         let today = cal.startOfDay(for: now)
         let byDay = Dictionary(grouping: previous.blocks.filter(\.isStudy)) { cal.startOfDay(for: $0.start) }
         for (day, blocks) in byDay where day < today {
-            history[CapacityLearner.dayKey(day, cal)] = blocks.sorted { $0.start < $1.start }
+            history[DayKeys.key(day, cal)] = blocks.sorted { $0.start < $1.start }
         }
         if history.count > keepDays {
             for key in history.keys.sorted().dropLast(keepDays) { history.removeValue(forKey: key) }
@@ -20,7 +20,7 @@ public enum PlanHistory {
     /// compare with once the plan has moved on. Only nights that have ended are kept.
     public static func recordBedtimes(plan: Plan, into bed: inout [String: Date], now: Date, calendar cal: Calendar) {
         for b in plan.blocks where b.kind == .sleep && b.end <= now {
-            bed[CapacityLearner.dayKey(cal.startOfDay(for: b.end), cal)] = b.start
+            bed[DayKeys.key(cal.startOfDay(for: b.end), cal)] = b.start
         }
         if bed.count > keepDays {
             for key in bed.keys.sorted().dropLast(keepDays) { bed.removeValue(forKey: key) }
@@ -29,7 +29,7 @@ public enum PlanHistory {
 
     /// Past days read the snapshot; today and later read the live plan.
     public static func plannedMinutes(on day: Date, history: [String: [PlannedBlock]], plan: Plan, calendar cal: Calendar) -> Int {
-        if let h = history[CapacityLearner.dayKey(day, cal)] { return h.reduce(0) { $0 + $1.minutes } }
+        if let h = history[DayKeys.key(day, cal)] { return h.reduce(0) { $0 + $1.minutes } }
         return plan.blocks(on: day, calendar: cal).filter(\.isStudy).reduce(0) { $0 + $1.minutes }
     }
 }

@@ -81,4 +81,43 @@ final class PlaceBookTests: XCTestCase {
         t.prune(now: Fx.mon(9, plusDays: 181))
         XCTAssertTrue(t.points.isEmpty && t.visits.isEmpty)
     }
+
+    func testAnInvalidFixDoesntSplitAStay() {
+        var t = LocationTrace()
+        for m in stride(from: 0, through: 40, by: 10) {
+            t.points.append(TracePoint(at: Fx.mon(15, m), latitude: 43.7, longitude: -79.4, accuracy: m == 20 ? -1 : 20))
+        }
+        t.points[2] = TracePoint(at: Fx.mon(15, 20), latitude: 44.9, longitude: -79.4, accuracy: -1)
+        XCTAssertEqual(t.stays(since: Fx.mon(0)).count, 1)
+    }
+}
+
+final class NeighborhoodTests: XCTestCase {
+    func testDoingBFirstOnlyChangesBsSessions() {
+        let a = WorkItem(title: "A", kind: .essay, due: Fx.mon(23, plusDays: 4), estimateMinutes: 240)
+        let b = WorkItem(title: "B", kind: .assignment, due: Fx.mon(23, plusDays: 3), estimateMinutes: 120)
+        let before = Planner.plan(Fx.input(now: Fx.mon(15, 30), items: [a, b]))
+        var input = Fx.input(now: Fx.mon(17), items: [a, b])
+        input.entries.append(Entry(title: "B", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.studying,
+                                   taskId: b.id, source: .you, createdAt: Fx.mon(17)))
+        input.previous = before.blocks.filter { $0.isStudy && $0.start >= input.now }
+        let after = Planner.plan(input)
+        func starts(_ p: Plan, _ id: UUID) -> [Date] { p.study(for: id).filter { $0.start >= input.now }.map(\.start) }
+        XCTAssertEqual(starts(after, a.id), starts(before, a.id))
+        XCTAssertEqual(after.minutes(for: b.id), 60)
+        XCTAssertTrue(Set(starts(after, b.id)).isSubset(of: starts(before, b.id)))
+        XCTAssertFalse(starts(after, b.id).contains(starts(before, b.id).min()!), "the nearest B session is the one freed")
+        XCTAssertLessThan(PlanChange.moved(from: before, to: after, now: input.now),
+                          PlanChange.moved(from: before, to: Planner.plan({ var i = input; i.previous = []; return i }()), now: input.now))
+    }
+
+    func testANewUrgentTaskIsntCrowdedOutByTheOldPlan() {
+        let a = WorkItem(title: "A", kind: .essay, due: Fx.mon(23, plusDays: 4), estimateMinutes: 600)
+        let before = Planner.plan(Fx.input(now: Fx.mon(15, 30), items: [a]))
+        let urgent = WorkItem(title: "Urgent", kind: .assignment, due: Fx.mon(22), estimateMinutes: 120, importance: 5)
+        var input = Fx.input(now: Fx.mon(15, 30), items: [a, urgent])
+        input.previous = before.blocks.filter(\.isStudy)
+        let fresh = Planner.plan({ var i = input; i.previous = []; return i }())
+        XCTAssertLessThanOrEqual(Planner.squeeze(Planner.plan(input)), Planner.squeeze(fresh))
+    }
 }

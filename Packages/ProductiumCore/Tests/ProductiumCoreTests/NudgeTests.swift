@@ -25,7 +25,7 @@ final class NudgeTests: XCTestCase {
         let e = item ?? essay()
         let plan = samplePlan(essay: e.id)
         var s = NudgeSettings(); s.level = level
-        let input = NudgeInput(now: now, calendar: cal, plan: plan, items: [e], settings: s,
+        let input = Fx.nudgeInput(now: now, calendar: cal, plan: plan, items: [e], settings: s,
                                startedBlockId: started, answeredBlockIds: answered, liveActivity: liveActivity)
         return (plan, NudgePlanner.plan(input))
     }
@@ -93,7 +93,7 @@ final class NudgeTests: XCTestCase {
         XCTAssertEqual(n.map(\.at), n.map(\.at).sorted())
         var s = NudgeSettings(); s.level = .persistent
         let e = essay()
-        let few = NudgePlanner.plan(NudgeInput(now: Fx.mon(12), calendar: cal, plan: samplePlan(essay: e.id), items: [e],
+        let few = NudgePlanner.plan(Fx.nudgeInput(now: Fx.mon(12), calendar: cal, plan: samplePlan(essay: e.id), items: [e],
                                                settings: s, limit: 3))
         XCTAssertEqual(few.count, 3)
         XCTAssertEqual(Set(n.map(\.id)).count, n.count, "ids are unique")
@@ -103,7 +103,7 @@ final class NudgeTests: XCTestCase {
         let e = essay()
         let b = PlannedBlock(kind: .work, start: Fx.mon(18), end: Fx.mon(18, 40), title: "Essay", itemId: e.id)
         let plan = Plan(generatedAt: Fx.mon(12), blocks: [b], warnings: [], shortfalls: [:], sleepTradeoffMinutes: 0, loadFactor: 1)
-        let n = NudgePlanner.plan(NudgeInput(now: Fx.mon(12), calendar: cal, plan: plan, items: [e], settings: NudgeSettings()))
+        let n = NudgePlanner.plan(Fx.nudgeInput(now: Fx.mon(12), calendar: cal, plan: plan, items: [e], settings: NudgeSettings()))
         let at6 = n.filter { $0.at == Fx.mon(18) }
         XCTAssertEqual(at6.map(\.kind), [.start])
     }
@@ -111,10 +111,11 @@ final class NudgeTests: XCTestCase {
     func testAlarmsAreOptInAndSkipStartedBlocks() {
         let e = essay()
         let plan = samplePlan(essay: e.id)
-        XCTAssertTrue(NudgePlanner.alarms(NudgeInput(now: Fx.mon(12), calendar: cal, plan: plan, items: [e], settings: NudgeSettings())).isEmpty)
-        var s = NudgeSettings(); s.alarms = true
-        let a = NudgePlanner.alarms(NudgeInput(now: Fx.mon(12), calendar: cal, plan: plan, items: [e], settings: s,
-                                               startedBlockId: plan.blocks[0].id))
+        XCTAssertTrue(NudgePlanner.alarms(Fx.nudgeInput(now: Fx.mon(12), calendar: cal, plan: plan, items: [e], settings: NudgeSettings())).isEmpty)
+        var p = Fx.v12Prompts
+        for k in [PromptKind.bedtime, .leave, .missedStart] { p[k] = .alarm }
+        let a = NudgePlanner.alarms(Fx.nudgeInput(now: Fx.mon(12), calendar: cal, plan: plan, items: [e], settings: NudgeSettings(),
+                                               startedBlockId: plan.blocks[0].id, prompts: p))
         XCTAssertEqual(a.map(\.kind), [.missedStart, .bedtime, .leave])
         XCTAssertEqual(a.first?.at, Fx.mon(17), "10 minutes into the second block")
     }
@@ -135,7 +136,7 @@ final class NudgeTests: XCTestCase {
         XCTAssertEqual(p.nudges, NudgeSettings())
         let partial = try JSONDecoder().decode(NudgeSettings.self, from: Data(#"{"level": "persistent"}"#.utf8))
         XCTAssertEqual(partial.level, .persistent)
-        XCTAssertTrue(partial.deadlines)
+        XCTAssertTrue(partial.arrivingHome)
     }
 
     func testScrollLogCountsSessionsPerApp() {
@@ -242,7 +243,7 @@ final class TaskBoardTests: XCTestCase {
             WorkItem(title: "Essay draft", kind: .essay, subject: "English", due: Fx.mon(9, plusDays: 4)),
             project,
             WorkItem(title: "Science fair: build the model", kind: .project, due: Fx.mon(17, plusDays: 10),
-                     estimateMinutes: 120, completedMinutes: 30, parentId: project.id),
+                     estimateMinutes: 120, parentId: project.id),
             WorkItem(title: "Science fair: hypothesis", kind: .project, due: Fx.mon(17, plusDays: 3),
                      estimateMinutes: 60, isDone: true, doneAt: Fx.mon(10), parentId: project.id),
             WorkItem(title: "Old quiz", kind: .quiz, due: Fx.mon(9, plusDays: -2), isDone: true, doneAt: Fx.mon(9, plusDays: -2)),
@@ -278,9 +279,11 @@ final class TaskBoardTests: XCTestCase {
         let all = items()
         let project = all[4]
         let steps = all.filter { $0.parentId == project.id }
-        XCTAssertEqual(TaskBoard.minutesLeft(project, steps: steps, factor: 1), 90)
-        XCTAssertEqual(TaskBoard.minutesLeft(all[3], steps: [], factor: 1.5), 540)
-        let sum = TaskBoard.summary(items: all, plan: .empty, factor: { _ in 1 }, now: now, calendar: cal)
+        let logged = [Entry(title: "Build", start: Fx.mon(8), end: Fx.mon(8, 30), category: CategoryTree.studying, taskId: all[5].id,
+                            source: .you, createdAt: Fx.mon(8, 30))]
+        XCTAssertEqual(TaskBoard.minutesLeft(project, steps: steps, factor: 1, entries: logged, now: now), 90)
+        XCTAssertEqual(TaskBoard.minutesLeft(all[3], steps: [], factor: 1.5, entries: [], now: now), 540)
+        let sum = TaskBoard.summary(items: all, plan: .empty, factor: { _ in 1 }, now: now, calendar: cal, entries: logged)
         XCTAssertEqual(sum.open, 5)
         XCTAssertEqual(sum.pastDue, 1)
         XCTAssertEqual(sum.dueThisWeek, 3)
@@ -293,7 +296,7 @@ final class TaskBoardTests: XCTestCase {
         let b = PlannedBlock(kind: .work, start: Fx.mon(16), end: Fx.mon(16, 40), title: "Build", itemId: step.id)
         let plan = Plan(generatedAt: now, blocks: [b], warnings: [], shortfalls: [:], sleepTradeoffMinutes: 0, loadFactor: 1)
         XCTAssertEqual(TaskBoard.nextSession(for: project, steps: [step], plan: plan, now: now)?.id, b.id)
-        let sum = TaskBoard.summary(items: all, plan: plan, factor: { _ in 1 }, now: now, calendar: cal)
+        let sum = TaskBoard.summary(items: all, plan: plan, factor: { _ in 1 }, now: now, calendar: cal, entries: [])
         XCTAssertEqual(sum.minutesPlanned, 40)
     }
 
@@ -309,7 +312,7 @@ final class SensorNudgeTests: XCTestCase {
         let b = PlannedBlock(kind: .work, start: Fx.mon(17), end: Fx.mon(17, 45), title: "Essay", itemId: essay.id)
         var plan = Plan.empty
         plan.blocks = [a, PlannedBlock(kind: .breakTime, start: Fx.mon(16, 50), end: Fx.mon(17), title: "Break"), b]
-        let n = NudgePlanner.plan(NudgeInput(now: Fx.mon(17, 5), calendar: cal, plan: plan, items: [essay], settings: NudgeSettings(),
+        let n = NudgePlanner.plan(Fx.nudgeInput(now: Fx.mon(17, 5), calendar: cal, plan: plan, items: [essay], settings: NudgeSettings(),
                                              startedBlockId: b.id, answeredBlockIds: [b.id]))
         XCTAssertTrue(n.first { $0.kind == .sessionEnd }?.body.contains("stand up") ?? false)
     }
@@ -319,10 +322,10 @@ final class SensorNudgeTests: XCTestCase {
         plan.wakePlans = [WakePlan(day: Fx.mon(0, plusDays: 5), wake: Fx.mon(9, plusDays: 5), leaveBy: nil, firstCommitment: nil, reason: "free day"),
                           WakePlan(day: Fx.mon(0, plusDays: 1), wake: Fx.mon(7, plusDays: 1), leaveBy: Fx.mon(8, plusDays: 1),
                                    firstCommitment: Fx.mon(8, 30, plusDays: 1), reason: "school")]
-        let n = NudgePlanner.plan(NudgeInput(now: Fx.mon(20), calendar: cal, plan: plan, items: [], settings: NudgeSettings(),
+        let n = NudgePlanner.plan(Fx.nudgeInput(now: Fx.mon(20), calendar: cal, plan: plan, items: [], settings: NudgeSettings(),
                                              limit: 100)).filter { $0.kind == .daylight }
         XCTAssertEqual(n.count, 0, "inside the 24 h horizon neither day is a free day yet")
-        let later = NudgePlanner.plan(NudgeInput(now: Fx.mon(20, plusDays: 4), calendar: cal, plan: plan, items: [], settings: NudgeSettings()))
+        let later = NudgePlanner.plan(Fx.nudgeInput(now: Fx.mon(20, plusDays: 4), calendar: cal, plan: plan, items: [], settings: NudgeSettings()))
             .filter { $0.kind == .daylight }
         XCTAssertEqual(later.map(\.at), [Fx.mon(9, 45, plusDays: 5)])
     }
@@ -334,21 +337,19 @@ extension NudgeTests {
     func testReplyCopyHasTextField() {
         let e = essay()
         var s = NudgeSettings(); s.level = .persistent
-        let x = NudgeInput(now: Fx.mon(12), calendar: cal, plan: samplePlan(essay: e.id), items: [e], settings: s)
+        let x = Fx.nudgeInput(now: Fx.mon(12), calendar: cal, plan: samplePlan(essay: e.id), items: [e], settings: s)
         let prompts = TrackPrompts.plan(TrackPromptInput(now: Fx.mon(18), calendar: cal, entries: [], plan: samplePlan(essay: e.id),
                                                          buttons: ["Shower", "Gaming"]))
         let sleepEntry = Entry(title: "Sleep", start: Fx.mon(23, plusDays: -1), end: Fx.mon(7), category: CategoryTree.sleep, source: .sensor)
         let sleepQ = TrackPrompts.sleepQuestion(entries: [sleepEntry], now: Fx.mon(8), log: PromptLog(), calendar: cal)
-        let running = Entry(title: "Shower", start: Fx.mon(17), end: nil, category: "essentials.shower", source: .you)
         let all = NudgePlanner.plan(x) + prompts + [sleepQ].compactMap { $0 }
-            + TrackPrompts.running(running, tree: CategoryTree(), goalLine: nil, now: Fx.mon(17, 5))
         XCTAssertFalse(prompts.isEmpty)
         XCTAssertNotNil(sleepQ)
         for n in all where NotificationCategory.invitesReply(n.title + " " + n.body) {
             XCTAssertEqual(n.kind.category?.takesText, true, "\(n.kind): “\(n.body)” invites a reply without a text field")
         }
         for k in NudgeKind.allCases where k.category?.takesText == true {
-            XCTAssertTrue([.checkIn, .untracked, .sleepConfirm, .question, .running].contains(k))
+            XCTAssertTrue([.checkIn, .untracked, .sleepConfirm, .question].contains(k))
         }
     }
 
@@ -360,7 +361,7 @@ extension NudgeTests {
                               hint: "Self-test from memory")
         let dinner = PlannedBlock(id: Planner.stableUUID("c"), kind: .meal, start: Fx.mon(18), end: Fx.mon(18, 30), title: "Dinner")
         let plan = Plan(generatedAt: Fx.mon(12), blocks: [w1, dinner, w2], warnings: [], shortfalls: [:], sleepTradeoffMinutes: 0, loadFactor: 1)
-        let n = NudgePlanner.plan(NudgeInput(now: Fx.mon(12), calendar: cal, plan: plan, items: [e], settings: NudgeSettings()))
+        let n = NudgePlanner.plan(Fx.nudgeInput(now: Fx.mon(12), calendar: cal, plan: plan, items: [e], settings: NudgeSettings()))
         let start1 = n.first { $0.kind == .start && $0.blockId == w1.id }!
         XCTAssertEqual(start1.title, "Essay")
         XCTAssertEqual(start1.body, "Outline paragraph 2 · 40m. Then you're free until 6:00 PM.")
@@ -377,11 +378,11 @@ extension NudgeTests {
         let plan = samplePlan(essay: e.id)
         let running = Entry(title: "Volleyball", start: Fx.mon(15, 30), end: nil, category: CategoryTree.extracurricular, source: .you)
         var s = NudgeSettings(); s.level = .persistent
-        let n = NudgePlanner.plan(NudgeInput(now: Fx.mon(15, 45), calendar: cal, plan: plan, items: [e], settings: s, running: running))
+        let n = NudgePlanner.plan(Fx.nudgeInput(now: Fx.mon(15, 45), calendar: cal, plan: plan, items: [e], settings: s, running: running))
         XCTAssertFalse(n.contains { $0.kind == .followUp })
         XCTAssertFalse(n.contains { $0.kind == .start })
         let leisure = Entry(title: "Chatting", start: running.start, end: nil, category: CategoryTree.free, source: .you)
-        let duringLeisure = NudgePlanner.plan(NudgeInput(now: Fx.mon(15, 45), calendar: cal, plan: plan, items: [e],
+        let duringLeisure = NudgePlanner.plan(Fx.nudgeInput(now: Fx.mon(15, 45), calendar: cal, plan: plan, items: [e],
                                                         settings: s, running: leisure))
         XCTAssertTrue(duringLeisure.contains { $0.kind == .start })
     }
@@ -467,13 +468,46 @@ final class TrackPromptTests: XCTestCase {
         XCTAssertNil(TrackPrompts.sleepQuestion(entries: [est], now: Fx.mon(8), log: log, calendar: cal))
         XCTAssertNil(TrackPrompts.sleepQuestion(entries: [est], now: Fx.mon(11), log: PromptLog(), calendar: cal), "past 10:00")
     }
+}
 
-    func testRunningNotificationCountsUp() {
-        let e = Entry(title: "Shower", start: Fx.mon(21), end: nil, category: "essentials.shower", source: .you)
-        let n = TrackPrompts.running(e, tree: CategoryTree(), goalLine: nil, now: Fx.mon(21, 5))
-        XCTAssertEqual(n.count, 13)
-        XCTAssertEqual(n[0].body, "5m · Essentials › Shower")
-        XCTAssertEqual(n[1].body, "15m · Essentials › Shower")
-        XCTAssertTrue(TrackPrompts.running(nil, tree: CategoryTree(), goalLine: nil, now: Fx.mon(21)).isEmpty)
+final class TaskNotificationTests: XCTestCase {
+    let cal = Fx.cal
+
+    private func plan(study: Bool) -> (Plan, WorkItem) {
+        let hw = WorkItem(title: "Math set", kind: .assignment, due: Fx.mon(23, plusDays: 2), estimateMinutes: 60)
+        var blocks = [PlannedBlock(kind: .sleep, start: Fx.mon(22), end: Fx.mon(7, plusDays: 1), title: "Sleep")]
+        if study {
+            blocks.append(PlannedBlock(kind: .work, start: Fx.mon(16, plusDays: 1), end: Fx.mon(16, 40, plusDays: 1), title: "Math set", itemId: hw.id))
+            blocks.append(PlannedBlock(kind: .work, start: Fx.mon(19, plusDays: 1), end: Fx.mon(19, 20, plusDays: 1), title: "Math set", itemId: hw.id))
+        }
+        let wake = WakePlan(day: Fx.mon(0, plusDays: 1), wake: Fx.mon(7, plusDays: 1), leaveBy: Fx.mon(8, plusDays: 1),
+                            firstCommitment: Fx.mon(8, 30, plusDays: 1), reason: "School")
+        return (Plan(generatedAt: Fx.mon(21), blocks: blocks, warnings: [], shortfalls: [:], sleepTradeoffMinutes: 0, loadFactor: 1,
+                     wakePlans: [wake]), hw)
+    }
+
+    func testOneBriefBeforeWakeWithOnlyWhatTodayNeeds() {
+        let (p, hw) = plan(study: true)
+        let n = NudgePlanner.plan(Fx.nudgeInput(now: Fx.mon(21), calendar: cal, plan: p, items: [hw], settings: NudgeSettings(),
+                                             prompts: PromptSettings()))
+        XCTAssertEqual(n.map(\.kind), [.morning], "nothing else by default: \(n.map(\.title))")
+        XCTAssertEqual(n[0].at, Fx.mon(6, 50, plusDays: 1))
+        XCTAssertTrue(n[0].body.contains("Math set · 1h"), n[0].body)
+        let (empty, _) = plan(study: false)
+        XCTAssertTrue(NudgePlanner.plan(Fx.nudgeInput(now: Fx.mon(21), calendar: cal, plan: empty, items: [hw], settings: NudgeSettings(),
+                                                   prompts: PromptSettings())).isEmpty, "skipped when nothing is needed")
+    }
+
+    func testSundayReviewOnlyOnceTheWeekIsDone() {
+        let sunday = Fx.mon(8, plusDays: 6)
+        let (p, hw) = plan(study: false)
+        var input = Fx.nudgeInput(now: sunday, calendar: cal, plan: p, items: [hw], settings: NudgeSettings(), prompts: PromptSettings())
+        input.weekWorkMinutes = 750
+        let review = NudgePlanner.plan(input).first { $0.kind == .weeklyReview }
+        XCTAssertEqual(review?.at, Fx.mon(10, plusDays: 6))
+        XCTAssertEqual(review?.body, "You spent 13 hours being productive this week.")
+        XCTAssertEqual(review?.deeplink, "productium://review")
+        input.now = Fx.mon(8, plusDays: 5)
+        XCTAssertNil(NudgePlanner.plan(input).first { $0.kind == .weeklyReview }, "Saturday isn't over")
     }
 }

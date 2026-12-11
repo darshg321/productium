@@ -249,7 +249,7 @@ public enum Planner {
             cal.date(bySettingHour: tod.hour, minute: tod.minute, second: 0, of: day) ?? day
         }
 
-        func routines(on day: Date) -> [Routine] {
+        var routines: [Routine] {
             input.routines.filter { $0.id != "get_ready" || prefs.assumeRoutines != false }
         }
 
@@ -281,7 +281,7 @@ public enum Planner {
                            kind: input.categories.isUnder($0.category, CategoryTree.school) ? .school : .other)
             }
             var base = WakePlanner.plan(for: day, events: fromEntries,
-                                        routines: routines(on: day), prefs: prefs, calendar: cal,
+                                        routines: routines, prefs: prefs, calendar: cal,
                                         isSchoolDay: timetableInEntries ? isSchoolDay(day) : nil)
             if let w = limits(day).wake {
                 let wake = at(day, w)
@@ -298,7 +298,7 @@ public enum Planner {
         var breakMinutes: Int { input.beliefs.minutes("study.breakMinutes") }
         var sleepMinutes: Int { max(SleepPolicy.hardFloorMinutes, prefs.sleepNeedMinutes) }
 
-        func routine(_ id: String, on day: Date) -> Routine? { routines(on: day).first { $0.id == id && $0.enabled } }
+        func routine(_ id: String, on day: Date) -> Routine? { routines.first { $0.id == id && $0.enabled } }
 
         mutating func buildDays() {
             let today = cal.startOfDay(for: input.now)
@@ -309,7 +309,7 @@ public enum Planner {
                 guard let day = cal.date(byAdding: .day, value: i, to: today),
                       let tomorrow = cal.date(byAdding: .day, value: 1, to: day) else { continue }
                 let school = isSchoolDay(day)
-                let dayRoutines = routines(on: day)
+                let dayRoutines = routines
                 let wp = wakePlan(on: day)
                 if i > 0 || wp.wake > input.now { wakePlans.append(wp) }
                 let wakeT = wp.wake
@@ -493,7 +493,7 @@ public enum Planner {
                 }
                 // H3: a kind you usually drop gets a short starter as soon as possible (the first step named), and
                 // the rest of it weighs more when slots are handed out.
-                if input.atRisk.contains(item.id), !item.kind.isMemoryBased, let first = ds.first {
+                if input.atRisk.contains(item.id), !item.kind.isMemoryBased, !ds.isEmpty {
                     var boosted = item
                     boosted.importance = min(5, item.importance + 1)
                     for k in ds.indices { ds[k].item = boosted }
@@ -503,7 +503,6 @@ public enum Planner {
                     let starter = Demand(item: boosted, minutes: Planner.minChunk, earliest: from, latest: min(item.due, endOfTomorrow),
                                          preferredDay: dayIndex(of: from), isReview: false, title: item.title,
                                          hint: "Starter: " + (item.firstStep ?? "just open it and do the first small part"))
-                    _ = first
                     ds.insert(starter, at: 0)
                 }
                 let floor = max(input.now, item.notBefore ?? input.now)
@@ -533,7 +532,6 @@ public enum Planner {
                 }
             }
             n = max(1, n)
-            let per = max(Planner.minChunk, Int((Double(minutes) / Double(n)).rounded(.up)))
             var picked: [Int] = []
             if n >= offsets.count {
                 picked = offsets
@@ -544,7 +542,7 @@ public enum Planner {
                 }
             }
             picked = Array(Set(picked)).sorted(by: >)
-            let sessionsMinutes = distribute(minutes, over: picked.count, maxEach: max(per, 75))
+            let sessionsMinutes = distribute(minutes, over: picked.count)
             var out: [Demand] = []
             for (k, off) in picked.enumerated() {
                 let target = dueDay - off
@@ -620,7 +618,7 @@ public enum Planner {
             }
         }
 
-        func distribute(_ minutes: Int, over n: Int, maxEach: Int) -> [Int] {
+        func distribute(_ minutes: Int, over n: Int) -> [Int] {
             guard n > 0 else { return [] }
             let base = minutes / n
             var arr = Array(repeating: base, count: n)
@@ -803,11 +801,15 @@ public enum Planner {
                     if iv.light && !d.item.isLight { continue }
                     var s = max(iv.start, d.earliest)
                     let hardEnd = min(iv.end, d.latest)
+                    // At most 24 candidate starts, spread over the whole interval (15 minutes apart, wider for a long
+                    // free day) so a 12-hour Saturday's evening is scored too.
+                    let room = hardEnd.timeIntervalSince(s) - len
+                    let step = max(900, (room / 23 / 900).rounded(.up) * 900)
                     var tries = 0
                     while s.addingTimeInterval(len) <= hardEnd && tries < 24 {
                         // v1.7.4: two sessions of one task less than an hour apart only when nothing else fits.
                         if spaced, mine.contains(where: { $0.start < s.addingTimeInterval(len + 3600) && $0.end > s.addingTimeInterval(-3600) }) {
-                            s = s.addingTimeInterval(900)
+                            s = s.addingTimeInterval(step)
                             tries += 1
                             continue
                         }
@@ -815,7 +817,7 @@ public enum Planner {
                                        atIntervalStart: s == iv.start, intervalEnd: iv.end, mine: mine)
                         if best == nil || sc > best!.score { best = (sc, di, ii, s) }
                         let t = s.timeIntervalSinceReferenceDate
-                        s = Date(timeIntervalSinceReferenceDate: (floor(t / 900) + 1) * 900)
+                        s = Date(timeIntervalSinceReferenceDate: (floor(t / 900) * 900) + step)
                         tries += 1
                     }
                 }
@@ -1070,24 +1072,6 @@ public enum Planner {
         return out
     }
 
-    static func shownMinutes(_ planned: Int, for item: WorkItem) -> Int {
-        max(1, min(item.estimateMinutes - item.completedMinutes, planned))
-    }
-
-    /// Fixed blocks with the freed ranges taken out (a block split in two keeps its id on the first part).
-    static func cut(_ blocks: [PlannedBlock], _ frees: [Interval]) -> [PlannedBlock] {
-        blocks.flatMap { b -> [PlannedBlock] in
-            let parts = subtract([Interval(start: b.start, end: b.end)], frees).filter { $0.minutes >= 1 }
-            return parts.enumerated().map { i, iv in
-                var p = b
-                if i > 0 { p.id = stableUUID("cut|\(b.id)|\(i)") }
-                p.start = iv.start
-                p.end = iv.end
-                return p
-            }
-        }
-    }
-
     /// Splits free intervals at open time and marks the parts inside it light.
     static func markLight(_ free: [Interval], _ opens: [Interval]) -> [Interval] {
         guard !opens.isEmpty else { return free }
@@ -1113,6 +1097,10 @@ public enum Planner {
             result = next
         }
         return result.sorted { $0.start < $1.start }
+    }
+
+    static func shownMinutes(_ planned: Int, for item: WorkItem) -> Int {
+        max(1, min(item.estimateMinutes, planned))
     }
 
     public static func stableUUID(_ s: String) -> UUID {

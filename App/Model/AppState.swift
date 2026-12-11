@@ -22,33 +22,60 @@ enum Persistence {
     /// v1.6 H: a state.json from before 1.6 was moved to `state-pre-1.6.json`; onboarding offers a 1.6 backup.
     nonisolated(unsafe) static var setAside = false
 
+    /// Set while a stored file exists but couldn't be read (locked before first unlock, or damaged and not set aside):
+    /// saving then would overwrite it with an empty state, so `save` refuses until `reloadIfBlocked` succeeds.
+    nonisolated(unsafe) static var blocked = false
+
     static func load() -> AppState {
-        guard let data = try? Data(contentsOf: url) else { return AppState() }
+        let files = FileManager.default
+        guard files.fileExists(atPath: url.path) else { return AppState() }
+        let data: Data
+        do { data = try Data(contentsOf: url) } catch {
+            blocked = true
+            loadError = "Couldn't read state.json: \(error)"
+            return AppState()
+        }
         if Migrations.storedSchema(data) < Migrations.oldest {
             var copy = LocalStore.containerURL.appendingPathComponent("state-pre-1.6.json")
-            if FileManager.default.fileExists(atPath: copy.path) {
+            if files.fileExists(atPath: copy.path) {
                 copy = LocalStore.containerURL.appendingPathComponent("state-pre-1.6-\(Int(Date().timeIntervalSince1970)).json")
             }
             do {
-                try FileManager.default.moveItem(at: url, to: copy)
+                try files.moveItem(at: url, to: copy)
                 setAside = true
                 let fresh = AppState()
                 loadError = save(fresh)
                 return fresh
             } catch {
+                blocked = true
                 loadError = "Couldn't set aside the old state: \(error)"
                 return AppState()
             }
         }
-        let dec = JSONDecoder()
-        dec.dateDecodingStrategy = .iso8601
+        let dec = ExportBundle.decoder()
+        let report = DecodeReport()
+        dec.userInfo[DecodeReport.key] = report
         do {
             var s = try dec.decode(AppState.self, from: data)
-            // A state.json from before the split still holds the archive; once split, the file is the archive.
-            if let a = try? Data(contentsOf: archiveURL), let archive = try? dec.decode(ConversationArchive.self, from: a) {
-                s.archive = archive
-                savedArchive = archive
+            if !report.unreadKeys.isEmpty {
+                loadError = "Unread fields: \(report.unreadKeys.joined(separator: ", "))"
+                keepCopy(data, as: "state-unread")
             }
+            if files.fileExists(atPath: archiveURL.path) {
+                do {
+                    let archive = try dec.decode(ConversationArchive.self, from: Data(contentsOf: archiveURL))
+                    s.archive = archive
+                    savedArchive = archive
+                } catch let error as DecodingError {
+                    loadError = "archive.json: \(error)"
+                    do { try files.moveItem(at: archiveURL, to: aside("archive-unreadable")) } catch { blocked = true; return s }
+                } catch {
+                    blocked = true
+                    loadError = "Couldn't read archive.json: \(error)"
+                    return s
+                }
+            }
+            blocked = false
             let now = Date()
             s.motion.removeAll { $0.end < now.addingTimeInterval(-14 * 86400) }
             let cutoff = Telemetry.memoryCutoff(now)
@@ -59,8 +86,24 @@ enum Persistence {
             return s
         } catch {
             loadError = "\(error) (\(data.count) bytes)"
+            do { try files.moveItem(at: url, to: aside("state-unreadable")) } catch { blocked = true }
             return AppState()
         }
+    }
+
+    /// After a locked launch: the stored state once it can be read (nil while it still can't, or if nothing was blocked).
+    static func reloadIfBlocked() -> AppState? {
+        guard blocked else { return nil }
+        let s = load()
+        return blocked ? nil : s
+    }
+
+    private static func aside(_ name: String) -> URL {
+        LocalStore.containerURL.appendingPathComponent("\(name)-\(Int(Date().timeIntervalSince1970)).json")
+    }
+
+    private static func keepCopy(_ data: Data, as name: String) {
+        try? data.write(to: aside(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     /// Returns the error text when the state couldn't be encoded or written, so callers can record it (T2).
@@ -69,6 +112,7 @@ enum Persistence {
         lock.lock()
         defer { lock.unlock() }
         if cancellable && Task.isCancelled { return nil }
+        if blocked { return "state.json couldn't be read yet; not saved over" }
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
         let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
@@ -81,30 +125,31 @@ enum Persistence {
             main.archive = ConversationArchive()
             let cutoff = Telemetry.memoryCutoff(now)
             let expired = main.telemetry.events.filter { $0.at < cutoff }
+            main.telemetry.events.removeAll { $0.at < cutoff }
+            try enc.encode(main).write(to: url, options: options)
             if replacingTelemetry || !expired.isEmpty {
-                let older = replacingTelemetry ? [] : try readTelemetry()
+                let older = replacingTelemetry ? [] : readTelemetry()
                 let recent = (older + expired).filter { $0.at >= Telemetry.exportCutoff(now) }
                 var seen = Set<TelemetryEvent>()
                 let unique = recent.filter { seen.insert($0).inserted }
                 try enc.encode(unique).write(to: telemetryURL, options: options)
             }
-            main.telemetry.events.removeAll { $0.at < cutoff }
-            try enc.encode(main).write(to: url, options: options)
             return nil
         } catch {
             return "\(error)"
         }
     }
-    private static func readTelemetry() throws -> [TelemetryEvent] {
-        do { return try ExportBundle.decoder().decode([TelemetryEvent].self, from: Data(contentsOf: telemetryURL)) }
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
+
+    /// The sidecar log is best effort: an unreadable telemetry.json never stops state.json from saving.
+    private static func readTelemetry() -> [TelemetryEvent] {
+        (try? ExportBundle.decoder().decode([TelemetryEvent].self, from: Data(contentsOf: telemetryURL))) ?? []
     }
 
     static func exportState(_ state: AppState, now: Date) -> AppState {
         lock.lock()
         defer { lock.unlock() }
         var snapshot = state.forExport(now: now)
-        let older = (try? readTelemetry()) ?? []
+        let older = readTelemetry()
         let current = Set(snapshot.telemetry.events)
         snapshot.telemetry.events = older.filter { $0.at >= Telemetry.exportCutoff(now) && !current.contains($0) }
             + snapshot.telemetry.events

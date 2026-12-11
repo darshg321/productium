@@ -1,26 +1,15 @@
-import sys
-from pathlib import Path
+import json
+import sqlite3
 
-import httpx
 import pytest
-from fastapi.testclient import TestClient
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from productium_server.app import Settings, create_app  # noqa: E402
-
-GOOD = "cs_good-key"
-PHONE = {"x-api-key": GOOD}
-
-
-def upstream(request: httpx.Request) -> httpx.Response:
-    return httpx.Response(200 if request.headers.get("x-api-key") == GOOD else 401, json={})
+from conftest import GOOD, PHONE
 
 
 @pytest.fixture()
-def client(tmp_path):
-    with TestClient(create_app(Settings(data_dir=tmp_path), transport=httpx.MockTransport(upstream))) as c:
-        yield c
+def settings(tmp_path):
+    from productium_server.app import Settings
+    return Settings(data_dir=tmp_path)
 
 
 def browser(client) -> dict:
@@ -59,14 +48,14 @@ def test_edits_merge_and_retries_dont_duplicate(client):
     assert [e["id"] for e in client.get("/v1/wb/scene?since=3", headers=web).json()["elements"]] == ["a"]
 
 
-def test_a_losing_concurrent_edit_is_kept_as_a_conflict(client):
+def test_a_losing_concurrent_edit_is_kept_as_a_conflict(client, settings):
     web = browser(client)
     client.post("/v1/wb/scene", headers=web, json={"op": "push-00000001", "elements": [el("a", text="v1")]})
     client.post("/v1/wb/scene", headers=PHONE, json={"op": "push-00000002", "elements": [el("a", 3, text="phone")], "seen": {"a": 1}})
     r = client.post("/v1/wb/scene", headers=web, json={"op": "push-00000003", "elements": [el("a", 2, text="web")], "seen": {"a": 1}}).json()
     assert r["rejected"] == ["a"]
-    [c] = client.get("/v1/wb/conflicts", headers=web).json()["conflicts"]
-    assert c["element"]["text"] == "web"
+    [(body,)] = sqlite3.connect(settings.data_dir / "whiteboard.db").execute("SELECT body FROM conflicts").fetchall()
+    assert json.loads(body)["text"] == "web"
 
 
 def test_pasted_images_keep_their_bytes(client):
@@ -79,7 +68,9 @@ def test_pasted_images_keep_their_bytes(client):
     assert client.put(url, headers={**web, "content-type": "image/png"}, content=b"other").status_code == 409
     got = client.get(url, headers=PHONE)
     assert got.content == png and got.headers["content-type"] == "image/png"
-    assert client.get("/v1/wb/export", headers=PHONE).json()["files"][0]["bytes"] == len(png)
+    assert client.put(url, headers={**web, "content-type": "image/bmp"}, content=png).status_code == 415, "the page drops it"
+    big = b"\0" * ((12 << 20) + 1)
+    assert client.put("/v1/wb/files/file-bigbigbig", headers={**web, "content-type": "image/png"}, content=big).status_code == 413
 
 
 def test_task_approval_round_trip(client):
@@ -108,11 +99,20 @@ def test_task_approval_round_trip(client):
     assert client.post("/v1/wb/ops", headers=web, json=attach).json()["status"] == "pending"
 
 
-def test_search_checkpoint_and_intentional_delete(client):
+def test_each_device_keeps_its_own_view(client):
     web = browser(client)
-    client.post("/v1/wb/scene", headers=web, json={"op": "push-00000001", "elements": [el("a", text="Hamlet rubric notes"), el("b", text="lunch")]})
-    assert [h["id"] for h in client.get("/v1/wb/search?q=rubric hamlet", headers=web).json()["hits"]] == ["a"]
-    assert client.post("/v1/wb/checkpoint", headers=web).json() == {"rev": 2}
-    assert client.delete("/v1/wb", headers=web).status_code == 400
-    assert client.delete("/v1/wb?confirm=delete-everything", headers=web).json() == {"ok": True}
-    assert client.get("/v1/wb/export", headers=web).json()["elements"] == []
+    assert client.get("/v1/wb/view/web-abcdefgh", headers=web).json() == {"view": None}
+    assert client.put("/v1/wb/view/web-abcdefgh", headers=web, json={"scrollX": 10, "zoom": {"value": 2}}).json() == {"ok": True}
+    assert client.get("/v1/wb/view/web-abcdefgh", headers=PHONE).json()["view"]["scrollX"] == 10
+    assert client.get("/v1/wb/view/bad id", headers=web).status_code in (400, 404)
+    assert client.put("/v1/wb/view/web-abcdefgh", headers=web, content=b"[1]").status_code == 400
+
+
+def test_a_failed_approval_can_be_sent_again(client):
+    web = browser(client)
+    client.post("/v1/wb/scene", headers=web, json={"op": "push-00000001", "elements": [el("note", text="Lab report Friday")]})
+    op = {"id": "op-retry001", "kind": "create_task", "elementIds": ["note"]}
+    assert client.post("/v1/wb/ops", headers=web, json=op).json()["status"] == "pending"
+    assert client.post("/v1/wb/ops/op-retry001", headers=PHONE, json={"status": "failed", "error": "offline"}).json()["ok"]
+    assert client.post("/v1/wb/ops", headers=web, json=op).json()["status"] == "pending", "not the cached failure"
+    assert [o["id"] for o in client.get("/v1/wb/ops?status=pending", headers=PHONE).json()["ops"]] == ["op-retry001"]

@@ -16,11 +16,11 @@ public struct Pattern: Codable, Hashable, Identifiable, Sendable {
 
 public enum PatternFinder {
     public static func find(entries: [Entry], tree: CategoryTree, now: Date, book: DayRuleBook = DayRuleBook(),
-                            calendar cal: Calendar, days: Int = 28) -> [Pattern] {
+                            homeArrivals: [Date] = [], calendar cal: Calendar, days: Int = 28) -> [Pattern] {
         let today = cal.startOfDay(for: now)
         let dayList = (1...days).compactMap { cal.date(byAdding: .day, value: -$0, to: today) }.reversed()
         var slicesByDay: [Date: [LogSlice]] = [:]
-        for d in dayList { slicesByDay[d] = TimeLog.past(entries, in: Days.dayInterval(d, cal), now: now, book: book, calendar: cal) }
+        for d in dayList { slicesByDay[d] = TimeLog.past(entries, in: Days.dayInterval(d, cal), now: now, book: book, homeArrivals: homeArrivals, calendar: cal) }
         var out: [Pattern] = []
         out += followThrough(entries: entries, now: now, from: dayList.first ?? today, calendar: cal)
         out += after(slicesByDay, tree: tree, calendar: cal)
@@ -67,7 +67,12 @@ public enum PatternFinder {
                 let windowEnd = s.end.addingTimeInterval(60 * 60)
                 let scrolled = slices[(i + 1)...].filter { $0.start < windowEnd && ($0.entry.map { tree.isUnder($0.category, CategoryTree.scrolling) } ?? false) }
                     .reduce(0) { $0 + Int(min($1.end, windowEnd).timeIntervalSince($1.start) / 60) }
-                occurrences[key, default: []].append((d, scrolled))
+                // One per day: several matching stretches on a Tuesday are one Tuesday, the worst of them.
+                if let j = occurrences[key]?.firstIndex(where: { $0.0 == d }) {
+                    occurrences[key]![j].1 = max(occurrences[key]![j].1, scrolled)
+                } else {
+                    occurrences[key, default: []].append((d, scrolled))
+                }
             }
         }
         var out: [Pattern] = []

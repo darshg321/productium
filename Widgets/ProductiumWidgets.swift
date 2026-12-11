@@ -20,7 +20,7 @@ struct ProductiumWidgets: WidgetBundle {
 struct NowLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: NowAttributes.self) { context in
-            NowLockScreen(card: shown(context), rings: context.state.rings, busy: context.state.busy, streak: context.state.streak)
+            NowLockScreen(card: shown(context), rings: context.state.rings, busy: context.state.busy)
                 .padding(16)
                 .widgetURL(link(shown(context)))
         } dynamicIsland: { context in
@@ -139,7 +139,6 @@ private struct NowLockScreen: View {
     let card: NowAttributes.Card
     let rings: NowAttributes.Rings?
     let busy: String?
-    let streak: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -175,14 +174,8 @@ private struct NowLockScreen: View {
         } else if card.mood == true {
             MoodButtons()
         } else if let rings {
-            VStack(spacing: 4) {
-                MiniRings(rings: rings).frame(width: 36, height: 36)
-                    .accessibilityLabel("Work \(rings.workLabel), tracked \(rings.trackedLabel), limit \(rings.limitLabel)")
-                if let streak {
-                    Label("\(streak)", systemImage: "flame.fill").font(.caption2.weight(.semibold)).foregroundStyle(.orange)
-                        .accessibilityLabel("\(streak)-day streak")
-                }
-            }
+            MiniRings(rings: rings).frame(width: 36, height: 36)
+                .accessibilityLabel("Work \(rings.workLabel), tracked \(rings.trackedLabel), limit \(rings.limitLabel)")
         }
     }
 }

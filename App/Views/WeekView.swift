@@ -54,7 +54,6 @@ struct ScheduleView: View {
                     }
                 }
             }
-            .streakToolbar()
         }
     }
 
@@ -224,7 +223,6 @@ struct DayEntryList: View {
                         pinch = 1
                     })
                 .onAppear { scrollToStart(proxy, rows: rows, span: span, now: now) }
-                .onChange(of: day) { _, _ in scrollToStart(proxy, rows: rows, span: span, now: now) }
             }
             .sheet(item: $editing) { EntrySheet(day: $0) }
             .sheet(isPresented: $sleepSettings) {

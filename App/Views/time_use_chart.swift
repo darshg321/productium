@@ -11,6 +11,9 @@ struct TimeUseChart: View {
 
     private var unit: Calendar.Component { period == .day ? .hour : .day }
     private var axisStep: Int { period == .day ? 6 : period == .week ? 1 : 7 }
+    private var barWidth: MarkDimension { period == .day ? .ratio(0.55) : period == .week ? .ratio(0.45) : .automatic }
+    private var topRadius: CGFloat { period == .week ? 12 : 8 }
+    private var bottomRadius: CGFloat { period == .week ? 8 : 3 }
 
     var body: some View {
         let chartBars = bars()
@@ -19,10 +22,10 @@ struct TimeUseChart: View {
              ?? (period == .day ? "Time by Hour" : "Time by Day"))
             .font(.subheadline.weight(.semibold))
         Chart(chartBars) { bar in
-            BarMark(x: .value("Time", bar.start, unit: unit), y: .value("Minutes", bar.minutes), stacking: .standard)
+            BarMark(x: .value("Time", bar.start, unit: unit), y: .value("Minutes", bar.minutes), width: barWidth, stacking: .standard)
                 .foregroundStyle(selected == nil || selected == bar.start ? bar.band.color : Color(.systemGray4))
-                .clipShape(UnevenRoundedRectangle(topLeadingRadius: bar.isTop ? 8 : 0, bottomLeadingRadius: bar.isBottom ? 3 : 0,
-                                                  bottomTrailingRadius: bar.isBottom ? 3 : 0, topTrailingRadius: bar.isTop ? 8 : 0,
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: bar.isTop ? topRadius : 0, bottomLeadingRadius: bar.isBottom ? bottomRadius : 0,
+                                                  bottomTrailingRadius: bar.isBottom ? bottomRadius : 0, topTrailingRadius: bar.isTop ? topRadius : 0,
                                                   style: .continuous))
         }
         .chartXScale(domain: range.start...range.end)

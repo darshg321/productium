@@ -42,7 +42,7 @@ public struct BoardMember: Codable, Hashable, Identifiable, Sendable {
     public var name: String
     public var usual: Int?
     public var days: [BoardDay]
-    /// When they last posted (ms since 1970, the Worker's clock).
+    /// When they last posted (ms since 1970, the server's clock).
     public var at: Double?
     public init(id: String, name: String, usual: Int?, days: [BoardDay], at: Double? = nil) {
         self.id = id; self.name = name; self.usual = usual; self.days = days; self.at = at
@@ -58,7 +58,7 @@ public struct Board: Codable, Hashable, Sendable {
 public struct BoardGroup: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var name: String
-    /// The server's base URL (`ProductiumServer.url`; older groups stored the Worker's, see `ProductiumServer.current`).
+    /// The server's base URL (`ProductiumServer.url`; older groups stored the retired Cloudflare Worker's, see `ProductiumServer.current`).
     public var server: String
     public var memberId: String
     public var memberKey: String
@@ -81,66 +81,7 @@ public struct LeaderboardState: Codable, Hashable, Sendable {
 }
 
 public enum Leaderboard {
-    public enum Metric: String, CaseIterable, Codable, Sendable {
-        case score, vsUsual, work, tracked, scrolling
-        public var title: String {
-            switch self {
-            case .score: return "Score"
-            case .vsUsual: return "vs Usual"
-            case .work: return "Work"
-            case .tracked: return "Tracked"
-            case .scrolling: return "Least Scrolling"
-            }
-        }
-    }
-
-    public struct Row: Hashable, Identifiable, Sendable {
-        public var id: String
-        public var name: String
-        public var rank: Int
-        public var value: Double
-        public var label: String
-        public var isYou: Bool
-        /// Days with data in the window.
-        public var days: Int
-    }
-
-    /// The window: the last `days` days up to and including today.
-    public static func window(today: Date, days: Int, calendar cal: Calendar) -> Set<String> {
-        Set((0..<days).compactMap { cal.date(byAdding: .day, value: -$0, to: cal.startOfDay(for: today)) }.map { DayKeys.key($0, cal) })
-    }
-
-    /// Ranked rows for a metric over the window. Members with no day in it come last, unranked.
-    public static func rows(_ board: Board, metric: Metric, you: String?, today: Date, days: Int = 7, calendar cal: Calendar) -> [Row] {
-        let keys = window(today: today, days: days, calendar: cal)
-        var rows: [Row] = board.members.map { m in
-            let ds = m.days.filter { keys.contains($0.d) }
-            func mean(_ f: (BoardDay) -> Int) -> Double { ds.isEmpty ? 0 : Double(ds.map(f).reduce(0, +)) / Double(ds.count) }
-            let value: Double, label: String
-            switch metric {
-            case .score: value = mean(\.score); label = "\(Int(value.rounded()))"
-            case .vsUsual:
-                value = m.usual.map { mean(\.score) - Double($0) } ?? 0
-                label = m.usual == nil ? "new" : (value >= 0 ? "+" : "−") + "\(Int(abs(value).rounded()))"
-            case .work: value = Double(ds.map(\.work).reduce(0, +)); label = minutesLabel(Int(value))
-            case .tracked: value = mean(\.tracked); label = "\(Int(value.rounded()))%"
-            case .scrolling: value = -mean(\.scroll); label = "\(minutesLabel(Int(-value))) a day"
-            }
-            return Row(id: m.id, name: m.name, rank: 0, value: value, label: ds.isEmpty ? "–" : label, isYou: m.id == you, days: ds.count)
-        }
-        rows.sort { a, b in
-            if (a.days == 0) != (b.days == 0) { return a.days > 0 }
-            if a.value != b.value { return a.value > b.value }
-            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
-        }
-        // Ties share a rank (1, 2, 2, 4).
-        for i in rows.indices where rows[i].days > 0 {
-            rows[i].rank = i > 0 && rows[i - 1].days > 0 && rows[i - 1].value == rows[i].value ? rows[i - 1].rank : i + 1
-        }
-        return rows
-    }
-
-    /// Your own row is always your current numbers (the Worker's list can lag a write by up to a minute, and a post
+    /// Your own row is always your current numbers (the server's list can lag a write, and a post
     /// can fail offline).
     public static func withYou(_ board: Board, you: String, post: BoardPost?) -> Board {
         guard let post else { return board }
@@ -153,7 +94,7 @@ public enum Leaderboard {
 
     // MARK: Ids, keys and invites
 
-    /// 128 random bits, URL-safe (the Worker accepts [A-Za-z0-9_-]{8,64}).
+    /// 128 random bits, URL-safe (the server accepts [A-Za-z0-9_-]{8,64}).
     public static func randomId() -> String {
         var g = SystemRandomNumberGenerator()
         let bytes = (0..<16).map { _ in UInt8.random(in: 0...255, using: &g) }

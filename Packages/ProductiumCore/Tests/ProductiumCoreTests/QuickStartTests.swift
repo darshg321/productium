@@ -249,3 +249,75 @@ final class QuickStartTests: XCTestCase {
         XCTAssertTrue(q.seedSubjects(tree: &tree, at: Fx.mon(0)).isEmpty, "once")
     }
 }
+
+final class ActivityIdentityTests: XCTestCase {
+    func testWordingsOfOneActivityShareAnIdentityButSimilarSpellingsDont() {
+        XCTAssertEqual(ActivityIdentity.key("Get ready"), ActivityIdentity.key("Getting ready"))
+        XCTAssertEqual(ActivityIdentity.key("getting  READY!"), ActivityIdentity.key("Get ready"))
+        XCTAssertNotEqual(ActivityIdentity.key("Reading"), ActivityIdentity.key("Riding"))
+        XCTAssertNotEqual(ActivityIdentity.key("Coding"), ActivityIdentity.key("Cooking"), "spelling alone never merges")
+    }
+
+    func testDuplicateButtonsMergeIntoTheOneYouShaped() {
+        var grid = QuickStarts()
+        grid.seedTemplates(at: Fx.mon(8))
+        let mine = QuickStart(title: "Get ready", category: CategoryTree.gettingReady, createdAt: Fx.mon(9))
+        grid.buttons.append(mine)
+        let entries = (0..<3).map { i in
+            Entry(title: "Get ready", start: Fx.mon(7, plusDays: -i), end: Fx.mon(7, 30, plusDays: -i), category: CategoryTree.gettingReady, source: .you)
+        }
+        let merged = ActivityIdentity.mergeDuplicates(&grid, entries: entries)
+        XCTAssertEqual(merged, ["Get ready → Getting ready"])
+        let live = grid.live.filter { ActivityIdentity.key($0.title) == ActivityIdentity.key("Get ready") }
+        XCTAssertEqual(live.map(\.title), ["Getting ready"])
+        XCTAssertEqual(grid.button(for: "Get ready")?.title, "Getting ready")
+        XCTAssertEqual(TaskMatch.button(for: "get ready", in: grid.live)?.title, "Getting ready")
+        XCTAssertEqual(grid.lastUse(entries)[live[0].id], Fx.mon(7), "history under either wording counts")
+    }
+
+    func testStartingANewWordingDoesntMakeASecondButton() {
+        var grid = QuickStarts()
+        grid.seedTemplates(at: Fx.mon(8))
+        let count = grid.buttons.count
+        let e = Entry(title: "Get ready", start: Fx.mon(7), end: nil, category: CategoryTree.gettingReady, source: .you)
+        XCTAssertEqual(grid.noteStart(e, at: Fx.mon(7))?.title, "Getting ready")
+        XCTAssertEqual(grid.buttons.count, count)
+    }
+
+    func testMigrationMergesThem() throws {
+        var s = AppState()
+        s.quickStarts.seedTemplates(at: Fx.mon(8))
+        s.quickStarts.buttons.append(QuickStart(title: "Get ready", category: CategoryTree.gettingReady, createdAt: Fx.mon(9)))
+        s.schema = 14
+        Migrations.upgrade(&s, from: 14, now: Fx.mon(12))
+        XCTAssertEqual(s.quickStarts.live.filter { $0.category == CategoryTree.gettingReady }.count, 1)
+    }
+}
+
+final class ActivityMergeTests: XCTestCase {
+    func testSimilarNamesAreSuggestedAndAMergeCanBeUndone() {
+        var grid = QuickStarts()
+        let a = QuickStart(title: "Math HW", category: CategoryTree.studying, createdAt: Fx.mon(8))
+        let b = QuickStart(title: "Math homework", category: CategoryTree.studying, createdAt: Fx.mon(8))
+        let c = QuickStart(title: "Music", category: CategoryTree.free, createdAt: Fx.mon(8))
+        grid.buttons = [a, b, c]
+        let s = ActivityIdentity.suggestions(grid, entries: [])
+        XCTAssertEqual(s.count, 1)
+        let merge = s[0]
+        XCTAssertTrue(ActivityIdentity.merge(merge.from.id, into: merge.into.id, in: &grid, at: Fx.mon(9)))
+        XCTAssertEqual(grid.button(for: merge.from.title)?.id, merge.into.id)
+        ActivityIdentity.undo(try! XCTUnwrap(grid.merges?.last), in: &grid)
+        XCTAssertEqual(grid.button(for: merge.from.title)?.id, merge.from.id)
+        ActivityIdentity.keepApart(merge, in: &grid)
+        XCTAssertTrue(ActivityIdentity.suggestions(grid, entries: []).isEmpty)
+    }
+
+    func testLocalCommandsNeedAnExactName() {
+        var grid = QuickStarts()
+        grid.buttons = [QuickStart(title: "Reading", category: CategoryTree.free, createdAt: Fx.mon(8))]
+        XCTAssertEqual(LocalCommand.parse("start reading", grid: grid, running: nil), .start(grid.buttons[0]))
+        XCTAssertNil(LocalCommand.parse("start reading chapter 3", grid: grid, running: nil))
+        XCTAssertNil(LocalCommand.parse("stop", grid: grid, running: nil))
+        XCTAssertNil(LocalCommand.parse("I read for an hour", grid: grid, running: nil))
+    }
+}

@@ -37,11 +37,11 @@ final class AdherenceLearnerTests: XCTestCase {
     func testEachDayIsLearnedOnceAndGoodHoursFollowTheWork() {
         var learned = LearnedModel()
         let now = Fx.mon(9, 0, plusDays: 1)
-        let history = [CapacityLearner.dayKey(Fx.mon(0), cal): blocks]
+        let history = [DayKeys.key(Fx.mon(0), cal): blocks]
         let first = AdherenceLearner.learn(&learned, history: history, entries: entries, items: [], tree: CategoryTree(), now: now, calendar: cal)
         XCTAssertEqual(first.count, 3)
         XCTAssertEqual(learned.adherenceSamples, 3)
-        XCTAssertEqual(learned.learnedThrough, CapacityLearner.dayKey(Fx.mon(0), cal))
+        XCTAssertEqual(learned.learnedThrough, DayKeys.key(Fx.mon(0), cal))
         let again = AdherenceLearner.learn(&learned, history: history, entries: entries, items: [], tree: CategoryTree(), now: now, calendar: cal)
         XCTAssertTrue(again.isEmpty)
         XCTAssertEqual(learned.adherenceSamples, 3)

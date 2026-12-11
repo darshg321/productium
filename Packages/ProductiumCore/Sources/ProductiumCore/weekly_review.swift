@@ -38,6 +38,8 @@ public struct WeekSummary: Hashable, Sendable {
 
 public enum WeekReview {
     public struct Input {
+        /// Getting home, from location (`AppState.homeArrivals`), for Mixed Home Time.
+        public var homeArrivals: [Date] = []
         public var now: Date
         public var calendar: Calendar
         public var entries: [Entry]
@@ -51,6 +53,7 @@ public enum WeekReview {
         public var dayUntracked: (Date) -> Int
         public var trackedSince: Date?
         public var experiment: ReviewExperiment?
+        public var book = DayRuleBook()
 
         public init(now: Date, calendar: Calendar, entries: [Entry], items: [WorkItem], history: TaskHistory, moods: [MoodEntry],
                     tree: CategoryTree, dayWork: @escaping (Date) -> Int, dayUntracked: @escaping (Date) -> Int,
@@ -206,7 +209,7 @@ public enum WeekReview {
             let moods = x.moods.filter { $0.at >= noon && cal.isDate($0.at, inSameDayAs: day) }
             guard !moods.isEmpty else { continue }
             let window = DateInterval(start: noon, end: six)
-            let busy = TimeLog.past(x.entries, in: window, now: x.now, calendar: cal)
+            let busy = TimeLog.past(x.entries, in: window, now: x.now, book: x.book, homeArrivals: x.homeArrivals, calendar: cal)
                 .filter { s in s.entry != nil && (TimeLog.isWork(s, tree: x.tree) || x.tree.isUnder(s.category, CategoryTree.school)
                     || x.tree.isUnder(s.category, CategoryTree.extracurricular)) }
                 .reduce(0) { $0 + $1.minutes }

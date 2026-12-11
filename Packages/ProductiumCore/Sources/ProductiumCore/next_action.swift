@@ -27,9 +27,9 @@ public enum NextActions {
             .sorted { $0.start < $1.start }
         let startOfDay = cal.startOfDay(for: now)
         var resumed: [UUID: Int] = [:]
-        for e in entries where e.source == .you && e.start >= startOfDay && e.end != nil {
-            guard let id = e.taskId, open[id] != nil else { continue }
-            resumed[id, default: 0] += e.minutes(now: now)
+        for id in Set(entries.filter { $0.source == .you && $0.end != nil && $0.end! > startOfDay }.compactMap(\.taskId)) where open[id] != nil {
+            let m = TaskProgress.loggedToday(id, entries: entries.filter { $0.end != nil }, now: now, calendar: cal)
+            if m > 0 { resumed[id] = m }
         }
         var out: [NextAction] = []
         var seen = Set<UUID>()
@@ -63,7 +63,8 @@ public enum NextActions {
             return "fits before \(next.title) at \(next.start.hm(cal))"
         }
         let hours = item.due.timeIntervalSince(now) / 3600
-        if hours < 36 { return cal.isDate(item.due, inSameDayAs: now) ? "due today at \(item.due.hm(cal))" : "due tomorrow" }
+        if cal.isDate(item.due, inSameDayAs: now) { return "due today at \(item.due.hm(cal))" }
+        if let tomorrow = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(item.due, inSameDayAs: tomorrow) { return "due tomorrow" }
         if let block, block.start <= now { return "planned now" }
         if hours < 24 * 6 { return "due \(DateFormatter.local("EEEE", cal).string(from: item.due)), keeps the week even" }
         return "a head start on \(DateFormatter.local("MMM d", cal).string(from: item.due))"

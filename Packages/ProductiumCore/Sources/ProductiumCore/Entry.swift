@@ -21,7 +21,11 @@ public typealias CategoryID = String
 public typealias DayKey = String
 
 public enum DayKeys {
-    public static func key(_ d: Date, _ cal: Calendar) -> DayKey { AlarmPlanner.dayKey(d, cal) }
+    /// The one day key: `yyyy-MM-dd` of the day `d` falls on in `cal`.
+    public static func key(_ d: Date, _ cal: Calendar) -> DayKey {
+        let c = cal.dateComponents([.year, .month, .day], from: d)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
 
     public static func date(_ k: DayKey, _ cal: Calendar) -> Date? {
         let p = k.split(separator: "-").compactMap { Int($0) }
@@ -69,7 +73,6 @@ public struct Alert: Codable, Hashable, Sendable {
         self.approved = approved
     }
 
-    public static func notify(before m: Int = 0) -> Alert { Alert(.notify, minutesBefore: m) }
     public static let wake = Alert(.alarm, edge: .end, approved: true)
 }
 
@@ -228,7 +231,6 @@ public enum EntryRef {
     public static func entry(_ id: UUID, occurrence: DayKey? = nil) -> String {
         "e" + Ref.short(id.uuidString) + (occurrence.map { "@\($0)" } ?? "")
     }
-    public static func task(_ id: UUID) -> String { Ref.task(id) }
     public static func rule(_ id: UUID) -> String { "u" + Ref.short(id.uuidString) }
 
     public enum Kind: Hashable, Sendable { case entry, task, rule }
@@ -285,7 +287,7 @@ extension WorkItem {
     /// Open: the planner schedules it. Done and dropped tasks are both out of the plan; only `done` counts as done.
     public var isOpen: Bool { state == .open }
     /// Light enough for open time (a spare, lunch): easy, or short.
-    public var isLight: Bool { difficulty <= 1 || estimateMinutes - completedMinutes <= 20 }
+    public var isLight: Bool { difficulty <= 1 || estimateMinutes <= 20 }
 }
 
 // MARK: - Plan output as Entries

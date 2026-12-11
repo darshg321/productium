@@ -11,6 +11,7 @@ extension AppModel {
                              paused: state.paused, resumedEnds: resumedEnds,
                              schoolDay: isSchoolDay(now), lastMood: state.moods.map(\.at).max())
         input.startRow = buttons.row
+        input.homeArrivals = state.homeArrivals(in: Days.dayInterval(now, cal))
         return NowActivity.make(input)
     }
 
@@ -60,7 +61,6 @@ extension AppModel {
             if let id = UUID(uuidString: arg), let item = state.items.first(where: { $0.id == id && $0.isOpen }) { startTask(item) }
         case "done":
             if let id = UUID(uuidString: arg) { complete(id) }
-        case "overrun": return
         default:
             break
         }

@@ -123,7 +123,6 @@ extension HealthDay {
         if let v = fresh.restingHeartRate { o.restingHeartRate = v }
         if let v = fresh.exerciseMinutes { o.exerciseMinutes = v }
         if let v = fresh.workoutMinutes { o.workoutMinutes = v }
-        if let v = fresh.hrv { o.hrv = v }
         return o
     }
 }

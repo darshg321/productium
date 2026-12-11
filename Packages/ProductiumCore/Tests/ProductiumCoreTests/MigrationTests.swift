@@ -13,6 +13,25 @@ final class MigrationTests: XCTestCase {
     func encoder() -> JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = .sortedKeys; return e }
     func object(_ d: Data) throws -> [String: Any] { try XCTUnwrap(JSONSerialization.jsonObject(with: d) as? [String: Any]) }
 
+    /// The stored JSON without the fields a migration retired (`Migrations.retired`).
+    func withoutRetired(_ o: [String: Any]) -> [String: Any] {
+        func drop(_ path: [Substring], from v: Any) -> Any {
+            guard let head = path.first else { return v }
+            if head.hasSuffix("[]") {
+                let k = String(head.dropLast(2))
+                guard var d = v as? [String: Any], let xs = d[k] as? [Any] else { return v }
+                d[k] = xs.map { drop(Array(path.dropFirst()), from: $0) }
+                return d
+            }
+            guard var d = v as? [String: Any] else { return v }
+            if path.count == 1 { d[String(head)] = nil } else if let inner = d[String(head)] { d[String(head)] = drop(Array(path.dropFirst()), from: inner) }
+            return d
+        }
+        var out: Any = o
+        for p in Migrations.retired { out = drop(p.split(separator: "."), from: out) }
+        return out as? [String: Any] ?? o
+    }
+
     func testLifeGoalsRoundTripWithoutReplacingTrackingTargets() throws {
         var state = try decoder().decode(AppState.self, from: Self.fixture())
         XCTAssertTrue(state.lifeGoals.isEmpty)
@@ -66,6 +85,22 @@ final class MigrationTests: XCTestCase {
             print("READ_EXPORT options", d.title, o.map { "\($0.option.title): \($0.detail)" })
         }
         print("READ_EXPORT buttons", s.quickStarts.live.filter { $0.category == CategoryTree.gettingReady }.map { "\($0.title) \($0.aliases)" })
+    }
+
+    /// READ_EXPORT=<a real export>: it loads at the current schema and re-exports with the same counts.
+    func testARealExportMigratesAndRoundTrips() throws {
+        guard let path = ProcessInfo.processInfo.environment["READ_EXPORT"] else { return }
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        let raw = try object(data)
+        let b = try ExportBundle.read(data)
+        XCTAssertEqual(b.state.schema, AppState.schema)
+        let stored = try XCTUnwrap(raw["state"] as? [String: Any])
+        XCTAssertEqual(b.state.entries.count, (stored["entries"] as? [Any])?.count)
+        XCTAssertEqual(b.state.items.count, (stored["items"] as? [Any])?.count)
+        let again = try ExportBundle.read(ExportBundle.encoder().encode(b))
+        XCTAssertEqual(again.state.entries.count, b.state.entries.count)
+        XCTAssertEqual(again.state.items.count, b.state.items.count)
+        print("READ_EXPORT round trip", stored["schema"] ?? "?", "→", again.state.schema, again.state.entries.count, "entries", again.state.items.count, "tasks")
     }
 
     func testExportDailyPerformance() throws {
@@ -125,7 +160,7 @@ final class MigrationTests: XCTestCase {
 
     func testNothingIsLost() throws {
         let data = try Self.fixture()
-        let old = try object(data)
+        let old = withoutRetired(try object(data))
         let s = try decoder().decode(AppState.self, from: data)
         XCTAssertEqual(s.schema, AppState.schema)
         XCTAssertTrue(s.onboarded)
@@ -207,5 +242,26 @@ final class MigrationTests: XCTestCase {
         XCTAssertThrowsError(try ExportBundle.read(Data(mixed.utf8))) {
             guard case ExportBundle.ReadError.oldFormat = $0 else { return XCTFail("\($0)") }
         }
+    }
+
+    func testTheStepsAreOneUnbrokenChainToTheCurrentSchema() {
+        XCTAssertEqual(Migrations.steps.map(\.from), Array(Migrations.oldest..<AppState.schema))
+    }
+
+    func testANewerSchemaIsRefusedNotEmptied() throws {
+        let newer = #"{"format":"productium-export","version":5,"state":{"schema":\#(AppState.schema + 1),"entries":{"new":1}}}"#
+        XCTAssertThrowsError(try ExportBundle.read(Data(newer.utf8))) {
+            guard case ExportBundle.ReadError.newerFormat(let schema) = $0 else { return XCTFail("\($0)") }
+            XCTAssertEqual(schema, AppState.schema + 1)
+        }
+    }
+
+    func testUnreadFieldsAreReported() throws {
+        let dec = decoder()
+        let report = DecodeReport()
+        dec.userInfo[DecodeReport.key] = report
+        let s = try dec.decode(AppState.self, from: Data(#"{"schema":\#(AppState.schema),"entries":{"x":1},"onboarded":true}"#.utf8))
+        XCTAssertTrue(s.onboarded)
+        XCTAssertEqual(report.unreadKeys, ["entries"])
     }
 }

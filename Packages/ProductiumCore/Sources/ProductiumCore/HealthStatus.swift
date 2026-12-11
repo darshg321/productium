@@ -14,18 +14,6 @@ public enum HealthStatus: String, Codable, Sendable {
         return measured ? .withSleep : .noSleepSource
     }
 
-    /// The line the Review sleep card shows when it has no sleep figure.
-    public var emptyMessage: String? {
-        switch self {
-        case .notAsked:
-            return "Health isn't connected. Turn it on in Settings → Connections, or tell the Inbox when you woke up."
-        case .noSleepSource:
-            return "Health is connected, but nothing on your phone records sleep. Productium estimates sleep from your check-ins and phone use. For measured sleep, turn on Sleep Schedule in the Health app or wear a Watch."
-        case .withSleep:
-            return nil
-        }
-    }
-
     public var title: String {
         switch self {
         case .notAsked: return "Not connected"

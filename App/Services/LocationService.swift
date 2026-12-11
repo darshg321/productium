@@ -28,7 +28,6 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         status = manager.authorizationStatus
     }
 
-    var authorizedAlways: Bool { status == .authorizedAlways }
 
     /// iOS ignores an Always request made while the When-In-Use prompt is up, so ask for When In Use first
     /// and escalate once the answer arrives (and only once).
@@ -69,6 +68,8 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
 
     func currentLocation() async -> CLLocation? {
         await withCheckedContinuation { c in
+            // A second ask before the first fix: the first one gets nil rather than waiting forever.
+            pendingFix?.resume(returning: nil)
             pendingFix = c
             manager.requestLocation()
         }

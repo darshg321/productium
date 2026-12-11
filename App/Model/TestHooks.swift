@@ -12,6 +12,9 @@ import ProductiumCore
 ///   refresh   replan   learn   leaderboard   server [url]   wait <seconds>   shot <name>   dump <name>
 @MainActor
 final class TestHooks {
+    /// The `.id`s `scroll` can reach: Today's (HomeView) and Review's cards.
+    static let cards: Set<String> = ["upnext", "grid", "gaps", "week", "note", "progress", "time", "goals", "mood", "group"]
+
     static let shared = TestHooks()
     private var started = false
     private var running = false
@@ -125,6 +128,8 @@ final class TestHooks {
             await settle(0.6)
             return "ok"
         case "scroll":
+            // An id no card has would scroll nowhere and still pass; the run fails instead.
+            guard Self.cards.contains(arg) else { return "error: no card \(arg) (cards: \(Self.cards.sorted().joined(separator: ", ")))" }
             m.scrollTarget = arg
             await settle(0.9)
             m.scrollTarget = nil
@@ -133,10 +138,6 @@ final class TestHooks {
             dismissSheets()
             m.deepLink = "productium://review"
             await settle(0.8)
-            if arg == "recap" {
-                m.showRecap = true
-                await settle(1.0)
-            }
             return "ok"
         case "now":
             // A Now Live Activity button, as the Lock Screen would press it (stop, start:<title>, yes:<ref>, …).
@@ -236,7 +237,7 @@ final class TestHooks {
         for d in m.fitDecisions { l.append("decision: \(d.message(now: now, calendar: m.cal))") }
         l.append("\n## Tasks")
         for t in s.items where t.isOpen {
-            l.append("\(t.title) — due \(t.due.formatted(date: .abbreviated, time: .shortened)), \(t.completedMinutes)/\(t.estimateMinutes)m"
+            l.append("\(t.title) — due \(t.due.formatted(date: .abbreviated, time: .shortened)), \(TaskProgress.logged(t.id, entries: s.entries, now: now))/\(t.estimateMinutes)m"
                      + (s.taskHistory.warning(for: t).map { " ⚠︎ \($0)" } ?? ""))
         }
         l.append("\n## Learned")
@@ -246,8 +247,8 @@ final class TestHooks {
         for g in s.leaderboard.groups {
             l.append("\n## Leaderboard \(g.name)")
             if let b = s.leaderboard.boards[g.id] {
-                for r in Leaderboard.rows(b, metric: .score, you: g.memberId, today: now, calendar: cal) {
-                    l.append("\(r.rank) \(r.name)\(r.isYou ? " (you)" : "") \(r.label)")
+                for m in b.members {
+                    l.append("\(m.name)\(m.id == g.memberId ? " (you)" : "") \(m.days.last.map { "\($0.d) \($0.score)" } ?? "–")")
                 }
             }
         }

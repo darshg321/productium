@@ -1,7 +1,6 @@
 import Foundation
 
 public struct LearnedModel: Codable, Hashable, Sendable {
-    public var estimateRatio: [String: RunningMean]
     public var adherence: Double
     public var adherenceSamples: Int
     public var hourSuccess: [Double]
@@ -11,38 +10,13 @@ public struct LearnedModel: Codable, Hashable, Sendable {
     /// The last finished day `AdherenceLearner` has read ("yyyy-MM-dd"), so each day is learned once.
     public var learnedThrough: String?
 
-    public static let priorRatio = 1.3
-    public static let priorWeight = 3.0
-
     public init() {
-        estimateRatio = [:]
         adherence = 0.75
         adherenceSamples = 0
         hourSuccess = Array(repeating: 2, count: 24)
         hourFail = Array(repeating: 1, count: 24)
         focusMinutes = 40
         inferredChronotype = nil
-    }
-
-    public struct RunningMean: Codable, Hashable, Sendable {
-        public var mean: Double
-        public var weight: Double
-        public init(mean: Double, weight: Double) { self.mean = mean; self.weight = weight }
-    }
-
-    public func estimateFactor(for kind: TaskKind) -> Double {
-        let m = estimateRatio[kind.rawValue] ?? RunningMean(mean: Self.priorRatio, weight: Self.priorWeight)
-        return min(3.0, max(0.6, m.mean))
-    }
-
-    public mutating func recordCompletion(kind: TaskKind, estimated: Int, actual: Int) {
-        guard estimated > 0, actual > 0 else { return }
-        let ratio = min(4.0, max(0.25, Double(actual) / Double(estimated)))
-        var m = estimateRatio[kind.rawValue] ?? RunningMean(mean: Self.priorRatio, weight: Self.priorWeight)
-        m.weight = min(m.weight, 12)
-        m.mean = (m.mean * m.weight + ratio) / (m.weight + 1)
-        m.weight += 1
-        estimateRatio[kind.rawValue] = m
     }
 
     public mutating func record(session outcome: SessionResult, calendar: Calendar) {
@@ -201,7 +175,7 @@ public enum AdherenceLearner {
         var out: [SessionResult] = []
         for back in stride(from: maxDays, through: 1, by: -1) {
             guard let day = cal.date(byAdding: .day, value: -back, to: today) else { continue }
-            let key = CapacityLearner.dayKey(day, cal)
+            let key = DayKeys.key(day, cal)
             if let through = learned.learnedThrough, key <= through { continue }
             let d = judge(day: day, blocks: history[key] ?? [], entries: entries, items: items, tree: tree, now: now, calendar: cal)
             for s in d.sessions { learned.record(session: s, calendar: cal) }

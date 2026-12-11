@@ -32,6 +32,11 @@ public struct TaxonomyRun: Codable, Hashable, Identifiable, Sendable {
     /// Entry id → its category before the run (only entries the run moved).
     public var remapped: [UUID: CategoryID]
     public var reverted: Bool
+    /// The tree and rules the run left (nil before 1.9): revert keeps categories made since, and the run's filings go.
+    public var treeAfter: CategoryTree?
+    public var rulesBefore: CategoryRules?
+    /// Merged id → where it went, so tasks, buttons and goals follow (`CategoryRetire`).
+    public var merged: [CategoryID: CategoryID]?
 
     public init(id: UUID = UUID(), at: Date, lines: [String], treeBefore: CategoryTree, remapped: [UUID: CategoryID]) {
         self.id = id
@@ -47,6 +52,9 @@ public struct TaxonomyLog: Codable, Hashable, Sendable {
     public var runs: [TaxonomyRun] = []
     public var lastRun: Date?
     public init() {}
+
+    /// Only the newest run can be reverted: an older one would undo everything made since.
+    public var revertible: UUID? { runs.last.flatMap { $0.reverted ? nil : $0.id } }
 }
 
 public enum TaxonomyPass {
@@ -162,8 +170,8 @@ public enum TaxonomyPass {
     /// depth ≤3, no time lost). Returns the run (nil if nothing applied) and why the rest were refused.
     public static func apply(_ ops: [TaxonomyOp], tree: inout CategoryTree, entries: inout [Entry], rules: inout CategoryRules,
                              now: Date) -> (run: TaxonomyRun?, refused: [String]) {
-        let before = tree
-        var remapped: [UUID: CategoryID] = [:]
+        let before = tree, rulesBefore = rules
+        var remapped: [UUID: CategoryID] = [:], merged: [CategoryID: CategoryID] = [:]
         var lines: [String] = [], refused: [String] = []
         let corrected = Set(rules.learned.values.filter(\.byYou).map(\.category))
         func protectedNode(_ id: CategoryID) -> String? {
@@ -191,13 +199,14 @@ public enum TaxonomyPass {
                     refused.append("merge: you filed time under \(tree.node(from)!.name)"); continue
                 }
                 let name = tree.node(from)!.name
-                for c in tree.children(from) { if let i = tree.nodes.firstIndex(where: { $0.id == c.id }) { tree.nodes[i].parentId = into } }
                 for i in entries.indices where entries[i].category == from {
                     if remapped[entries[i].id] == nil { remapped[entries[i].id] = from }
                     entries[i].category = into
                 }
                 rules.remap(from, to: into)
-                tree.nodes.removeAll { $0.id == from }
+                for (k, v) in merged where v == from { merged[k] = into }
+                merged[from] = into
+                tree.retire(from, into: into)
                 lines.append("Merged \(name) into \(tree.pathText(into))")
             case "rename":
                 guard let id = op.id, let name = op.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { refused.append("rename: bad"); continue }
@@ -241,15 +250,47 @@ public enum TaxonomyPass {
         }
         if ops.count > maxOps { refused.append("\(ops.count - maxOps) over the limit of \(maxOps)") }
         guard !lines.isEmpty else { tree = before; return (nil, refused) }
-        return (TaxonomyRun(at: now, lines: lines, treeBefore: before, remapped: remapped), refused)
+        var run = TaxonomyRun(at: now, lines: lines, treeBefore: before, remapped: remapped)
+        run.treeAfter = tree
+        run.rulesBefore = rulesBefore
+        run.merged = merged
+        return (run, refused)
     }
 
-    /// Puts the tree and the moved entries back (entries you've moved since keep your choice).
-    public static func revert(_ run: TaxonomyRun, tree: inout CategoryTree, entries: inout [Entry]) {
-        tree = run.treeBefore
-        for i in entries.indices {
-            guard let old = run.remapped[entries[i].id], !entries[i].filedByYou else { continue }
-            entries[i].category = old
+    /// Puts the tree, the moved entries and the run's filings back (entries you've moved since keep your choice;
+    /// categories made since stay). Returns categories that are gone and where their time goes (`CategoryRetire`).
+    @discardableResult
+    public static func revert(_ run: TaxonomyRun, tree: inout CategoryTree, entries: inout [Entry],
+                              rules: inout CategoryRules) -> [CategoryID: CategoryID] {
+        let current = tree
+        var restored = run.treeBefore
+        let known = Set(run.treeBefore.nodes.map(\.id)).union((run.treeAfter ?? run.treeBefore).nodes.map(\.id))
+        for n in current.nodes {
+            if let i = restored.nodes.firstIndex(where: { $0.id == n.id }) {
+                if n.yours && run.treeAfter?.node(n.id) != n { restored.nodes[i] = n }
+            } else if !known.contains(n.id) || (run.treeAfter == nil && n.yours) {
+                restored.nodes.append(n)
+            }
         }
+        for i in restored.nodes.indices {
+            if let p = restored.nodes[i].parentId, restored.node(p) == nil { restored.nodes[i].parentId = CategoryTree.other }
+        }
+        var gone: [CategoryID: CategoryID] = [:]
+        for n in current.nodes where restored.node(n.id) == nil {
+            gone[n.id] = current.path(n.id).reversed().dropFirst().first { restored.node($0.id) != nil }?.id ?? CategoryTree.other
+        }
+        tree = restored
+        for i in entries.indices {
+            if let old = run.remapped[entries[i].id], !entries[i].filedByYou, tree.node(old) != nil {
+                entries[i].category = old
+            } else if let to = gone[entries[i].category] {
+                entries[i].category = to
+            }
+        }
+        if let before = run.rulesBefore {
+            for (k, r) in rules.learned where !r.byYou && before.learned[k] != r { rules.learned[k] = before.learned[k] }
+        }
+        for (from, to) in gone { rules.remap(from, to: to) }
+        return gone
     }
 }

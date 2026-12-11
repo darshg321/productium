@@ -50,66 +50,6 @@ public struct CheckIn: Codable, Hashable, Identifiable, Sendable {
 }
 
 public enum MarkerParser {
-    public static func parse(_ raw: String, at: Date, commitments: [Commitment], calendar cal: Calendar,
-                             source: MarkerSource = .manual) -> [CheckIn] {
-        let text = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "’", with: "'")
-        guard !text.isEmpty else { return [] }
-        let morning = cal.component(.hour, from: at) < 12
-        func ev(_ activity: String, _ cat: TimeCategory, _ phase: MarkerPhase) -> CheckIn {
-            CheckIn(at: at, phrase: raw, activity: activity, category: cat, phase: phase, source: source)
-        }
-        func has(_ any: [String]) -> Bool { any.contains { text.contains($0) } }
-
-        if has(["woke up", "just woke", "awake now", "i'm up", "im up"]) { return [ev("wake", .sleep, .end)] }
-        if has(["going to bed", "going to sleep", "goodnight", "good night", "in bed"]) { return [ev("sleep", .sleep, .start)] }
-        if has(["left home", "leaving home", "leaving the house", "left the house", "heading out", "out the door"]) {
-            return [ev(morning ? "to_school" : "out", .commute, .start)]
-        }
-        if has(["at school", "got to school", "arrived at school", "arrived school", "reached school", "in school"]) {
-            return [ev("to_school", .commute, .end), ev("school", .school, .start)]
-        }
-        if has(["left school", "leaving school", "school's out", "schools out", "school out", "done with school", "school done", "finished school"]) {
-            return [ev("school", .school, .end), ev("from_school", .commute, .start)]
-        }
-        let words = Set(text.split(whereSeparator: { !$0.isLetter && $0 != "'" }).map(String.init))
-        if has(["got home", "back home", "at home", "home now", "i'm home", "im home", "arrived home"]) || (words.contains("home") && words.count <= 2) {
-            return [ev(morning ? "out" : "from_school", .commute, .end)]
-        }
-
-        let endVerbs = ["finished ", "done with ", "ended ", "end of ", "ending ", "just finished ", "out of "]
-        let startVerbs = ["starting ", "started ", "start ", "beginning ", "begin ", "at ", "going to ", "heading to "]
-        var phase: MarkerPhase = .point
-        var subject = text
-        for v in endVerbs where text.hasPrefix(v) { phase = .end; subject = String(text.dropFirst(v.count)); break }
-        if phase == .point {
-            for v in startVerbs where text.hasPrefix(v) { phase = .start; subject = String(text.dropFirst(v.count)); break }
-        }
-        if phase == .point {
-            for suffix in [" done", " finished", " over"] where text.hasSuffix(suffix) {
-                phase = .end; subject = String(text.dropLast(suffix.count))
-            }
-        }
-        subject = subject.replacingOccurrences(of: " class", with: "")
-            .replacingOccurrences(of: " practice", with: "")
-            .replacingOccurrences(of: "the ", with: "")
-            .replacingOccurrences(of: "my ", with: "")
-            .trimmingCharacters(in: .whitespaces)
-        guard phase != .point, !subject.isEmpty else { return [] }
-
-        let studyWords = ["homework", "studying", "study", "essay", "revision", "revising", "reading", "assignment", "application"]
-        if let c = commitments.first(where: { normalise($0.title).contains(subject) || subject.contains(normalise($0.title)) }) {
-            return [ev(normalise(c.title), TimeCategory.from(c.kind), phase)]
-        }
-        if studyWords.contains(where: { subject.contains($0) }) { return [ev("study", .study, phase)] }
-        let hour = cal.component(.hour, from: at)
-        let schoolish = ["math", "english", "history", "science", "bio", "chem", "physics", "french", "spanish", "art", "gym", "pe", "lunch", "period"]
-        if schoolish.contains(where: { subject.contains($0) }) && (7...16).contains(hour) {
-            return [ev(subject, .school, phase)]
-        }
-        return [ev(subject, .free, phase)]
-    }
-
     public static func normalise(_ s: String) -> String {
         s.lowercased().replacingOccurrences(of: " class", with: "").replacingOccurrences(of: " practice", with: "")
             .trimmingCharacters(in: .whitespaces)
@@ -126,6 +66,8 @@ public struct Segment: Codable, Hashable, Sendable {
 }
 
 public struct DayInputs: Sendable {
+    /// Getting home, from location (`AppState.homeArrivals`), for Mixed Home Time.
+    public var homeArrivals: [Date] = []
     public var day: Date
     /// Your timetable and everything else timed (v1.2): the days' fixed time comes from here.
     public var entries: [Entry]
@@ -189,7 +131,7 @@ public enum TimelineBuilder {
             .sorted { $0.start < $1.start }
         // What the log says happened (resolved by rank, up to now); planned and assumed time shows ahead of that.
         let nowOrEnd = min(now ?? dayEnd, dayEnd)
-        let slices = TimeLog.past(d.entries, in: DateInterval(start: dayStart, end: dayEnd), now: nowOrEnd, book: d.dayRules, calendar: cal)
+        let slices = TimeLog.past(d.entries, in: DateInterval(start: dayStart, end: dayEnd), now: nowOrEnd, book: d.dayRules, homeArrivals: d.homeArrivals, calendar: cal)
         for o in occ where o.end > nowOrEnd { paint(max(o.start, nowOrEnd), o.end, o.category, o.title, observed: false) }
         for sl in slices { if let e = sl.entry, e.assumed { paint(sl.start, sl.end, d.categories.legacy(e.category), e.title, observed: false) } }
         let checkedIn = Set(slices.compactMap(\.entry).flatMap { $0.entry.topics })
@@ -243,7 +185,7 @@ public enum TimelineBuilder {
         }
 
         // Screenshot minutes have no timestamps. Whatever the timed sessions don't cover is placed in free time
-        // (evening first, then the afternoon) and marked inferred, so Your Week shows it. Real study or check-ins
+        // (evening first, then the afternoon) and marked inferred, so Review shows it. Real study or check-ins
         // painted after this still win. (v1.1 C9)
         if let scr = d.screen?.distractingMinutes, scr > 0 {
             var need = scr - cat.reduce(0) { $0 + ($1 == .screen ? 1 : 0) }
@@ -277,18 +219,6 @@ public enum TimelineBuilder {
         return out
     }
 
-    static func display(_ activity: String) -> String {
-        switch activity {
-        case "to_school": return "To school"
-        case "from_school": return "Home from school"
-        case "school": return "School"
-        case "study": return "Study"
-        case "sleep", "wake": return "Sleep"
-        case "out": return "Out"
-        default: return activity.prefix(1).uppercased() + activity.dropFirst()
-        }
-    }
-
     public static func totals(_ segments: [Segment], screen: ScreenDay?) -> [TimeCategory: Int] {
         var t: [TimeCategory: Int] = [:]
         for s in segments { t[s.category, default: 0] += s.minutes }
@@ -298,7 +228,7 @@ public enum TimelineBuilder {
             let extra = max(0, scr - (t[.screen] ?? 0))
             let carved = min(extra, t[.free] ?? 0)
             t[.free, default: 0] -= carved
-            t[.screen, default: 0] += extra
+            t[.screen, default: 0] += carved
         }
         return t
     }

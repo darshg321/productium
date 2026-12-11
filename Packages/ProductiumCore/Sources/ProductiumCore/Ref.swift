@@ -2,10 +2,6 @@ import Foundation
 
 public enum Ref {
     public static func task(_ id: UUID) -> String { "t" + short(id.uuidString) }
-    public static func activity(_ id: UUID) -> String { "a" + short(id.uuidString) }
-    public static func event(_ id: String) -> String { "e" + short(id) }
-    public static func alarm(_ id: UUID) -> String { "r" + short(id.uuidString) }
-    public static func reminder(_ id: UUID) -> String { "n" + short(id.uuidString) }
 
     static func short(_ s: String) -> String {
         if UUID(uuidString: s) != nil { return String(s.lowercased().filter(\.isHexDigit).prefix(6)) }

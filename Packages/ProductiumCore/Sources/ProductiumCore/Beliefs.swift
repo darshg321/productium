@@ -192,6 +192,8 @@ public struct Beliefs: Codable, Hashable, Sendable {
         guard var b = self[id] else { return }
         b.value = b.prior
         b.stated = nil
+        b.pinned = nil
+        b.before = nil
         b.samples = 0
         b.evidence = []
         b.source = "prior"
@@ -202,9 +204,9 @@ public struct Beliefs: Codable, Hashable, Sendable {
 
     public static func routines(_ rs: [Routine]) -> [Belief] {
         rs.map { r in
-            Belief(group: "routines", key: r.id, label: r.name, value: Double(r.samples.median ?? r.stated ?? r.defaultMinutes), unit: "min",
-                   stated: r.stated.map(Double.init), samples: r.samples.count, evidence: (r.range.map { ["Usually \($0.lowerBound)–\($0.upperBound) min"] } ?? []) + r.samples.suffix(5).map { "Took \($0) min" },
-                   source: r.samples.isEmpty ? (r.stated == nil ? "prior" : "you") : "check-ins", prior: Double(r.defaultMinutes))
+            Belief(group: "routines", key: r.id, label: r.name, value: Double(r.samples.median ?? r.defaultMinutes), unit: "min",
+                   samples: r.samples.count, evidence: (r.range.map { ["Usually \($0.lowerBound)–\($0.upperBound) min"] } ?? []) + r.samples.suffix(5).map { "Took \($0) min" },
+                   source: r.samples.isEmpty ? "prior" : "check-ins", prior: Double(r.defaultMinutes))
         }
     }
 

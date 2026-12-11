@@ -1,7 +1,7 @@
 import XCTest
 @testable import ProductiumCore
 
-final class V175Tests: XCTestCase {
+final class ScheduleAndCategoryRegressionTests: XCTestCase {
     let cal = Fx.cal
 
     func testWorkWithoutTasksUsesTargetAndLoggedSocialMediaCounts() {
@@ -159,20 +159,6 @@ final class V175Tests: XCTestCase {
         XCTAssertFalse(SetupProblems.find(x).contains { $0.fix == .shortcutsGuide })
         x.categoryAutomationSeen = now.addingTimeInterval(-25 * 3600)
         XCTAssertTrue(SetupProblems.find(x).contains { $0.fix == .shortcutsGuide })
-    }
-
-    func testStreakShowsWhyEachRecentDayCounted() {
-        let now = Fx.mon(11, plusDays: 1)
-        var s = AppState()
-        s.appOpens = [Fx.mon(0)]
-        s.entries = [
-            Entry(title: "Sleep", start: Fx.mon(0), end: Fx.mon(8), category: CategoryTree.sleep, source: .health),
-            Entry(title: "Work", start: Fx.mon(8), end: Fx.mon(23), category: CategoryTree.work, source: .you, createdAt: now),
-        ]
-        let streak = TrackingStreak.make(s, now: now, calendar: cal)
-        XCTAssertEqual(streak.current, 1)
-        XCTAssertEqual(streak.recent.map(\.untracked), [60])
-        XCTAssertTrue(streak.boxSummary.contains("60 min untracked (counts)"))
     }
 
     func testSubscriptionMessageUsesServerTimeZone() {

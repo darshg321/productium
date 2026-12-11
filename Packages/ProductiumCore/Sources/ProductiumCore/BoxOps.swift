@@ -68,7 +68,7 @@ public struct BoxFields: Codable, Hashable, Sendable {
     public var target: Int?
     public var period: String?
     public var atMost: Bool?
-    /// A category's colour (K1: "make volleyball green"), a `CategoryPalette` name.
+    /// A category's colour (K1: "make volleyball green"), a `Palette` name.
     public var colour: String?
 
     public init(title: String? = nil, start: String? = nil, end: String? = nil, day: String? = nil, category: String? = nil,
@@ -164,8 +164,6 @@ public struct BoxReceipt: Hashable, Sendable {
     public var placesBefore: PlaceBook?
     var plannedRemoved: [Entry] = []
     var taskRecordsBefore: [UUID: TaskRecord?] = [:]
-    var estimatesBefore: [String: LearnedModel.RunningMean?] = [:]
-    var estimatesAfter: [String: LearnedModel.RunningMean] = [:]
     public init() {}
 
     /// v1.5 C4: the reply follows what actually happened, not the model's text. When nothing it asked for worked, the
@@ -200,6 +198,7 @@ public struct BoxState: Sendable {
     public var here: PlaceVisit?
     /// The planner's future entries (shown in the context with refs). Editing or removing one makes it yours.
     public var planned: [Entry] = []
+    public var categoryRules = CategoryRules()
 
     public init(entries: [Entry] = [], rules: [Rule] = [], items: [WorkItem] = [], categories: CategoryTree = CategoryTree(),
                 dayRules: DayRuleBook = DayRuleBook(), sleepFloorMinutes: Int = 420) {
@@ -290,9 +289,6 @@ public enum BoxApplier {
             s.taskHistory.records.removeAll { $0.id == id }
             if let old { s.taskHistory.add(old) }
         }
-        for (kind, old) in r.estimatesBefore where s.learned.estimateRatio[kind] == r.estimatesAfter[kind] {
-            s.learned.estimateRatio[kind] = old
-        }
         if let p = r.placesBefore { s.places = p }
     }
 
@@ -325,6 +321,19 @@ public enum BoxApplier {
             }
             if v.count == 10, let d = DayKeys.date(v, cal) { return d }
             return AIMapper.parseDate(v, timeZone: cal.timeZone)
+        }
+
+        /// A bare clock end ("07:00") before the start is the next morning: "sleep 23:00–07:00".
+        func end(_ v: String?, after start: Date, _ f: BoxFields) -> Date? {
+            guard let e = time(v, f) else { return nil }
+            let bare = v.map { !$0.contains("-") && ClockText.timeOfDay($0.trimmingCharacters(in: .whitespaces)) != nil } ?? false
+            return bare && e < start ? cal.date(byAdding: .day, value: 1, to: e) : e
+        }
+
+        /// A due date without a time is the end of that day ("due 2026-12-15" isn't midnight the night before).
+        func dueDate(_ v: String?, _ f: BoxFields) -> Date? {
+            guard let v = v?.trimmingCharacters(in: .whitespaces), v.count == 10, let d = DayKeys.date(v, cal) else { return time(v, f) }
+            return Days.endOfDay(d, cal)
         }
 
         func dayOnly(_ v: String?) -> Date? { v.flatMap { DayKeys.date(String($0.prefix(10)), cal) } }
@@ -427,7 +436,7 @@ public enum BoxApplier {
         mutating func addEntry(_ f: BoxFields, _ s: inout BoxState) {
             guard let title = f.title?.trimmingCharacters(in: .whitespaces), !title.isEmpty,
                   let start = time(f.start, f) else { return problem("An entry needs a title and a start") }
-            let end = time(f.end, f)
+            let end = end(f.end, after: start, f)
             // end == start is a moment (an alarm, a reminder): it shows on the day but counts no time.
             if let end, end < start { return problem("“\(title)” ends before it starts") }
             let matched = f.task == nil && f.repeats == nil ? TaskMatch.task(for: title, in: s.items) : nil
@@ -480,19 +489,28 @@ public enum BoxApplier {
         }
 
         mutating func changeEntry(_ op: BoxOp, _ s: inout BoxState) {
+            // A failed change leaves a planned block planned: `find` may adopt it, so snapshot before.
+            let old = s.entries, oldPlanned = s.planned, oldRemoved = r.plannedRemoved, oldBefore = r.before
+            func fail(_ p: String, _ s: inout BoxState) {
+                s.entries = old
+                s.planned = oldPlanned
+                r.plannedRemoved = oldRemoved
+                r.before = oldBefore
+                problem(p)
+            }
             guard var (i, occ) = find(op.ref, &s) else { return problem("Couldn't find entry \(op.ref ?? "?")") }
             var f = op.fields
             // A bare "09:53" in a change means that time on the entry's own day (or the occurrence's), not today.
             if f.day == nil { f.day = occ ?? DayKeys.key(s.entries[i].start, cal) }
-            let old = s.entries
             // One occurrence of a series, or a calendar event: it becomes your own entry, the original is skipped.
             if s.entries[i].source == .calendar && occ == nil { occ = DayKeys.key(s.entries[i].start, cal) }
             if let key = occ {
                 if s.entries[i].repeats != nil {
                     guard let one = Days.detach(&s.entries[i], occurrence: key, calendar: cal, now: now) else {
-                        return problem("“\(s.entries[i].title)” doesn't happen on \(key)")
+                        return fail("“\(s.entries[i].title)” doesn't happen on \(key)", &s)
                     }
                     s.entries.append(one)
+                    i = s.entries.count - 1
                 } else if s.entries[i].source == .calendar {
                     var one = s.entries[i]
                     s.entries[i].marks[key] = .skipped
@@ -500,8 +518,10 @@ public enum BoxApplier {
                     one.source = .you
                     one.marks = [:]
                     s.entries.append(one)
+                    i = s.entries.count - 1
+                } else {
+                    occ = nil
                 }
-                i = s.entries.count - 1
             }
             var e = s.entries[i]
             if let t = f.title { e.title = String(t.prefix(120)) }
@@ -513,8 +533,8 @@ public enum BoxApplier {
                 e.start = st
                 if e.end != nil && !happened { e.end = st.addingTimeInterval(len) }
             }
-            if let en = time(f.end, f) { e.end = en }
-            if let end = e.end, end <= e.start { s.entries = old; return problem("“\(e.title)” would end before it starts") }
+            if let en = end(f.end, after: e.start, f) { e.end = en }
+            if let end = e.end, end <= e.start { return fail("“\(e.title)” would end before it starts", &s) }
             if f.category != nil { e.category = category(f.category, fallback: e.category, &s) }
             if let t = f.topics { e.topics = t }
             if let n = f.note { e.note = n }
@@ -641,7 +661,7 @@ public enum BoxApplier {
 
         mutating func addTask(_ f: BoxFields, _ s: inout BoxState) {
             guard let title = f.title?.trimmingCharacters(in: .whitespaces), !title.isEmpty,
-                  let due = time(f.due, f) else { return problem("A task needs a title and a due time") }
+                  let due = dueDate(f.due, f) else { return problem("A task needs a title and a due time") }
             var item = WorkItem(title: String(title.prefix(120)), kind: f.kind.flatMap(TaskKind.init(rawValue:)) ?? .other,
                                 due: due, estimateMinutes: f.minutes, importance: f.importance ?? 3,
                                 difficulty: f.difficulty ?? 2, topics: f.topics ?? [], notes: f.note, source: .ai, createdAt: now)
@@ -700,7 +720,7 @@ public enum BoxApplier {
                 return r.lines.append("Reopened: \(t.title)")
             }
             if let v = f.title { t.title = String(v.prefix(120)) }
-            if let v = time(f.due, f) { t.due = v }
+            if let v = dueDate(f.due, f) { t.due = v }
             if let v = f.minutes { t.reviseEstimate(v) }
             if let v = f.kind.flatMap(TaskKind.init(rawValue:)) { t.kind = v }
             if let v = f.difficulty { t.difficulty = max(1, min(3, v)) }
@@ -768,14 +788,8 @@ public enum BoxApplier {
             s.items[i].doneAt = now
             let t = s.items[i]
             snapTaskRecord(id, s)
-            let record = TaskHistory.record(t, cleared: !done, why: why, entries: s.entries, now: now, calendar: cal)
+            let record = TaskHistory.record(t, why: why, entries: s.entries, now: now, calendar: cal)
             s.taskHistory.add(record)
-            if done, record.actual >= 10, !s.items.contains(where: { $0.parentId == id }) {
-                let kind = t.kind.rawValue
-                if r.estimatesBefore[kind] == nil { r.estimatesBefore[kind] = .some(s.learned.estimateRatio[kind]) }
-                s.learned.recordCompletion(kind: t.kind, estimated: t.originalEstimate ?? t.estimateMinutes, actual: record.actual)
-                r.estimatesAfter[kind] = s.learned.estimateRatio[kind]
-            }
             if done, let parent = t.parentId, !s.items.contains(where: { $0.parentId == parent && $0.isOpen }),
                let j = s.items.firstIndex(where: { $0.id == parent }) {
                 finishTask(j, done: true, why: nil, &s)
@@ -798,11 +812,21 @@ public enum BoxApplier {
             s.taskHistory.records.removeAll { $0.id == id }
         }
 
+        /// A task and its steps; their unworked planned sessions go too (logged time stays in the log).
         mutating func removeTask(_ op: BoxOp, _ s: inout BoxState) {
             guard let i = task(op.ref, s) else { return problem("Couldn't find task \(op.ref ?? "?")") }
-            snapTask(s.items[i].id, s)
+            let id = s.items[i].id
             r.lines.append("Deleted task \(s.items[i].title)")
-            s.items.remove(at: i)
+            let ids = Set(s.items.filter { $0.id == id || $0.parentId == id }.map(\.id))
+            for t in ids { snapTask(t, s) }
+            let old = s.entries
+            r.plannedRemoved += s.planned.filter { $0.taskId.map(ids.contains) == true && Sessions.isUnworkedPlan($0) }
+            for t in ids {
+                Sessions.clearPlanned(of: t, in: &s.entries)
+                Sessions.clearPlanned(of: t, in: &s.planned)
+            }
+            snapAll(old, s.entries)
+            s.items.removeAll { ids.contains($0.id) }
         }
 
         // MARK: Rules
@@ -981,10 +1005,13 @@ public enum BoxApplier {
                 let into = category(f.category, fallback: s.categories.node(id)?.parentId ?? CategoryTree.other, &s)
                 guard into != id, !s.categories.isUnder(into, id) else { return problem("Merge it into what?") }
                 let old = s.entries
-                for k in s.entries.indices where s.entries[k].category == id { s.entries[k].category = into }
-                for c in s.categories.children(id) { if let j = s.categories.nodes.firstIndex(where: { $0.id == c.id }) { s.categories.nodes[j].parentId = into } }
+                for t in s.items where t.category == id { snapTask(t.id, s) }
+                if r.quickStartsBefore == nil { r.quickStartsBefore = s.quickStarts }
+                if r.goalsBefore == nil { r.goalsBefore = s.goals }
                 let name = s.categories.pathText(id)
-                s.categories.nodes.removeAll { $0.id == id }
+                s.categories.retire(id, into: into)
+                CategoryRetire.remap([id: into], entries: &s.entries, items: &s.items, quickStarts: &s.quickStarts,
+                                     goals: &s.goals, rules: &s.categoryRules)
                 snapAll(old, s.entries)
                 r.lines.append("Merged \(name) into \(s.categories.pathText(into))")
             default: problem("category \(op.verb.rawValue) isn't handled here")

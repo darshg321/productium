@@ -88,7 +88,8 @@ struct TaxonomyRunsView: View {
             ForEach(model.state.taxonomy.runs.reversed()) { r in
                 Section(r.at.formatted(date: .abbreviated, time: .shortened)) {
                     ForEach(r.lines, id: \.self) { Text($0).font(.subheadline) }
-                    if r.reverted { Text("Reverted").foregroundStyle(.secondary) } else { Button("Revert") { model.revertTaxonomy(r.id) } }
+                    if r.reverted { Text("Reverted").foregroundStyle(.secondary) }
+                    else if model.state.taxonomy.revertible == r.id { Button("Revert") { model.revertTaxonomy(r.id) } }
                 }
             }
         }
@@ -231,7 +232,7 @@ struct WhereSection: View {
                 }
             }
         } header: { Text("Where Your Time Went") } footer: {
-            Text("Name a place by telling the box where you are (“this is the library”), or when Today asks.")
+            Text("Name a place here, or by telling the box where you are (“this is the library”).")
         }
     }
 

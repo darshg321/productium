@@ -78,7 +78,6 @@ struct TasksView: View {
                     Button("Add Task", systemImage: "plus") { adding = true }
                 }
             }
-            .streakToolbar()
             .sheet(item: $clearing) { ClearSheet(item: $0) }
             .sheet(isPresented: $adding) { TaskEditor() }
             .sheet(isPresented: $reviewingWhiteboard) { WhiteboardRequests() }
@@ -153,7 +152,7 @@ struct TaskRow: View {
 
     var body: some View {
         let steps = model.state.items.filter { $0.parentId == item.id }
-        let left = TaskBoard.minutesLeft(item, steps: steps, factor: 1, entries: model.state.entries)
+        let left = TaskBoard.minutesLeft(item, steps: steps, factor: 1, entries: model.state.entries, now: Date())
         let logged = TaskProgress.logged(item.id, entries: model.state.entries, now: Date())
         let next = TaskBoard.nextSession(for: item, steps: steps, plan: model.state.plan, now: now)
         let short = (model.state.plan.shortfalls[item.id] ?? 0) > 0

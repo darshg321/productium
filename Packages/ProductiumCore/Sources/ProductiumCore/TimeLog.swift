@@ -148,19 +148,6 @@ public enum TimeLog {
         return mark != .skipped && (mark == .confirmed || e.isRunning || e.createdAt >= e.start.addingTimeInterval(-60))
     }
 
-    /// Splits a one-off entry in two at `at`. Returns the id of the second part.
-    @discardableResult
-    public static func split(_ id: UUID, at: Date, entries: inout [Entry]) -> UUID? {
-        guard let i = entries.firstIndex(where: { $0.id == id }), entries[i].repeats == nil,
-              entries[i].start < at, (entries[i].end ?? .distantFuture) > at else { return nil }
-        var b = entries[i]
-        b.id = UUID()
-        b.start = at
-        entries[i].end = at
-        entries.append(b)
-        return b.id
-    }
-
     /// The log as non-overlapping slices over `range`, highest rank winning each minute (B.0), newer winning ties.
     /// Time nothing covers is an Untracked slice. Pass the occurrences you want counted (e.g. only up to now, or
     /// without `plan` entries).
@@ -244,7 +231,7 @@ public enum TimeLog {
     /// untracked stretch over 15 minutes).
     public static let transitionMinutes = TrackPrompts.goalMinutes
 
-    /// v1.7.6: an untracked gap this short doesn't count against the Tracked ring, the score or the streak.
+    /// v1.7.6: an untracked gap this short doesn't count against the Tracked ring or the score.
     public static func countsAsUntracked(_ s: LogSlice) -> Bool {
         s.entry == nil && s.end.timeIntervalSince(s.start) > Double(transitionMinutes) * 60
     }
@@ -318,16 +305,6 @@ public enum TimeLog {
         if e.taskId != nil { return true }
         return tree.group(s.category) == .productive && !tree.isUnder(s.category, CategoryTree.school)
             && e.source != .calendar && e.source != .plan
-    }
-
-    /// v1.5: the last stretch of work you finished (≥10 min, in the last 3 hours) that has no focus rating yet.
-    /// v1.6 D3: only time that happened: not skipped, not a session placed ahead that nobody tracked.
-    public static func unratedWork(_ entries: [Entry], tree: CategoryTree, now: Date) -> Entry? {
-        entries.filter { e in
-            guard e.source == .you, e.repeats == nil, e.focus == nil, let end = e.end, end <= now, end > now.addingTimeInterval(-3 * 3600),
-                  end.timeIntervalSince(e.start) >= 600, !e.marks.values.contains(.skipped), !Sessions.isUnworkedPlan(e) else { return false }
-            return e.taskId != nil || tree.isUnder(e.category, CategoryTree.work)
-        }.max { ($0.end ?? $0.start) < ($1.end ?? $1.start) }
     }
 
     /// Minutes of rated work per focus level (v1.6: 1 unfocused, 2 focused) in `range`.
@@ -424,9 +401,14 @@ public extension LocationTrace {
 }
 
 public extension AppState {
-    /// `TimeLog.past` with getting home from location visits as evidence for Mixed Home Time.
+    /// Getting home, from location visits: evidence for Mixed Home Time. Every reader of the log passes these
+    /// (`homeArrivals:`), so a day's numbers are the same in the log, the score, goals and prompts.
+    func homeArrivals(in range: DateInterval) -> [Date] {
+        trace.homeArrivals(home: places.first { $0.id == "home" }, book: placeBook, in: range)
+    }
+
+    /// `TimeLog.past` with this state's day rules and home arrivals.
     func past(in range: DateInterval, now: Date, calendar cal: Calendar) -> [LogSlice] {
-        TimeLog.past(entries, in: range, now: now, book: dayRules,
-                     homeArrivals: trace.homeArrivals(home: places.first { $0.id == "home" }, book: placeBook, in: range), calendar: cal)
+        TimeLog.past(entries, in: range, now: now, book: dayRules, homeArrivals: homeArrivals(in: range), calendar: cal)
     }
 }

@@ -48,8 +48,6 @@ struct NowAttributes: ActivityAttributes {
         var rings: Rings?
         /// "Sorting categories": Claude is working in the background.
         var busy: String?
-        /// The tracking streak in days (optional so older activities still decode).
-        var streak: Int?
     }
 }
 

@@ -1,21 +1,27 @@
-"""Productium server: the app's one address on the internet (https://productium.darsh.app).
+"""Productium server: the app's one address on the internet (productium.darsh.app; preview.productium.darsh.app).
 
-Caddy on the Pi sends these paths here (127.0.0.1:8790) and every other /v1/* and /health to claude-server
-(127.0.0.1:8787), which stays bound to localhost:
+Caddy sends these paths here (127.0.0.1:8790, preview 8791); every other /v1/* and /health goes to claude-server
+(127.0.0.1:8787), which stays bound to localhost.
 
-  GET    /v1/g/:group                 the group's members (leaderboard, same API as the old Cloudflare Worker)
-  PUT    /v1/g/:group/m/:member       your row; `Authorization: Bearer <member key>` (the first write sets it)
-  DELETE /v1/g/:group/m/:member       leave the group
-  PUT    /v1/backup                   an encrypted backup (the app encrypts; the server never sees the data)
-  GET    /v1/backup                   the newest one
-  GET    /v1/backup/list              [{at, bytes}], newest first
-  GET    /health                      liveness (only reachable on the Pi)
-  /v1/wb/*, /whiteboard                v1.8 Whiteboard: one synced Excalidraw canvas per device (`whiteboard.py`)
+  GET    /v1/g/:group                       the group's members (leaderboard)
+  PUT    /v1/g/:group/m/:member             your row; `Authorization: Bearer <member key>` (the first write claims it)
+  DELETE /v1/g/:group/m/:member             leave the group
+  GET|PUT /v1/g/:group/m/:member/activity   members' live days / your day (members only)
+  PUT|POST /v1/g/:group/m/:member/pick      pick another member's task for a day / mark your pick done
+  PUT    /v1/backup                         an encrypted backup (the app encrypts; the server never sees the data)
+  GET    /v1/backup                         the newest one
+  GET    /v1/backup/list                    [{at, bytes}], newest first (also for reading a backup by hand)
+  GET    /v1/backup/proposal?after=         a backup staged for the phone to offer (204: none newer)
+  /v1/wb/pair, /session(s), /scene, /view/:client, /files/:id, /ops[/:id]   Whiteboard (`whiteboard.py`)
+  GET    /, /whiteboard, /whiteboard/assets/*                              the Whiteboard page (built from web/)
+  GET    /health                            liveness (only reachable on the Pi)
 
-Backups are keyed by the device's claude-server key (`x-api-key`), checked against claude-server's /v1/usage.
+Backups and the phone's Whiteboard calls are keyed by the device's claude-server key (`x-api-key`), checked against
+claude-server's /v1/usage; browsers use a Whiteboard session token instead.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -50,6 +56,28 @@ def json_response(body, status: int = 200) -> JSONResponse:
     return JSONResponse(body, status_code=status, headers={"cache-control": "no-store"})
 
 
+# SQLite and file writes block; they run in worker threads so one slow write (a 40 MB backup) doesn't stall the rest.
+run = asyncio.to_thread
+
+
+def bearer(request: Request) -> str | None:
+    """The member key from `Authorization: Bearer <key>` (any case) or a bare key, when it's a valid id."""
+    auth = request.headers.get("authorization", "").strip()
+    if auth.lower().startswith("bearer "):
+        auth = auth[7:].strip()
+    return auth if ID.fullmatch(auth) else None
+
+
+async def read_body(request: Request, limit: int) -> bytes:
+    """The request body, or OverflowError past `limit` bytes (checked as it streams, not after)."""
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw) > limit:
+            raise OverflowError
+    return bytes(raw)
+
+
 def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
     s = settings or Settings()
     s.data_dir.mkdir(parents=True, exist_ok=True)
@@ -69,68 +97,59 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
 
     @app.get("/v1/g/{group}")
     async def group(group: str):
-        if not ID.match(group):
+        if not ID.fullmatch(group):
             return json_response({"error": "not found"}, 404)
-        return json_response({"members": board.members(group)})
+        return json_response({"members": await run(board.members, group)})
 
     @app.api_route("/v1/g/{group}/m/{member}", methods=["PUT", "DELETE", "GET", "POST"])
     async def member(group: str, member: str, request: Request):
-        if not ID.match(group) or not ID.match(member):
+        if not ID.fullmatch(group) or not ID.fullmatch(member):
             return json_response({"error": "not found"}, 404)
-        auth = request.headers.get("authorization", "")
-        auth = auth[7:].strip() if auth.lower().startswith("bearer ") else auth.strip()
-        if not ID.match(auth):
+        key = bearer(request)
+        if not key:
             return json_response({"error": "missing key"}, 401)
-        digest = hashlib.sha256(auth.encode()).hexdigest()
-        owner = board.owner(group, member)
-        if owner and owner != digest:
-            return json_response({"error": "not your row"}, 403)
+        digest = hashlib.sha256(key.encode()).hexdigest()
         if request.method == "DELETE":
-            board.delete(group, member)
-            return json_response({"ok": True})
+            status = await run(board.delete, group, member, digest)
+            return json_response({"ok": True} if status == 200 else {"error": "not your row"}, status)
         if request.method != "PUT":
             return json_response({"error": "method"}, 405)
-        raw = await request.body()
-        if len(raw) > Board.MAX_BODY:
-            return json_response({"error": "too big"}, 413)
         try:
-            post = clean(json.loads(raw))
+            post = clean(json.loads(await read_body(request, Board.MAX_BODY)))
+        except OverflowError:
+            return json_response({"error": "too big"}, 413)
         except ValueError:
             return json_response({"error": "bad json"}, 400)
         if not post:
             return json_response({"error": "bad post"}, 400)
-        if not owner and board.count(group) >= Board.MAX_MEMBERS:
-            return json_response({"error": "group full"}, 409)
-        board.put(group, member, digest, post)
-        return json_response({"ok": True})
+        status = await run(board.put, group, member, digest, post)
+        errors = {403: "not your row", 409: "group full"}
+        return json_response({"ok": True} if status == 200 else {"error": errors[status]}, status)
 
     @app.api_route("/v1/g/{group}/m/{member}/activity", methods=["GET", "PUT"])
     async def activity(group: str, member: str, request: Request):
         if not ID.fullmatch(group) or not ID.fullmatch(member):
             return json_response({"error": "not found"}, 404)
-        auth = request.headers.get("authorization", "").removeprefix("Bearer ")
-        if not ID.fullmatch(auth):
+        key = bearer(request)
+        if not key:
             return json_response({"error": "missing key"}, 401)
-        digest = hashlib.sha256(auth.encode()).hexdigest()
-        if board.owner(group, member) != digest:
+        digest = hashlib.sha256(key.encode()).hexdigest()
+        if not await run(board.is_member, group, member, digest):
             return json_response({"error": "not a member"}, 403)
         if request.method == "GET":
             at = request.query_params.get("at")
             if at is not None and not (at.isdigit() and len(at) <= 11):
                 return json_response({"error": "bad at"}, 400)
-            return json_response({"members": board.activity_members(group, int(at) if at else None)})
-        raw = bytearray()
-        async for chunk in request.stream():
-            if len(raw) + len(chunk) > Board.MAX_ACTIVITY_BODY:
-                return json_response({"error": "too big"}, 413)
-            raw.extend(chunk)
+            return json_response({"members": await run(board.activity_members, group, int(at) if at else None)})
         try:
-            post = clean_activity(json.loads(raw), time.time())
+            post = clean_activity(json.loads(await read_body(request, Board.MAX_ACTIVITY_BODY)), time.time())
+        except OverflowError:
+            return json_response({"error": "too big"}, 413)
         except (ValueError, RecursionError):
             post = None
         if not post:
             return json_response({"error": "bad activity"}, 400)
-        status = board.put_activity(group, member, digest, post)
+        status = await run(board.put_activity, group, member, digest, post)
         return json_response({"ok": status == 200}, status)
 
     @app.api_route("/v1/g/{group}/m/{member}/pick", methods=["PUT", "POST"])
@@ -138,27 +157,26 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         """PUT picks another member's task for a day; POST marks your own pick done (or not)."""
         if not ID.fullmatch(group) or not ID.fullmatch(member):
             return json_response({"error": "not found"}, 404)
-        auth = request.headers.get("authorization", "").removeprefix("Bearer ")
-        if not ID.fullmatch(auth):
+        key = bearer(request)
+        if not key:
             return json_response({"error": "missing key"}, 401)
-        digest = hashlib.sha256(auth.encode()).hexdigest()
-        raw = await request.body()
-        if len(raw) > 2048:
-            return json_response({"error": "too big"}, 413)
+        digest = hashlib.sha256(key.encode()).hexdigest()
         try:
-            body = json.loads(raw)
+            body = json.loads(await read_body(request, 2048))
+        except OverflowError:
+            return json_response({"error": "too big"}, 413)
         except ValueError:
             return json_response({"error": "bad json"}, 400)
         day = body.get("day") if isinstance(body, dict) else None
         if not isinstance(day, str) or not DAY.fullmatch(day):
             return json_response({"error": "bad day"}, 400)
         if request.method == "POST":
-            status = board.pick_done(group, member, digest, day, bool(body.get("done", True)))
+            status = await run(board.pick_done, group, member, digest, day, bool(body.get("done", True)))
             return json_response({"ok": status == 200}, status)
         target, title = body.get("member"), body.get("title")
         if not isinstance(target, str) or not ID.fullmatch(target) or not isinstance(title, str) or not title.strip():
             return json_response({"error": "bad pick"}, 400)
-        status = board.pick(group, member, digest, target, day, title.strip()[:120])
+        status = await run(board.pick, group, member, digest, target, day, title.strip()[:120])
         return json_response({"ok": status == 200}, status)
 
     # ----- backups -----
@@ -187,14 +205,13 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         declared = int(request.headers.get("content-length") or 0)
         if declared > s.max_backup_bytes:
             return json_response({"error": "too big"}, 413)
-        data = bytearray()
-        async for chunk in request.stream():
-            data += chunk
-            if len(data) > s.max_backup_bytes:
-                return json_response({"error": "too big"}, 413)
+        try:
+            data = await read_body(request, s.max_backup_bytes)
+        except OverflowError:
+            return json_response({"error": "too big"}, 413)
         if not data:
             return json_response({"error": "empty"}, 400)
-        at = backups.put(owner, bytes(data))
+        at = await run(backups.put, owner, data)
         return json_response({"ok": True, "at": at, "bytes": len(data)})
 
     @app.get("/v1/backup")
@@ -202,7 +219,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         owner = await device(x_api_key)
         if not owner:
             return json_response({"error": "invalid or missing API key"}, 401)
-        newest = backups.newest(owner)
+        newest = await run(backups.newest, owner)
         if not newest:
             return json_response({"error": "no backup"}, 404)
         at, data = newest
@@ -214,14 +231,14 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         owner = await device(x_api_key)
         if not owner:
             return json_response({"error": "invalid or missing API key"}, 401)
-        return json_response({"backups": backups.list(owner)})
+        return json_response({"backups": await run(backups.list, owner)})
 
     @app.get("/v1/backup/proposal")
     async def backup_proposal(after: int = 0, x_api_key: str | None = Header(default=None)):
         owner = await device(x_api_key)
         if not owner:
             return json_response({"error": "invalid or missing API key"}, 401)
-        proposal = backups.proposal(owner, after)
+        proposal = await run(backups.proposal, owner, after)
         headers = {"cache-control": "no-store"}
         if not proposal:
             return Response(status_code=204, headers=headers)
@@ -234,16 +251,11 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         """The board's owner: a browser or web view's session token, or the phone's own API key."""
         auth = request.headers.get("authorization", "")
         if auth.lower().startswith("bearer "):
-            return wb.owner_of(auth[7:].strip())
+            return await run(wb.owner_of, auth[7:].strip())
         return await device(request.headers.get("x-api-key"))
 
     async def body_json(request: Request, limit: int):
-        raw = bytearray()
-        async for chunk in request.stream():
-            raw.extend(chunk)
-            if len(raw) > limit:
-                raise OverflowError
-        return json.loads(raw)
+        return json.loads(await read_body(request, limit))
 
     def denied():
         return json_response({"error": "not signed in"}, 401)
@@ -253,7 +265,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         owner = await device(x_api_key)
         if not owner:
             return json_response({"error": "invalid or missing API key"}, 401)
-        return json_response({"code": wb.pair(owner), "expiresIn": Whiteboard.PAIRING_SECONDS})
+        return json_response({"code": await run(wb.pair, owner), "expiresIn": Whiteboard.PAIRING_SECONDS})
 
     @app.post("/v1/wb/session")
     async def wb_session(request: Request, x_api_key: str | None = Header(default=None)):
@@ -266,32 +278,32 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             owner = await device(x_api_key)
             if not owner:
                 return json_response({"error": "invalid or missing API key"}, 401)
-            token, sid = wb.session_for(owner, label)
+            token, sid = await run(wb.session_for, owner, label)
         else:
-            got = wb.redeem(str(body.get("code", "")) if isinstance(body, dict) else "", label)
+            got = await run(wb.redeem, str(body.get("code", "")) if isinstance(body, dict) else "", label)
             if not got:
                 return json_response({"error": "that code is wrong or used"}, 403)
             token, sid = got
-            owner = wb.owner_of(token)
+            owner = await run(wb.owner_of, token)
         scope = hashlib.sha256(f"whiteboard-cache:{owner}".encode()).hexdigest()
         return json_response({"token": token, "id": sid, "scope": scope})
 
     @app.get("/v1/wb/sessions")
     async def wb_sessions(request: Request):
         owner = await wb_owner(request)
-        return json_response({"sessions": wb.sessions(owner)}) if owner else denied()
+        return json_response({"sessions": await run(wb.sessions, owner)}) if owner else denied()
 
     @app.delete("/v1/wb/sessions/{sid}")
     async def wb_revoke(sid: str, request: Request):
         owner = await wb_owner(request)
         if not owner:
             return denied()
-        return json_response({"ok": wb.revoke(owner, sid)})
+        return json_response({"ok": await run(wb.revoke, owner, sid)})
 
     @app.get("/v1/wb/scene")
     async def wb_pull(request: Request, since: int = 0):
         owner = await wb_owner(request)
-        return json_response(wb.pull(owner, max(0, since))) if owner else denied()
+        return json_response(await run(wb.pull, owner, max(0, since))) if owner else denied()
 
     @app.post("/v1/wb/scene")
     async def wb_push(request: Request):
@@ -313,17 +325,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             return json_response({"error": "bad element"}, 400)
         seen = body.get("seen") if isinstance(body.get("seen"), dict) else {}
         seen = {k: v for k, v in seen.items() if isinstance(k, str) and isinstance(v, int)}
-        return json_response(wb.push(owner, op, elements, seen))
-
-    @app.get("/v1/wb/conflicts")
-    async def wb_conflicts(request: Request):
-        owner = await wb_owner(request)
-        return json_response({"conflicts": wb.conflicts(owner)}) if owner else denied()
-
-    @app.get("/v1/wb/search")
-    async def wb_search(request: Request, q: str = ""):
-        owner = await wb_owner(request)
-        return json_response({"hits": wb.search(owner, q[:200])}) if owner else denied()
+        return json_response(await run(wb.push, owner, op, elements, seen))
 
     @app.api_route("/v1/wb/view/{client}", methods=["GET", "PUT"])
     async def wb_view(client: str, request: Request):
@@ -333,20 +335,15 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         if not OP_ID.match(client):
             return json_response({"error": "bad client"}, 400)
         if request.method == "GET":
-            return json_response({"view": wb.view(owner, client)})
+            return json_response({"view": await run(wb.view, owner, client)})
         try:
             view = await body_json(request, 4096)
         except (ValueError, OverflowError):
             return json_response({"error": "bad view"}, 400)
         if not isinstance(view, dict):
             return json_response({"error": "bad view"}, 400)
-        wb.set_view(owner, client, view)
+        await run(wb.set_view, owner, client, view)
         return json_response({"ok": True})
-
-    @app.get("/v1/wb/files")
-    async def wb_files(request: Request):
-        owner = await wb_owner(request)
-        return json_response({"files": wb.file_list(owner)}) if owner else denied()
 
     @app.api_route("/v1/wb/files/{fid}", methods=["GET", "PUT"])
     async def wb_file(fid: str, request: Request):
@@ -357,7 +354,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             return json_response({"error": "bad file id"}, 400)
         if request.method == "GET":
             try:
-                got = wb.get_file(owner, fid)
+                got = await run(wb.get_file, owner, fid)
             except OSError:
                 return json_response({"error": "damaged"}, 500)
             if not got:
@@ -366,42 +363,16 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         mime = request.headers.get("content-type", "").split(";")[0].strip()
         if not MIME.match(mime):
             return json_response({"error": "images only"}, 415)
-        data = bytearray()
-        async for chunk in request.stream():
-            data += chunk
-            if len(data) > Whiteboard.MAX_FILE_BYTES:
-                return json_response({"error": "too big"}, 413)
+        try:
+            data = await read_body(request, Whiteboard.MAX_FILE_BYTES)
+        except OverflowError:
+            return json_response({"error": "too big"}, 413)
         if not data:
             return json_response({"error": "empty"}, 400)
-        result = wb.put_file(owner, fid, mime, bytes(data))
+        result = await run(wb.put_file, owner, fid, mime, data)
         if result == "different":
             return json_response({"error": "that id has different bytes"}, 409)
         return json_response({"ok": True, "stored": result == "stored"})
-
-    @app.post("/v1/wb/checkpoint")
-    async def wb_checkpoint(request: Request):
-        owner = await wb_owner(request)
-        return json_response({"rev": wb.checkpoint(owner)}) if owner else denied()
-
-    @app.get("/v1/wb/checkpoints")
-    async def wb_checkpoints(request: Request):
-        owner = await wb_owner(request)
-        return json_response({"checkpoints": wb.checkpoints(owner)}) if owner else denied()
-
-    @app.get("/v1/wb/export")
-    async def wb_export(request: Request):
-        owner = await wb_owner(request)
-        return json_response(wb.export(owner)) if owner else denied()
-
-    @app.delete("/v1/wb")
-    async def wb_delete(request: Request, confirm: str = ""):
-        owner = await wb_owner(request)
-        if not owner:
-            return denied()
-        if confirm != "delete-everything":
-            return json_response({"error": "pass confirm=delete-everything"}, 400)
-        wb.delete(owner)
-        return json_response({"ok": True})
 
     @app.api_route("/v1/wb/ops", methods=["GET", "POST"])
     async def wb_ops(request: Request, status: str | None = None):
@@ -409,14 +380,14 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         if not owner:
             return denied()
         if request.method == "GET":
-            return json_response({"ops": wb.ops(owner, status if status in ("pending", "applied", "failed") else None)})
+            return json_response({"ops": await run(wb.ops, owner, status if status in ("pending", "applied", "failed") else None)})
         try:
             op = clean_op(await body_json(request, 64 << 10))
         except (ValueError, OverflowError):
             op = None
         if not op:
             return json_response({"error": "bad op"}, 400)
-        saved = wb.add_op(owner, op)
+        saved = await run(wb.add_op, owner, op)
         return json_response(saved) if saved else json_response({"error": "save the selected text or images first"}, 409)
 
     @app.post("/v1/wb/ops/{oid}")
@@ -433,8 +404,9 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         if not isinstance(body, dict) or body.get("status") not in ("applied", "failed"):
             return json_response({"error": "bad answer"}, 400)
         result = {k: str(body[k])[:200] for k in ("taskId", "title", "taskStatus", "error") if k in body}
-        return json_response({"ok": wb.answer_op(owner, oid, body["status"], result)})
+        return json_response({"ok": await run(wb.answer_op, owner, oid, body["status"], result)})
 
+    @app.get("/")
     @app.get("/whiteboard")
     async def whiteboard_page():
         page = WEB / "index.html"

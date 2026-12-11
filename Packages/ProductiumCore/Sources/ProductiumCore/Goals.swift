@@ -110,8 +110,7 @@ public enum Goals {
         switch p {
         case .day: return Days.dayInterval(now, cal)
         case .week:
-            let start = cal.dateInterval(of: .weekOfYear, for: now)?.start ?? cal.startOfDay(for: now)
-            return DateInterval(start: start, duration: 7 * 86400)
+            return cal.dateInterval(of: .weekOfYear, for: now) ?? DateInterval(start: cal.startOfDay(for: now), duration: 7 * 86400)
         }
     }
 
@@ -122,10 +121,11 @@ public enum Goals {
     }
 
     public static func progress(_ g: Goal, entries: [Entry], tree: CategoryTree, items: [WorkItem], now: Date,
-                                book: DayRuleBook = DayRuleBook(), calendar cal: Calendar, at day: Date? = nil) -> GoalProgress {
+                                book: DayRuleBook = DayRuleBook(), homeArrivals: [Date] = [], calendar cal: Calendar,
+                                at day: Date? = nil) -> GoalProgress {
         let r = range(g.period, now: day ?? now, calendar: cal)
         let over = now >= r.end
-        let slices = g.measure == .tasksDone ? [] : TimeLog.past(entries, in: r, now: now, book: book, calendar: cal)
+        let slices = g.measure == .tasksDone ? [] : TimeLog.past(entries, in: r, now: now, book: book, homeArrivals: homeArrivals, calendar: cal)
         let value = g.value(slices, items: items, tree: tree, in: r)
         let met = g.direction == .atLeast ? value >= g.target : value <= g.target
         let fraction = g.target == 0 ? (met ? 1 : 0) : min(1, Double(value) / Double(g.target))
@@ -134,12 +134,13 @@ public enum Goals {
 
     /// Days in `days` the goal was met (a count that can't break, I.1: "hit Study 2h on 18 days this month").
     public static func daysMet(_ g: Goal, days: [Date], entries: [Entry], tree: CategoryTree, items: [WorkItem], now: Date,
-                               book: DayRuleBook = DayRuleBook(), calendar cal: Calendar) -> Int {
+                               book: DayRuleBook = DayRuleBook(), homeArrivals: [Date] = [], calendar cal: Calendar) -> Int {
         guard g.period == .day else { return 0 }
         return days.filter { d in
             let r = Days.dayInterval(d, cal)
             guard r.end <= now || cal.isDate(d, inSameDayAs: now) else { return false }
-            let p = progress(g, entries: entries, tree: tree, items: items, now: min(now, r.end), book: book, calendar: cal, at: d)
+            let p = progress(g, entries: entries, tree: tree, items: items, now: min(now, r.end), book: book, homeArrivals: homeArrivals,
+                             calendar: cal, at: d)
             return p.met && (g.direction == .atLeast || r.end <= now)
         }.count
     }
@@ -195,19 +196,5 @@ public enum Goals {
         guard t != g.target else { return false }
         g.target = t
         return true
-    }
-
-    /// Which way is better for a category in the forecast (G.0a) and the verdicts: productive groups and at-least
-    /// goals up, unproductive, at-most goals and Untracked down, everything else neither.
-    public static func direction(_ category: CategoryID, tree: CategoryTree, goals: [Goal]) -> Goal.Direction? {
-        if category == CategoryTree.untracked { return .atMost }
-        for g in goals where g.active {
-            if case .category(let c) = g.measure, tree.isUnder(category, c) || category == c { return g.direction }
-        }
-        switch tree.group(category) {
-        case .productive: return tree.isUnder(category, CategoryTree.school) ? nil : .atLeast
-        case .unproductive: return .atMost
-        default: return nil
-        }
     }
 }

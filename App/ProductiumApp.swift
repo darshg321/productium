@@ -36,7 +36,7 @@ struct ProductiumApp: App {
             if p == .inactive { model.syncNowActivity() }
             if p == .background {
                 BackgroundRefresh.schedule(outboxAt: model.activeServerReset)
-                Persistence.save(model.state)
+                model.saveNow()
                 LocalStore.defaults.set(false, forKey: LocalStore.Key.runActive)
             }
         }
@@ -94,12 +94,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             case "end.tomorrow":
                 if let id = itemId { model.finishTomorrow(id) }
             case "item.focus":
-                if let id = itemId, let item = model.state.items.first(where: { $0.id == id }) { model.focusNow(on: item) }
+                if let id = itemId, let item = model.state.items.first(where: { $0.id == id }) { model.startTask(item) }
 
-            case "run.stop": model.stopRunning(source: "notification")
             case "run.pause": model.pauseRunning(source: "notification")
-            case let a where a.hasPrefix("rate."):
-                if let id = (info["entryId"] as? String).flatMap(UUID.init(uuidString:)), let f = Int(a.dropFirst(5)) { model.rateFocus(id, f) }
             case "sleep.yes":
                 if let w = window { model.confirmSleep(w) }
             case let a where a.hasPrefix("mood"):
@@ -121,8 +118,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         }
         guard !text.isEmpty, !action.hasPrefix("q.") else { return }
         switch action {
-        case "run.switch":
-            await AppModel.shared.submit("starting \(text)", source: .notification)
         case "sleep.reply":
             await MainActor.run { _ = window.map { AppModel.shared.state.prompts.sleepAnswered.insert(DayKeys.key($0.end, AppModel.shared.cal)) } }
             await AppModel.shared.submit("I slept \(text)", source: .notification, context: question)

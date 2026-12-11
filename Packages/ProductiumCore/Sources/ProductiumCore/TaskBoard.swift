@@ -82,13 +82,10 @@ public enum TaskBoard {
         return q.split(separator: " ").allSatisfy { hay.contains($0) }
     }
 
-    /// v1.8: with `entries`, what's left after logged work and your progress answers (`TaskProgress`).
-    public static func minutesLeft(_ item: WorkItem, steps: [WorkItem], factor: Double, entries: [Entry]? = nil, now: Date = Date()) -> Int {
+    /// What's left after logged work and your progress answers (`TaskProgress`).
+    public static func minutesLeft(_ item: WorkItem, steps: [WorkItem], factor: Double, entries: [Entry], now: Date) -> Int {
         guard item.isOpen else { return 0 }
-        func left(_ t: WorkItem) -> Int {
-            if let entries { return Int(Double(TaskProgress.remaining(t, entries: entries, now: now)) * factor) }
-            return max(0, Int(Double(t.estimateMinutes) * factor) - t.completedMinutes)
-        }
+        func left(_ t: WorkItem) -> Int { Int(Double(TaskProgress.remaining(t, entries: entries, now: now)) * factor) }
         if !steps.isEmpty { return steps.filter { $0.isOpen }.reduce(0) { $0 + left($1) } }
         return left(item)
     }
@@ -99,7 +96,7 @@ public enum TaskBoard {
     }
 
     public static func summary(items: [WorkItem], plan: Plan, factor: (TaskKind) -> Double, now: Date,
-                               calendar cal: Calendar, entries: [Entry]? = nil) -> TaskSummary {
+                               calendar cal: Calendar, entries: [Entry]) -> TaskSummary {
         let top = items.filter { $0.parentId == nil && $0.isOpen }
         let steps = Dictionary(grouping: items.filter { $0.parentId != nil }, by: { $0.parentId! })
         let week = cal.date(byAdding: .day, value: 7, to: cal.startOfDay(for: now))!

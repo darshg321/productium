@@ -13,7 +13,7 @@ public struct CategoryNode: Codable, Hashable, Identifiable, Sendable {
     public var name: String
     public var parentId: CategoryID?
     public var symbol: String
-    /// A `CategoryPalette` colour name.
+    /// A `Palette` colour name.
     public var colour: String
     public var group: CategoryGroup
     /// Created or named by you: the taxonomy pass never renames, moves or merges it.
@@ -108,6 +108,15 @@ public struct CategoryTree: Codable, Hashable, Sendable {
     public func isUnder(_ id: CategoryID, _ ancestor: CategoryID) -> Bool { path(id).contains { $0.id == ancestor } }
 
     public func children(_ id: CategoryID?) -> [CategoryNode] { nodes.filter { $0.parentId == id } }
+
+    /// Removes `id` from the tree; its children move under `into`. Callers remap what named it (`CategoryRetire`).
+    public mutating func retire(_ id: CategoryID, into: CategoryID) {
+        for i in nodes.indices where nodes[i].parentId == id {
+            nodes[i].parentId = into
+            nodes[i].group = node(into)?.group ?? nodes[i].group
+        }
+        nodes.removeAll { $0.id == id }
+    }
 
     /// v1.6 B3 / v1.8: task work and tasks filed by code go where their purpose says (`purposeNode`). What you filed
     /// yourself stays. Returns how many moved.
@@ -210,7 +219,8 @@ public struct CategoryTree: Codable, Hashable, Sendable {
     }
 }
 
-/// v1.8: what a task's time is for, from its kind and (for errands) its first word.
+/// v1.8: what a task's time is for, from its kind and (for errands) its first word. Only a chore or an unkinded task can be
+/// an errand by its verb: "Book report" and "Text analysis" are schoolwork.
 public enum TaskPurpose: Sendable {
     case study, project, errand
 
@@ -218,12 +228,33 @@ public enum TaskPurpose: Sendable {
                                            "drop", "return", "sign", "book", "hand"]
 
     public init(_ item: WorkItem) {
-        if item.kind == .chore || CategoryRules.key(item.title).split(separator: " ").first.map({ Self.errandVerbs.contains(String($0)) }) == true {
+        let verb = CategoryRules.key(item.title).split(separator: " ").first.map { Self.errandVerbs.contains(String($0)) } ?? false
+        if item.kind == .chore || (item.kind == .other && verb) {
             self = .errand
         } else if [.project, .essay, .application].contains(item.kind) {
             self = .project
         } else {
             self = .study
         }
+    }
+}
+
+/// Categories that are gone (merged, removed, reverted away): everything that filed time under one files it under its
+/// replacement, so no entry, task, button, goal or rule keeps a dead id.
+public enum CategoryRetire {
+    public static func remap(_ map: [CategoryID: CategoryID], entries: inout [Entry], items: inout [WorkItem],
+                             quickStarts: inout QuickStarts, goals: inout [Goal], rules: inout CategoryRules) {
+        guard !map.isEmpty else { return }
+        for i in entries.indices { if let to = map[entries[i].category] { entries[i].category = to } }
+        for i in items.indices { if let c = items[i].category, let to = map[c] { items[i].category = to } }
+        for i in quickStarts.buttons.indices { if let to = map[quickStarts.buttons[i].category] { quickStarts.buttons[i].category = to } }
+        for i in goals.indices { if case .category(let c) = goals[i].measure, let to = map[c] { goals[i].measure = .category(to) } }
+        for (from, to) in map { rules.remap(from, to: to) }
+    }
+}
+
+extension AppState {
+    public mutating func remapCategories(_ map: [CategoryID: CategoryID]) {
+        CategoryRetire.remap(map, entries: &entries, items: &items, quickStarts: &quickStarts, goals: &goals, rules: &categoryRules)
     }
 }

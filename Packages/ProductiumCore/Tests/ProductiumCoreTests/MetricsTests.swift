@@ -212,10 +212,10 @@ final class SensorMetricsTests: XCTestCase {
         XCTAssertFalse(bed.isEmpty)
         plan.blocks.removeAll()
         let night = day(1)
-        let key = CapacityLearner.dayKey(night, cal)
+        let key = DayKeys.key(night, cal)
         let planned = bed[key]!
         let health = [HealthDay(day: night, sleepMinutes: 480, bedtime: planned.addingTimeInterval(10 * 60), wake: night.addingTimeInterval(7 * 3600), sleepSource: .health),
-                      HealthDay(day: day(2), sleepMinutes: 480, bedtime: bed[CapacityLearner.dayKey(day(2), cal)]!.addingTimeInterval(90 * 60),
+                      HealthDay(day: day(2), sleepMinutes: 480, bedtime: bed[DayKeys.key(day(2), cal)]!.addingTimeInterval(90 * 60),
                                 wake: day(2).addingTimeInterval(8 * 3600), sleepSource: .health)]
         let x = MetricsInput(days: [night, day(2)], screen: [nil, nil], health: health, moods: [], items: [], progress: [], entries: [], now: Fx.mon(22, plusDays: 5),
                              planned: [:], sleepNeed: 540, away: [night: 120], plannedBed: bed)

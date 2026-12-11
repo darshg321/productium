@@ -100,8 +100,6 @@ public struct ExportBundle: Codable, Sendable {
         diagnostics = v(.diagnostics, [:])
     }
 
-    public static let nonStateStores = ["aboutMe", "callLog", "sharedDefaults", "appDefaults", "files"]
-
     public static func encoder() -> JSONEncoder {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601
@@ -116,12 +114,13 @@ public struct ExportBundle: Codable, Sendable {
     }
 
     public enum ReadError: Error, CustomStringConvertible {
-        case notAnExport, oldFormat(Int), unreadable(String)
+        case notAnExport, oldFormat(Int), newerFormat(Int), unreadable(String)
         public var description: String {
             switch self {
             case .notAnExport: return "That file isn't a Productium export."
             case .unreadable(let why): return "Couldn't read that backup: \(why)"
             case .oldFormat: return BeforeBaseline(schema: 0).description
+            case .newerFormat(let schema): return NewerSchema(schema: schema).description
             }
         }
     }
@@ -135,6 +134,8 @@ public struct ExportBundle: Codable, Sendable {
             return try decoder().decode(ExportBundle.self, from: data)
         } catch is BeforeBaseline {
             throw ReadError.oldFormat(head.version ?? 0)
+        } catch let e as NewerSchema {
+            throw ReadError.newerFormat(e.schema)
         } catch let DecodingError.dataCorrupted(ctx), let DecodingError.keyNotFound(_, ctx),
                   let DecodingError.typeMismatch(_, ctx), let DecodingError.valueNotFound(_, ctx) {
             let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
@@ -192,9 +193,9 @@ public enum Exporter {
         return csv(header, rows)
     }
 
-    public static func itemsCSV(_ items: [WorkItem]) -> String {
-        csv(["title", "kind", "subject", "due", "estimate_min", "completed_min", "importance", "difficulty", "done", "done_at", "source"],
-            items.map { [$0.title, $0.kind.rawValue, $0.subject ?? "", iso($0.due), "\($0.estimateMinutes)", "\($0.completedMinutes)",
+    public static func itemsCSV(_ items: [WorkItem], entries: [Entry], now: Date) -> String {
+        csv(["title", "kind", "subject", "due", "estimate_min", "logged_min", "importance", "difficulty", "done", "done_at", "source"],
+            items.map { [$0.title, $0.kind.rawValue, $0.subject ?? "", iso($0.due), "\($0.estimateMinutes)", "\(TaskProgress.logged($0.id, entries: entries, now: now))",
                          "\($0.importance)", "\($0.difficulty)", $0.isDone ? "1" : "0", iso($0.doneAt), $0.source.rawValue] })
     }
 

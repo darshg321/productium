@@ -313,12 +313,7 @@ enum Friction {
         let pause = !inGrace
         let wasOpen = log.open?.isScrolling ?? false
         let measures = update { $0.opened(app, at: Date(), paused: pause, calendar: .current, kind: kind); return $0.measuresClosing }
-        if pause {
-            let key = LocalStore.Key.frictionPrefix + LocalStore.dayKey()
-            LocalStore.defaults.set(LocalStore.defaults.integer(forKey: key) + 1, forKey: key)
-        } else if measures && !wasOpen {
-            scheduleNextCheckIn()
-        }
+        if !pause && measures && !wasOpen { scheduleNextCheckIn() }
         return pause
     }
 

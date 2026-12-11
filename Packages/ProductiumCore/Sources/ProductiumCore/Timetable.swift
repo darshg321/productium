@@ -2,8 +2,7 @@ import Foundation
 
 /// The timetable as Entries (v1.2 step 6): one repeating entry per class period under School › <class> (source `you`,
 /// topic = class; spares and lunch are `open`), and one repeating entry per other commitment. Onboarding and Settings
-/// write these; the planner, the timeline and the box all read them. `Commitment` survives only as the shape Settings
-/// edits and the older readers (marker parsing, place offers) still take, until they move to entries.
+/// write these (`write` takes a `Commitment`, the shape setup edits); the planner, the timeline and the box read them.
 public enum Timetable {
     static let openWords = ["spare", "lunch", "free period", "study hall", "break", "recess"]
 
@@ -94,20 +93,5 @@ public enum Timetable {
         if tree.isUnder(category, CategoryTree.extracurricular) { return .extracurricular }
         if tree.isUnder(category, CategoryTree.work) { return .job }
         return .other
-    }
-
-    /// Your repeating entries as commitments, one per entry (a period is one row). For Settings, and for the older
-    /// readers that still take `Commitment`.
-    public static func commitments(from entries: [Entry], tree: CategoryTree, calendar cal: Calendar) -> [Commitment] {
-        entries.filter { $0.source == .you && $0.repeats != nil && $0.end != nil && $0.category != CategoryTree.sleep }
-            .compactMap { e in
-                guard let rep = e.repeats, let end = e.end else { return nil }
-                let (days, when) = split(rep.days)
-                func tod(_ d: Date) -> TimeOfDay { TimeOfDay(cal.component(.hour, from: d), cal.component(.minute, from: d)) }
-                return Commitment(id: e.id, title: e.title, kind: kind(of: e.category, tree: tree), weekdays: days,
-                                  start: tod(e.start), end: tod(end), bufferMinutes: 0,
-                                  validFrom: rep.from, validUntil: rep.until, when: when)
-            }
-            .sorted { ($0.start, $0.title) < ($1.start, $1.title) }
     }
 }

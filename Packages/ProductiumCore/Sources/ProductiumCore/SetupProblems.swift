@@ -3,7 +3,7 @@ import Foundation
 /// v1.6 E3 / F1: something that's on but isn't working (a permission iOS took away or never gave after a reinstall,
 /// an automation sending "App"). Today shows them first in Heads Up, once a day each, with a way to fix it.
 public struct SetupProblem: Hashable, Identifiable, Sendable {
-    public enum Fix: String, Sendable { case settings, shortcutsGuide, health, backupFolder, backupSettings }
+    public enum Fix: String, Sendable { case settings, shortcutsGuide, health, backupSettings }
     public var id: String
     public var title: String
     public var message: String

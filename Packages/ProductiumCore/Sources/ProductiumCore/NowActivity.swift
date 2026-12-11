@@ -63,6 +63,8 @@ public struct NowState: Hashable, Sendable {
 }
 
 public struct NowInput {
+    /// Getting home, from location (`AppState.homeArrivals`), for Mixed Home Time.
+    public var homeArrivals: [Date] = []
     public var now: Date
     public var calendar: Calendar
     public var entries: [Entry]
@@ -275,8 +277,7 @@ public enum NowActivity {
         let nextTitle = next.map { n in (n.itemId.flatMap { id in x.items.first { $0.id == id }?.title } ?? n.title) + " at " + hm.string(from: n.start) }
         // v1.6 C2: how much of today's ask is done ("45 of 80 min").
         let today = Days.dayInterval(x.now, x.calendar)
-        let done = x.entries.filter { $0.taskId == task && $0.source == .you && $0.start >= today.start && $0.start <= x.now && !Sessions.isUnworkedPlan($0) }
-            .reduce(0) { $0 + Int((($1.end ?? x.now).timeIntervalSince($1.start)) / 60) }
+        let done = TaskProgress.loggedToday(task, entries: x.entries, now: x.now, calendar: x.calendar)
         let ahead = x.plan.blocks.filter { $0.itemId == task && $0.isStudy && $0.end > x.now && $0.start < today.end }
             .reduce(0) { $0 + Int($1.end.timeIntervalSince(max($1.start, x.now)) / 60) }
         let progress = ahead > 0 ? "\(done) of \(done + ahead) min" : nil
@@ -297,7 +298,7 @@ public enum NowActivity {
     public static func untrackedSince(_ x: NowInput) -> Date? {
         guard !quiet(x.now, x) else { return nil }
         let today = Days.dayInterval(x.now, x.calendar)
-        let slices = TimeLog.past(x.entries, in: DateInterval(start: today.start, end: x.now), now: x.now, book: x.book, calendar: x.calendar)
+        let slices = TimeLog.past(x.entries, in: DateInterval(start: today.start, end: x.now), now: x.now, book: x.book, homeArrivals: x.homeArrivals, calendar: x.calendar)
         guard let last = slices.last, last.entry == nil, last.end >= x.now.addingTimeInterval(-60),
               last.minutes >= untrackedAfter else { return nil }
         let wake = x.plan.wakePlans.first { x.calendar.isDate($0.wake, inSameDayAs: x.now) }?.wake

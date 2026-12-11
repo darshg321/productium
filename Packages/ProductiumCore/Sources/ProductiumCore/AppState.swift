@@ -27,8 +27,6 @@ public struct Integrations: Codable, Hashable, Sendable {
     public var healthNeedsRequest = false
     /// v1.2 M9: open tasks mirrored into a "Productium" list in Reminders.
     public var reminders = false
-    /// v1.2 M5: new Screen Time screenshots read on the phone.
-    public var photos = false
 
     public init() {}
 
@@ -39,7 +37,7 @@ public struct Integrations: Codable, Hashable, Sendable {
         location = v(.location, false); alarms = v(.alarms, false)
         notifications = v(.notifications, false); motion = v(.motion, false)
         healthNeedsRequest = v(.healthNeedsRequest, false)
-        reminders = v(.reminders, false); photos = v(.photos, false)
+        reminders = v(.reminders, false)
     }
 }
 
@@ -72,7 +70,7 @@ public struct Feedback: Codable, Hashable, Identifiable, Sendable {
 
 public struct AppState: Codable, Sendable {
     /// 8 = v1.6, the first of the new line (`Migrations`); older stored data is refused with `BeforeBaseline`.
-    public static let schema = 16
+    public static let schema = 17
     public var schema = AppState.schema
     public var onboarded = false
     /// v1.2 Part 0: everything timed (classes, events, sessions, sleep, the log, the plan's blocks).
@@ -83,8 +81,6 @@ public struct AppState: Codable, Sendable {
     public var categories = CategoryTree()
     /// v1.2: what each day's plan asked for, per task, kept as the plan changes during the day (`Accountability`).
     public var dayPlans: [DayKey: [UUID: Int]] = [:]
-    /// v1.2 F3: charts pinned to Review. Only the query is kept; the numbers are computed live from the log.
-    public var pinnedCharts: [PinnedChart] = []
     /// v1.2 C5: the taxonomy pass's runs (each can be reverted).
     public var taxonomy = TaxonomyLog()
     /// v1.2 P2: the patterns the last insight pass chose (shown in Review → Today and the Weekly Note).
@@ -150,8 +146,6 @@ public struct AppState: Codable, Sendable {
     public var insightAt: Date?
     /// Celebrations (v1.1 F): what was shown and how much the student wants.
     public var rewards = RewardLog()
-    /// Which Life Metrics tiles show on Review, in order (G3).
-    public var metricTiles: [MetricID] = MetricID.defaultTiles
     public var rewardSettings = RewardSettings()
     public var appOpens: [Date] = []
     public var usage = UsageLedger()
@@ -170,7 +164,6 @@ public struct AppState: Codable, Sendable {
             var ds = DumpState(items: items, moods: moods, screen: screen, prefs: prefs, policy: policy,
                       progress: progress, beliefs: beliefs, scrollingApps: scrollingApps, screenAverages: screenAverages)
             ds.dayRules = dayRules
-            ds.metricTiles = metricTiles
             ds.alarmsAllowed = integrations.alarms
             ds.rewardSettings = rewardSettings
             ds.quickStarts = quickStarts
@@ -189,7 +182,6 @@ public struct AppState: Codable, Sendable {
             scrollingApps = newValue.scrollingApps
             screenAverages = newValue.screenAverages
             dayRules = newValue.dayRules
-            metricTiles = newValue.metricTiles
             rewardSettings = newValue.rewardSettings
             quickStarts = newValue.quickStarts
         }
@@ -211,9 +203,16 @@ public struct AppState: Codable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppState()
-        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? def }
+        let report = decoder.userInfo[DecodeReport.key] as? DecodeReport
+        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T {
+            do { return try c.decodeIfPresent(T.self, forKey: k) ?? def } catch {
+                report?.unreadKeys.append(k.stringValue)
+                return def
+            }
+        }
         let stored = v(.schema, 0)
         guard stored >= Migrations.oldest else { throw BeforeBaseline(schema: stored) }
+        guard stored <= AppState.schema else { throw NewerSchema(schema: stored) }
         onboarded = v(.onboarded, d.onboarded)
         entries = v(.entries, d.entries)
         rules = v(.rules, d.rules)
@@ -231,7 +230,6 @@ public struct AppState: Codable, Sendable {
         patterns = v(.patterns, d.patterns)
         quickStarts = v(.quickStarts, d.quickStarts)
         categoryRules = v(.categoryRules, d.categoryRules)
-        pinnedCharts = v(.pinnedCharts, d.pinnedCharts)
         prefs = v(.prefs, d.prefs)
         items = v(.items, d.items)
         taskApprovalReceipts = v(.taskApprovalReceipts, d.taskApprovalReceipts)
@@ -266,7 +264,6 @@ public struct AppState: Codable, Sendable {
         changes = v(.changes, d.changes)
         insightAt = v(.insightAt, d.insightAt)
         rewards = v(.rewards, d.rewards)
-        metricTiles = v(.metricTiles, d.metricTiles)
         rewardSettings = v(.rewardSettings, d.rewardSettings)
         appOpens = v(.appOpens, d.appOpens)
         usage = v(.usage, d.usage)
@@ -292,6 +289,17 @@ public struct AppState: Codable, Sendable {
         trace.prune(now: now)
         inference.prune(now: now)
         approvals = Approvals.live(approvals, now: now)
+        // The first open dates the start of tracking; the rest only matter for recent phone use (sleep estimates).
+        let recent = now.addingTimeInterval(-21 * 86400)
+        if let first = appOpens.min() { appOpens = [first] + appOpens.filter { $0 > recent && $0 != first } }
+        let oldestPlan = DayKeys.key(now.addingTimeInterval(-90 * 86400), Calendar(identifier: .gregorian))
+        dayPlans = dayPlans.filter { $0.key >= oldestPlan }
+        // Per-day dismissals ("setup:<id>:<day>", "fit:<id>:snooze:<day>") are only checked on their day.
+        let yesterday = DayKeys.key(now.addingTimeInterval(-86400), Calendar(identifier: .gregorian))
+        dismissed = dismissed.filter { key in
+            guard let day = key.split(separator: ":").last, day.count == 10, day.first == "2" else { return true }
+            return String(day) >= yesterday
+        }
     }
 
     public mutating func restore(full s: AppState, keepingDevice: Bool = true) {

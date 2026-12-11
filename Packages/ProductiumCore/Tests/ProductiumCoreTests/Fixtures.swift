@@ -31,14 +31,29 @@ enum Fx {
                       repeats: .weekly([2, 4]), source: .you)]
     }
 
-    /// Check-ins written into a log (the timetable by default), as the app writes them.
-    static func log(_ checkIns: [CheckIn], over base: [Entry] = schoolEntries, now: Date? = nil) -> [Entry] {
-        var entries = base, tree = CategoryTree()
-        CheckIns.apply(checkIns, to: &entries, tree: &tree, now: now ?? checkIns.map(\.at).max() ?? mon(12), calendar: cal)
-        return entries
+    static var schoolEntries: [Entry] { [timetable[0]] }
+
+    /// `NudgeInput` with `v12Prompts` unless the test sets its own.
+    static func nudgeInput(now: Date, calendar: Calendar, plan: Plan, items: [WorkItem], settings: NudgeSettings,
+                           startedBlockId: UUID? = nil, answeredBlockIds: Set<UUID> = [], snoozedBlockIds: Set<UUID> = [],
+                           running: Entry? = nil, limit: Int = 52, timeLabel: ((Date) -> String)? = nil,
+                           policy: BehaviourPolicy = BehaviourPolicy(), dayRules: DayRuleBook = DayRuleBook(),
+                           prompts: PromptSettings? = nil, alarmsAllowed: Bool = true, liveActivity: Bool = true,
+                           tree: CategoryTree = CategoryTree()) -> NudgeInput {
+        NudgeInput(now: now, calendar: calendar, plan: plan, items: items, settings: settings, startedBlockId: startedBlockId,
+                   answeredBlockIds: answeredBlockIds, snoozedBlockIds: snoozedBlockIds, running: running, limit: limit,
+                   timeLabel: timeLabel, policy: policy, dayRules: dayRules, prompts: prompts ?? v12Prompts,
+                   alarmsAllowed: alarmsAllowed, liveActivity: liveActivity, tree: tree)
     }
 
-    static var schoolEntries: [Entry] { [timetable[0]] }
+    /// What the v1.2 toggles gave every kind (the tests' default before prompts had their own defaults).
+    static var v12Prompts: PromptSettings {
+        var p = PromptSettings()
+        p[.wake] = .alarm
+        for k in [PromptKind.sessionStart, .deadline, .sleepCheck, .scrollCheckIns, .checkIn, .movement, .daylight,
+                  .bedtime, .leave, .missedStart] { p[k] = .notification }
+        return p
+    }
 
     /// Planner input driven by entries and rules (no commitments).
     static func input(now: Date, items: [WorkItem], entries: [Entry], rules: [Rule] = [], categories: CategoryTree? = nil,

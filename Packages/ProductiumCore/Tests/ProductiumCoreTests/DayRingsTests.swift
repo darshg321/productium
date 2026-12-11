@@ -31,16 +31,6 @@ final class DayRingsTests: XCTestCase {
         XCTAssertTrue(r.limitLabel.hasSuffix("of 60 min"))
     }
 
-    func testUsualDayIsTheMedianOfTheSameKind() {
-        let h = Scenarios.make(.history, now: now, calendar: cal)
-        let school = { (d: Date) in (2...6).contains(self.cal.component(.weekday, from: d)) }
-        let usual = DayRings.usual(before: now, isSchoolDay: school, rings: { self.rings(h, $0) }, calendar: cal)
-        XCTAssertNotNil(usual)
-        XCTAssertEqual(usual?.workGoal, 120)
-        XCTAssertNil(DayRings.usual(before: now, isSchoolDay: school, rings: { _ in DayRings(workMinutes: 0, workGoal: 0, wakingMinutes: 0, trackedMinutes: 0, gaps: 0, limitMinutes: 0, limitGoal: 60) },
-                                    calendar: cal).map { $0.workGoal > 0 ? $0 : nil } ?? nil)
-    }
-
     func testProgressLabelsAndClosing() {
         let r = DayRings(workMinutes: 150, workGoal: 120, wakingMinutes: 900, trackedMinutes: 897, gaps: 0, limitMinutes: 18, limitGoal: 60)
         XCTAssertEqual(r.work, 1.25, accuracy: 0.001, "a second lap")
@@ -64,23 +54,6 @@ final class DayRingsTests: XCTestCase {
         let g = Goal(title: "Scrolling", measure: .category(CategoryTree.scrolling), period: .day, target: 45, direction: .atMost,
                      origin: .you, createdAt: now)
         XCTAssertEqual(DayRings.limit(goals: [g], taper: taper, tree: tree), 45)
-    }
-
-    func testWhatChangedAndTheBestAndWorstHour() {
-        let h = Scenarios.make(.history, now: now, calendar: cal)
-        let day = cal.date(byAdding: .day, value: -1, to: now)!
-        let mins = { (d: Date) in DayCompare.minutes(d, entries: h.entries, tree: h.categories, now: self.now, calendar: self.cal) }
-        var today = mins(day)
-        let usual = (1...4).compactMap { cal.date(byAdding: .day, value: -7 * $0, to: day) }.map(mins)
-        today[CategoryTree.studying, default: 0] += 90
-        let c = DayCompare.changes(today: today, usual: usual, tree: h.categories)
-        XCTAssertEqual(c.first?.name, "Studying")
-        XCTAssertGreaterThanOrEqual(c.first?.minutes ?? 0, 60)
-        XCTAssertTrue(DayCompare.line(c)!.hasPrefix("Studying +"))
-        XCTAssertNil(DayCompare.line([]))
-        let hours = DayCompare.hours(day, entries: h.entries, tree: h.categories, now: now, calendar: cal)
-        XCTAssertNotNil(hours.best)
-        XCTAssertEqual(hours.worst, 20, "the evening scrolling")
     }
 
     func testShortGapsDontCountAsUntracked() {

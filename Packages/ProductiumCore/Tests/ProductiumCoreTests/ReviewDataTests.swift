@@ -59,47 +59,6 @@ final class ReviewDataTests: XCTestCase {
         XCTAssertEqual(entries.map(\.title), ["Discord"])
     }
 
-    func testTomorrowPlanned() {
-        let sleep1 = Entry(title: "Sleep", start: Fx.mon(22, plusDays: -1), end: Fx.mon(7), category: CategoryTree.sleep, source: .plan)
-        let sleep2 = Entry(title: "Sleep", start: Fx.mon(23), end: Fx.mon(7, plusDays: 1), category: CategoryTree.sleep, source: .plan)
-        let school = Entry(title: "School", start: Fx.mon(8, 30), end: Fx.mon(15), category: CategoryTree.school, source: .you)
-        let study = Entry(title: "Essay", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.studying, taskId: UUID(), source: .plan)
-        let share = PlannedShare.make(Fx.mon(0), entries: [sleep1, sleep2, school, study], tree: CategoryTree(), now: Fx.mon(0, plusDays: -1),
-                                      calendar: cal)
-        XCTAssertEqual(share.awakeMinutes, 16 * 60)
-        XCTAssertEqual(share.plannedMinutes, 390 + 60)
-        XCTAssertEqual(share.percent, 47)
-    }
-
-    func testWeekRecap() {
-        let days = (0..<7).map { Fx.mon(0, plusDays: $0) }
-        let scores = days.enumerated().map { i, _ in
-            DayScore(wakingMinutes: 900, untrackedMinutes: 100, workMinutes: 60 + i * 10, askedMinutes: 90, deadlinesDue: i == 2 ? 1 : 0,
-                     deadlinesMet: i == 2 ? 1 : 0, scrollingMinutes: 30)
-        }
-        let tiktok = Entry(title: "TikTok", start: Fx.mon(21), end: Fx.mon(21, 40), category: CategoryTree.scrolling, source: .sensor)
-        let study = Entry(title: "Homework", start: Fx.mon(16), end: Fx.mon(18), category: CategoryTree.studying, source: .you)
-        let r = WeekRecap.make(days: days, scores: scores, before: [], entries: [tiktok, study], tree: CategoryTree(),
-                               moods: [MoodEntry(at: Fx.mon(12), mood: 4)], now: Fx.mon(23, plusDays: 6), calendar: cal)!
-        XCTAssertEqual(r.trackedMinutes, 7 * 800)
-        XCTAssertEqual(r.workMinutes, 7 * 60 + 210)
-        XCTAssertEqual(r.top.first?.id, CategoryTree.studying)
-        XCTAssertEqual(r.topApp?.name, "TikTok")
-        XCTAssertEqual(r.topApp?.minutes, 40)
-        XCTAssertEqual(r.deadlinesMet, 1)
-        XCTAssertEqual(r.mood, 4)
-        XCTAssertNil(r.usualWorkMinutes)
-    }
-
-    func testOCRRowsPairNameAndTime() {
-        let boxes = [OCRLines.Box(text: "1h 36m", x: 0.8, y: 0.501, height: 0.02), OCRLines.Box(text: "Instagram", x: 0.2, y: 0.5, height: 0.02),
-                     OCRLines.Box(text: "MOST USED", x: 0.1, y: 0.55, height: 0.02), OCRLines.Box(text: "48m", x: 0.85, y: 0.47, height: 0.02),
-                     OCRLines.Box(text: "YouTube", x: 0.2, y: 0.468, height: 0.02), OCRLines.Box(text: "Screen Time", x: 0.4, y: 0.9, height: 0.03)]
-        XCTAssertEqual(OCRLines.join(boxes), "Screen Time\nMOST USED\nInstagram 1h 36m\nYouTube 48m")
-        let r = ScreenOCR.parse(OCRLines.join(boxes))
-        XCTAssertEqual(r?.apps.map(\.name), ["Instagram", "YouTube"])
-    }
-
     /// iOS 26, Week, as Vision rows (transcribed from real screenshots, 2026-11-22).
     let ios26Week = """
     10:00
@@ -151,31 +110,6 @@ final class ReviewDataTests: XCTestCase {
     Notifications
     """
 
-    func testIOS26WeekScreenshotsAreDailyAverages() {
-        let w = ScreenOCR.parse(ios26Week.replacingOccurrences(of: "’", with: "'"))!
-        XCTAssertEqual(w.period, "week")
-        XCTAssertEqual(w.dateLabel, "Last Week")
-        XCTAssertEqual(w.minutes, 393)
-        XCTAssertEqual(w.totalMinutes, 2755)
-        XCTAssertEqual(w.apps.map(\.name), ["Instagram", "Discord", "Firefox", "Slack", "Google Maps"])
-        XCTAssertEqual(w.apps.first?.minutes, 802)
-
-        var s = AppState()
-        var me = AboutMe.empty
-        let now = Fx.mon(12, plusDays: 6)
-        BoxSideOps.apply([BoxOp(.screen_time, .add, BoxFields(screen: w.box))], to: &s, aboutMe: &me, now: now, calendar: cal)
-        let avg = s.screenAverages.first!
-        XCTAssertEqual(avg.apps?.first { $0.name == "Instagram" }?.minutes, 114, "13h 22min a week is about 1h 54 a day")
-        XCTAssertEqual(avg.distractingMinutes, 114, "Instagram is scrolling; Discord is messaging")
-        XCTAssertEqual(avg.totalMinutes, 393)
-        XCTAssertLessThan(avg.day, Fx.mon(0, plusDays: 6), "last week's average is filed on last week")
-
-        let p = ScreenOCR.parse(ios26Pickups.replacingOccurrences(of: "’", with: "'"))!
-        XCTAssertEqual(p.period, "week")
-        XCTAssertEqual(p.pickups, 108)
-        XCTAssertTrue(p.apps.isEmpty, "First Used After Pickup counts aren't minutes")
-    }
-
     func testBackToBackSessionsOfOneAppAreOneEntryAndPauseSessionsAreScrolling() {
         var log = ScrollLog()
         for k in 0..<3 {
@@ -190,5 +124,37 @@ final class ReviewDataTests: XCTestCase {
         XCTAssertEqual(entries.count, 1)
         XCTAssertEqual(entries.first?.end, Fx.mon(21, 11))
         XCTAssertTrue(tree.isUnder(entries[0].category, CategoryTree.scrolling))
+    }
+}
+
+final class WeekReviewTests: XCTestCase {
+    func testLastMinuteWorkIsTheFindingWithItsSample() {
+        let now = Fx.mon(9, plusDays: 7)
+        var records: [TaskRecord] = []
+        var entries: [Entry] = []
+        for d in 0..<3 {
+            let item = WorkItem(title: "HW \(d)", kind: .assignment, due: Fx.mon(23, plusDays: d + 1), createdAt: Fx.mon(8))
+            entries.append(Entry(title: item.title, start: Fx.mon(20, plusDays: d + 1), end: Fx.mon(22, plusDays: d + 1),
+                                 category: CategoryTree.studying, taskId: item.id, source: .you, createdAt: Fx.mon(22, plusDays: d + 1)))
+            var done = item
+            done.isDone = true
+            records.append(TaskHistory.record(done, entries: entries, now: Fx.mon(22, 30, plusDays: d + 1), calendar: Fx.cal))
+        }
+        var history = TaskHistory()
+        records.forEach { history.add($0) }
+        let x = WeekReview.Input(now: now, calendar: Fx.cal, entries: entries, items: [], history: history, moods: [],
+                                 tree: CategoryTree(), dayWork: { _ in 120 }, dayUntracked: { _ in 0 }, trackedSince: Fx.mon(0, plusDays: -14),
+                                 experiment: nil)
+        let s = WeekReview.make(x)
+        XCTAssertEqual(s.finding.kind, .lastMinute)
+        XCTAssertEqual(s.finding.evidence, "3 tasks")
+        XCTAssertNotNil(s.suggestion)
+        XCTAssertEqual(s.workMinutes, 840)
+    }
+
+    func testThinDataSaysSo() {
+        let x = WeekReview.Input(now: Fx.mon(9), calendar: Fx.cal, entries: [], items: [], history: TaskHistory(), moods: [],
+                                 tree: CategoryTree(), dayWork: { _ in 0 }, dayUntracked: { _ in 0 }, trackedSince: nil, experiment: nil)
+        XCTAssertEqual(WeekReview.make(x).finding.kind, .thin)
     }
 }

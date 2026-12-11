@@ -39,11 +39,11 @@ public struct TaskHistory: Codable, Hashable, Sendable {
     static let keep = 300
 
     /// The record for a task as it ends. Done = done; cleared or expired with no time = dropped; with time = partly.
-    public static func record(_ t: WorkItem, cleared: Bool, why: String? = nil, entries: [Entry], now: Date,
+    public static func record(_ t: WorkItem, why: String? = nil, entries: [Entry], now: Date,
                               calendar cal: Calendar) -> TaskRecord {
         let mine = TaskProgress.sessions(t.id, entries: entries, now: now).filter { !$0.isRunning }
         let logged = TaskProgress.minutes(in: mine, now: now)
-        let actual = max(logged, t.completedMinutes)
+        let actual = logged
         var byHour: [Int: Int] = [:]
         for e in mine { byHour[cal.component(.hour, from: e.start), default: 0] += e.minutes(now: now) }
         let outcome: TaskRecord.Outcome = t.isDone ? .done : (actual >= 5 ? .partly : .dropped)
@@ -65,7 +65,7 @@ public struct TaskHistory: Codable, Hashable, Sendable {
     public mutating func expire(_ items: [WorkItem], entries: [Entry], now: Date, calendar cal: Calendar) -> [UUID] {
         var out: [UUID] = []
         for t in items where t.isOpen && t.parentId == nil && t.due < now.addingTimeInterval(-86400) && !records.contains(where: { $0.id == t.id }) {
-            add(Self.record(t, cleared: false, entries: entries, now: now, calendar: cal))
+            add(Self.record(t, entries: entries, now: now, calendar: cal))
             out.append(t.id)
         }
         return out

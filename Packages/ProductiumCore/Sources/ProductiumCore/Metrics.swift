@@ -8,9 +8,6 @@ public enum MetricID: String, Codable, CaseIterable, Sendable {
     case sleep, sleepRegularity, bedOnTime
     case focus, planDone, tasksDone
     case mood, energy, steps, daylight, exercise, outside, restingHeartRate
-
-    /// The tiles shown until you choose your own (G.1).
-    public static let defaultTiles: [MetricID] = [.scrolling, .pickups, .sleep, .focus, .mood, .steps]
 }
 
 public enum MetricUnit: String, Codable, Sendable { case minutes, count, percent, clock, rating, bpm }
@@ -282,14 +279,6 @@ public enum Metrics {
             cal.date(byAdding: .day, value: -i, to: today).map { ($0, s.points[$0]?.value) }
         }
     }
-
-    /// 7-day rolling mean of the days that have data (needs 3 of the 7).
-    public static func rolling(_ values: [(Date, Double?)], window: Int = 7) -> [(Date, Double?)] {
-        values.indices.map { i in
-            let w = values[max(0, i - window + 1)...i].compactMap(\.1)
-            return (values[i].0, w.count >= 3 ? w.reduce(0, +) / Double(w.count) : nil)
-        }
-    }
 }
 
 // MARK: - Building the series from app data
@@ -393,7 +382,7 @@ public enum MetricsBuilder {
         put(.outside, days.compactMap { d in x.away[d].map { MetricPoint(day: d, value: Double($0), source: .measured) } })
         // In bed on time: 100 on a night the bedtime was within half an hour of the plan, else 0 (a percentage of nights).
         put(.bedOnTime, days.compactMap { d in
-            guard let h = health[d], src(h) != nil, let bed = h.bedtime, let planned = x.plannedBed[CapacityLearner.dayKey(d, cal)] else { return nil }
+            guard let h = health[d], src(h) != nil, let bed = h.bedtime, let planned = x.plannedBed[DayKeys.key(d, cal)] else { return nil }
             return MetricPoint(day: d, value: bed <= planned.addingTimeInterval(30 * 60) ? 100 : 0, source: src(h) ?? .estimated)
         })
         put(.exercise, days.compactMap { d in
@@ -442,7 +431,7 @@ public enum MetricsExport {
         for id in MetricID.allCases {
             guard let s = series[id] else { continue }
             for (day, p) in s.points.sorted(by: { $0.key < $1.key }) {
-                rows.append([CapacityLearner.dayKey(day, cal), id.rawValue, String(format: "%g", p.value), p.source.rawValue])
+                rows.append([DayKeys.key(day, cal), id.rawValue, String(format: "%g", p.value), p.source.rawValue])
             }
         }
         return Exporter.csv(["day", "metric", "value", "source"], rows)

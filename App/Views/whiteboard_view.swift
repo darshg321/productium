@@ -236,7 +236,7 @@ private struct WhiteboardDevices: View {
         NavigationStack {
             List {
                 Section("Pair a Browser") {
-                    if let client = WhiteboardClient() { Text(client.url.absoluteString).textSelection(.enabled) }
+                    if WhiteboardClient() != nil { Text(ClaudeClient.defaultURL.absoluteString).textSelection(.enabled) }
                     if let code {
                         Text(code.code).font(.title.monospaced()).textSelection(.enabled)
                         Text("One use · expires after \(code.expiresIn / 60) minutes").foregroundStyle(.secondary)

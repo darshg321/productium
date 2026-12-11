@@ -44,8 +44,6 @@ enum BackupService {
         return url.lastPathComponent
     }
 
-    static func forget() { bookmark = nil }
-
     /// The folder, with access started (call `stopAccessingSecurityScopedResource` when done). No folder picked: the
     /// app's own Backups folder.
     static func open() throws -> URL {
@@ -101,7 +99,8 @@ extension AppModel {
         let now = Date()
         let localDue = force || BackupFiles.isDue(last: state.backup.lastWrite, now: now)
         let serverDue = ClaudeClient.shared.serverConfigured
-            && (force || BackupFiles.isDue(last: ServerBackup.lastAt, now: now))
+            && (force || (BackupFiles.isDue(last: ServerBackup.lastAt, now: now)
+                          && now.timeIntervalSince(ServerBackup.lastTry ?? .distantPast) > 3600))
         guard localDue || serverDue else { return }
         backingUp = true
         defer { backingUp = false }

@@ -136,8 +136,9 @@ actor AlarmScheduler {
         center.removePendingNotificationRequests(withIdentifiers: stale)
         for w in wakes {
             let c = UNMutableNotificationContent()
-            c.title = "Good morning"
-            c.body = w.title
+            // Your own entry alarms say what they're for; only the wake alarm is "Good morning".
+            c.title = w.kind == .wake ? "Good morning" : w.title
+            c.body = w.kind == .wake ? w.title : ""
             c.sound = .default
             let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: w.at)
             try? await center.add(UNNotificationRequest(identifier: "alarm.\(w.key)", content: c,
@@ -149,15 +150,35 @@ actor AlarmScheduler {
 enum BackgroundRefresh {
     static let id = "app.productium.refresh"
 
+    /// Tells iOS the task ended exactly once, whichever comes first: the work or the expiry.
+    private final class Completion: @unchecked Sendable {
+        private let task: BGTask
+        private let lock = NSLock()
+        private var finished = false
+        init(_ task: BGTask) { self.task = task }
+        func finish(success: Bool) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !finished else { return }
+            finished = true
+            task.setTaskCompleted(success: success)
+        }
+    }
+
     static func register(_ handler: @escaping () async -> Void) {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { task in
             schedule()
+            let done = Completion(task)
             let work = Task {
                 await MainActor.run { AppModel.shared.log(.lifecycle, "background_refresh") }
                 await handler()
-                task.setTaskCompleted(success: true)
+                done.finish(success: true)
             }
-            task.expirationHandler = { work.cancel() }
+            // The refresh inside doesn't stop when this is cancelled, so iOS is told at once.
+            task.expirationHandler = {
+                work.cancel()
+                done.finish(success: false)
+            }
         }
     }
 

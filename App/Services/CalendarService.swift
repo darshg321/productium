@@ -35,8 +35,11 @@ final class CalendarService {
             let due = e.isAllDay ? (Calendar.current.date(bySettingHour: kind.isMemoryBased ? 8 : 23,
                                                          minute: kind.isMemoryBased ? 0 : 59, second: 0, of: start) ?? start)
                                  : start
-            return WorkItem(title: title, kind: kind, due: due, importance: kind == .test ? 4 : 3, source: .calendar,
-                            externalId: "cal:" + (e.eventIdentifier ?? title))
+            let key = CalendarDeadlines.key(eventId: e.eventIdentifier ?? title, start: start, calendar: .current)
+            var item = WorkItem(title: title, kind: kind, due: due, importance: kind == .test ? 4 : 3, source: .calendar,
+                                externalId: key)
+            item.deadline = TaskDeadline(date: due, precision: e.isAllDay ? .day : .time, timeZone: .current, sourceKey: key)
+            return item
         }
     }
 
@@ -62,12 +65,18 @@ final class CalendarService {
         do { try store.saveCalendar(c, commit: true); return c } catch { return nil }
     }
 
+    /// The blocks last written, so a replan that changes nothing doesn't rewrite the calendar.
+    private var exported: [PlannedBlock]?
+
     func export(plan: Plan) {
-        guard authorized, let cal = productiumCalendar() else { return }
         let now = Date()
+        // The block in progress stays: it overlaps now, so it's removed with the rest and written again.
+        let blocks = plan.blocks.filter { $0.isStudy && $0.end > now && $0.start < now.addingTimeInterval(7 * 86400) }
+        guard blocks != exported, authorized, let cal = productiumCalendar() else { return }
+        exported = blocks
         let pred = store.predicateForEvents(withStart: now, end: now.addingTimeInterval(14 * 86400), calendars: [cal])
         for e in store.events(matching: pred) { try? store.remove(e, span: .thisEvent, commit: false) }
-        for b in plan.blocks where b.isStudy && b.start > now && b.start < now.addingTimeInterval(7 * 86400) {
+        for b in blocks {
             let e = EKEvent(eventStore: store)
             e.calendar = cal
             e.title = b.title

@@ -54,7 +54,6 @@ extension AppModel {
         case .settings: if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
         case .health: if let u = URL(string: "x-apple-health://") { UIApplication.shared.open(u) }
         case .shortcutsGuide: showShortcutsGuide = true
-        case .backupFolder: pickBackupFolder = true
         case .backupSettings: deepLink = "productium://settings"
         }
     }

@@ -119,7 +119,6 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
     public var prerequisiteStep: UUID?
     public var requirement: TaskRequirement?
     public var estimateMinutes: Int
-    public var completedMinutes: Int
     public var importance: Int
     public var difficulty: Int
     /// v1.2: open / done / dropped. `isDone` reads and writes it.
@@ -162,7 +161,7 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
     }
 
     public init(id: UUID = UUID(), title: String, kind: TaskKind, subject: String? = nil, due: Date,
-                estimateMinutes: Int? = nil, completedMinutes: Int = 0, importance: Int = 3,
+                estimateMinutes: Int? = nil, importance: Int = 3,
                 difficulty: Int = 2, isDone: Bool = false, doneAt: Date? = nil, parentId: UUID? = nil,
                 topics: [String] = [], notes: String? = nil, source: ItemSource = .manual,
                 externalId: String? = nil, createdAt: Date = Date(), color: String? = nil) {
@@ -172,7 +171,6 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
         self.subject = subject
         self.due = due
         self.estimateMinutes = max(5, estimateMinutes ?? kind.defaultEstimate)
-        self.completedMinutes = max(0, completedMinutes)
         self.importance = max(1, min(5, importance))
         self.difficulty = max(1, min(3, difficulty))
         self.state = isDone ? .done : .open
@@ -289,33 +287,26 @@ public struct Preferences: Codable, Hashable, Sendable {
     public var planSleep: Bool?
     public var dailyWorkTarget: Int?
     public var schoolLeaveWindow: SchoolLeaveWindow?
-    public var allowSleepTradeoffs: Bool
     @SortedSet public var schoolDays: Set<Int>
-    public var interests: [String]
     public var autoWake: Bool
     public var nudges: NudgeSettings
     public var colors: [String: String]
-    /// The student's (or the box's) choice to have the morning alarm at all; it also needs the Wake-Up Alarms permission.
-    public var wakeAlarms: Bool
-    /// v1.3 E: what each kind of prompt does. Replaces `nudges`' toggles and `wakeAlarms` (kept for the migration).
+    /// v1.3 E: what each kind of prompt does (`.wake` set to Alarm is the morning alarm; it also needs the permission).
     public var prompts: PromptSettings
 
     public init(sleepNeedMinutes: Int = 540, sleepFloorMinutes: Int = 420,
                 schoolDayWake: TimeOfDay = TimeOfDay(6, 45), freeDayWake: TimeOfDay = TimeOfDay(8, 30),
-                windDownMinutes: Int = 30, allowSleepTradeoffs: Bool = true,
-                schoolDays: Set<Int> = [2, 3, 4, 5, 6], interests: [String] = [], autoWake: Bool = true,
-                nudges: NudgeSettings = NudgeSettings(), colors: [String: String] = [:], wakeAlarms: Bool = true,
+                windDownMinutes: Int = 30,
+                schoolDays: Set<Int> = [2, 3, 4, 5, 6], autoWake: Bool = true,
+                nudges: NudgeSettings = NudgeSettings(), colors: [String: String] = [:],
                 prompts: PromptSettings = PromptSettings()) {
         self.prompts = prompts
-        self.wakeAlarms = wakeAlarms
         self.sleepNeedMinutes = sleepNeedMinutes
         self.sleepFloorMinutes = sleepFloorMinutes
         self.schoolDayWake = schoolDayWake
         self.freeDayWake = freeDayWake
         self.windDownMinutes = windDownMinutes
-        self.allowSleepTradeoffs = allowSleepTradeoffs
         self.schoolDays = schoolDays
-        self.interests = interests
         self.autoWake = autoWake
         self.nudges = nudges
         self.colors = colors
@@ -334,19 +325,16 @@ public struct Preferences: Codable, Hashable, Sendable {
         planSleep = v(.planSleep, d.planSleep)
         dailyWorkTarget = v(.dailyWorkTarget, d.dailyWorkTarget)
         schoolLeaveWindow = v(.schoolLeaveWindow, d.schoolLeaveWindow)
-        allowSleepTradeoffs = v(.allowSleepTradeoffs, d.allowSleepTradeoffs)
         schoolDays = v(.schoolDays, d.schoolDays)
-        interests = v(.interests, d.interests)
         autoWake = v(.autoWake, d.autoWake)
         nudges = v(.nudges, d.nudges)
         colors = v(.colors, d.colors)
-        wakeAlarms = v(.wakeAlarms, d.wakeAlarms)
         prompts = v(.prompts, d.prompts)
     }
 
     enum CodingKeys: String, CodingKey {
-        case sleepNeedMinutes, sleepFloorMinutes, schoolDayWake, freeDayWake, windDownMinutes, allowSleepTradeoffs
-        case schoolDays, interests, autoWake, nudges, colors, wakeAlarms, prompts, assumeRoutines, schoolLeaveWindow
+        case sleepNeedMinutes, sleepFloorMinutes, schoolDayWake, freeDayWake, windDownMinutes
+        case schoolDays, autoWake, nudges, colors, prompts, assumeRoutines, schoolLeaveWindow
         case planSleep, dailyWorkTarget
     }
 }
@@ -367,16 +355,12 @@ public struct HealthDay: Codable, Hashable, Sendable {
     public var sleepDevice: String?
     /// v1.2 A5: daytime sleep (each ≥20 minutes), apart from the night.
     public var naps: [DateInterval]?
-    /// v1.2 M8: heart-rate variability (SDNN, ms), the day's average.
-    public var hrv: Double?
 
     public init(day: Date, steps: Int? = nil, sleepMinutes: Int? = nil, bedtime: Date? = nil,
                 wake: Date? = nil, daylightMinutes: Int? = nil, restingHeartRate: Double? = nil, sleepSource: SleepSource? = nil,
-                exerciseMinutes: Int? = nil, workoutMinutes: Int? = nil, sleepDevice: String? = nil, naps: [DateInterval]? = nil,
-                hrv: Double? = nil) {
+                exerciseMinutes: Int? = nil, workoutMinutes: Int? = nil, sleepDevice: String? = nil, naps: [DateInterval]? = nil) {
         self.sleepDevice = sleepDevice
         self.naps = naps
-        self.hrv = hrv
         self.exerciseMinutes = exerciseMinutes
         self.workoutMinutes = workoutMinutes
         self.sleepSource = sleepSource

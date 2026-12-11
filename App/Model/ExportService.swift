@@ -48,7 +48,7 @@ enum ExportService {
     static var appDomainName: String { Bundle.main.bundleIdentifier ?? "productium" }
 
     static func make(_ model: AppModel) async -> ExportBundle {
-        Persistence.save(model.state)
+        model.saveNow()
         let info = Bundle.main.infoDictionary
         let device = ExportBundle.Device(appVersion: info?["CFBundleShortVersionString"] as? String,
                                          appBuild: info?["CFBundleVersion"] as? String,
@@ -75,7 +75,6 @@ enum ExportService {
         let callLog = await Task.detached(priority: .utility) { CallLogStore.load(since: Telemetry.exportCutoff(now)) }.value
         return ExportBundle(exportedAt: now, device: device, state: Persistence.exportState(model.state, now: now),
                             aboutMe: model.aboutMe.markdown, callLog: callLog,
-                            sharedDefaults: [:],
                             appDefaults: PlistJSON.domain(UserDefaults.standard.persistentDomain(forName: appDomainName)),
                             files: files(), pendingNotifications: pending, deliveredNotifications: delivered,
                             permissions: await permissions(), serverSnapshots: snapshots,
@@ -161,7 +160,7 @@ enum ExportService {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
         }
-        Persistence.save(model.state, replacingTelemetry: true)
+        model.saveNow(replacingTelemetry: true)
     }
 }
 

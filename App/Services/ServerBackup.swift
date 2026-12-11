@@ -35,6 +35,12 @@ enum ServerBackup {
         get { UserDefaults.standard.object(forKey: atKey) as? Date }
         set { UserDefaults.standard.set(newValue, forKey: atKey) }
     }
+    /// The last upload tried, sent or not: offline, a failed one waits an hour instead of rebuilding the export
+    /// on every launch and refresh.
+    static var lastTry: Date? {
+        get { UserDefaults.standard.object(forKey: "server.backup.lastTry") as? Date }
+        set { UserDefaults.standard.set(newValue, forKey: "server.backup.lastTry") }
+    }
     static var lastError: String? {
         get { UserDefaults.standard.string(forKey: errorKey) }
         set { UserDefaults.standard.set(newValue, forKey: errorKey) }
@@ -117,6 +123,7 @@ extension AppModel {
     /// After each backup: the same file, sealed, to the server.
     func uploadServerBackup(_ data: Data) async {
         guard ClaudeClient.shared.serverConfigured else { return }
+        ServerBackup.lastTry = Date()
         do {
             let bytes = try await ServerBackup.upload(data)
             ServerBackup.lastAt = Date()

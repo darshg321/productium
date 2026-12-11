@@ -11,14 +11,6 @@ final class RewardTests: XCTestCase {
                     freeAfterMinutes: free, totalFocusMinutesBefore: total)
     }
 
-    func testNeverForUsingProductium() {
-        var log = RewardLog()
-        for e: RewardEvent in [.appOpened, .tabChanged, .timeInApp(minutes: 45)] {
-            XCTAssertNil(Rewards.respond(to: e, log: &log, settings: RewardSettings(), now: Fx.mon(12), calendar: cal))
-        }
-        XCTAssertTrue(log.moments.isEmpty)
-    }
-
     func testCopyComesFromWhatHappened() {
         var log = RewardLog()
         let s = RewardSettings(surpriseRate: 0)
@@ -32,11 +24,6 @@ final class RewardTests: XCTestCase {
         let early = Rewards.respond(to: .itemDone(title: "Bio outline", isStep: false, stepsLeft: 0, daysEarly: 2), log: &log,
                                     settings: s, now: Fx.mon(18), calendar: cal)!
         XCTAssertEqual(early.detail, "2 days early")
-        let scroll = Rewards.respond(to: .scrollClosedEarly(app: "Instagram", minutes: 6, usualMinutes: 10), log: &log,
-                                     settings: s, now: Fx.mon(19), calendar: cal)!
-        XCTAssertEqual([scroll.title, scroll.detail], ["Back in 6 min", "4 min shorter than your usual Instagram"])
-        XCTAssertNil(Rewards.respond(to: .scrollClosedEarly(app: "Instagram", minutes: 9, usualMinutes: 10), log: &log,
-                                     settings: s, now: Fx.mon(19, 30), calendar: cal), "a minute shorter isn't worth a note")
         XCTAssertNil(Rewards.respond(to: focus(3), log: &log, settings: s, now: Fx.mon(20), calendar: cal), "3 minutes isn't a session")
     }
 
@@ -46,14 +33,16 @@ final class RewardTests: XCTestCase {
         for d in 0..<30 {
             for h in [9, 11, 14, 16, 19] {
                 let now = Fx.mon(h, plusDays: d)
-                for e in [focus(), .itemDone(title: "Step", isStep: true, stepsLeft: 1, daysEarly: 0), .planFinished(freeMinutesLeft: 90)] {
+                let events: [RewardEvent] = [focus(), .itemDone(title: "Step", isStep: true, stepsLeft: 1, daysEarly: 0),
+                                             .goalClosed(title: "Studying \(h)", weekly: true, daysThisMonth: nil)]
+                for e in events {
                     guard let m = Rewards.respond(to: e, log: &log, settings: RewardSettings(), now: now, calendar: cal) else { continue }
                     if m.intensity == .big { big += 1 }
                 }
             }
             XCTAssertLessThanOrEqual(log.moments.filter { cal.isDate($0.at, inSameDayAs: Fx.mon(0, plusDays: d)) && $0.intensity == .big }.count, 1)
         }
-        XCTAssertEqual(big, 30, "one big moment a day: the plan finished, once")
+        XCTAssertEqual(big, 30, "one big moment a day")
         for d in 0..<30 {
             let end = Fx.mon(23, plusDays: d)
             let n = log.moments.filter { $0.intensity == .medium && $0.at > end.addingTimeInterval(-7 * 86400) && $0.at <= end }.count
@@ -61,16 +50,6 @@ final class RewardTests: XCTestCase {
             XCTAssertLessThanOrEqual(n, Rewards.mediumPerWeek, "day \(d)")
         }
         XCTAssertGreaterThan(mediumByWeek.values.reduce(0, +), 0, "surprise does happen")
-    }
-
-    func testSameSeedSameMoments() {
-        func run() -> [RewardMoment] {
-            var log = RewardLog()
-            for d in 0..<10 { _ = Rewards.respond(to: focus(), log: &log, settings: RewardSettings(), now: Fx.mon(16, plusDays: d), calendar: cal) }
-            return log.moments
-        }
-        XCTAssertEqual(run(), run())
-        XCTAssertTrue(run().contains { $0.surprise }, "some small moments turn medium over 10 days")
     }
 
     func testMilestonesAndLevels() {
@@ -81,12 +60,21 @@ final class RewardTests: XCTestCase {
         XCTAssertEqual(m.intensity, .big)
         let next = Rewards.respond(to: focus(45, total: 10 * 60 + 15), log: &log, settings: RewardSettings(surpriseRate: 0), now: Fx.mon(18), calendar: cal)!
         XCTAssertEqual(next.kind, .focusDone, "no rung crossed")
+        let weekly = RewardEvent.goalClosed(title: "Studying", weekly: true, daysThisMonth: nil)
         var sub = RewardLog()
-        XCTAssertEqual(Rewards.respond(to: .planFinished(freeMinutesLeft: 60), log: &sub, settings: RewardSettings(level: .subtle),
-                                       now: Fx.mon(20), calendar: cal)?.intensity, .small)
+        XCTAssertEqual(Rewards.respond(to: weekly, log: &sub, settings: RewardSettings(level: .subtle), now: Fx.mon(20), calendar: cal)?.intensity, .small)
         var off = RewardLog()
-        XCTAssertNil(Rewards.respond(to: .planFinished(freeMinutesLeft: 60), log: &off, settings: RewardSettings(level: .off),
-                                     now: Fx.mon(20), calendar: cal))
+        XCTAssertNil(Rewards.respond(to: weekly, log: &off, settings: RewardSettings(level: .off), now: Fx.mon(20), calendar: cal))
+    }
+
+    func testSameSeedSameMoments() {
+        func run() -> [RewardMoment] {
+            var log = RewardLog()
+            for d in 0..<10 { _ = Rewards.respond(to: focus(), log: &log, settings: RewardSettings(), now: Fx.mon(16, plusDays: d), calendar: cal) }
+            return log.moments
+        }
+        XCTAssertEqual(run(), run())
+        XCTAssertTrue(run().contains { $0.surprise }, "some small moments turn medium over 10 days")
     }
 
 }

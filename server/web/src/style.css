@@ -1,24 +1,30 @@
 html, body, #root { margin: 0; height: 100%; font: 15px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
 .board { position: fixed; inset: 0; }
-.status { font-size: 12px; padding: 6px 10px; border-radius: 8px; background: var(--island-bg-color, #fff); color: #6b7280; white-space: nowrap; }
-.status.saving { color: #2563eb; }
-.status.offline, .status.failed { color: #dc2626; }
-.dock { position: absolute; left: 50%; bottom: calc(68px + env(safe-area-inset-bottom)); transform: translateX(-50%);
-        display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; z-index: 5; }
-.dock > * { pointer-events: auto; }
-.dock input { width: min(320px, 80vw); padding: 8px 12px; border-radius: 10px; border: 1px solid #d1d5db; font: inherit; }
-.actions { display: flex; gap: 8px; }
-.actions button { padding: 8px 14px; border-radius: 10px; border: 0; background: #2563eb; color: #fff; font: inherit; font-weight: 600; }
-.ops { font-size: 13px; padding: 6px 10px; border-radius: 8px; background: #f3f4f6; }
-.ops.failed { color: #dc2626; }
+.status { display: flex; align-items: center; height: var(--lg-button-size, 2.25rem); padding: 0 .75rem; box-sizing: border-box; font-size: .75rem;
+          border-radius: var(--border-radius-lg, .5rem); background: var(--island-bg-color, #fff); box-shadow: var(--shadow-island); color: var(--color-gray-60, #6b7280); white-space: nowrap; }
+.status.saving { color: var(--color-primary, #6965db); }
+.status.offline, .status.failed { color: var(--color-danger, #db6965); }
+.dock { --island: #fff; --text: #1b1b1f; --hover: #f1f0ff; --primary: #6965db; --danger: #db6965;
+        position: absolute; left: 50%; bottom: calc(68px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+        display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; z-index: 5;
+        font-family: Assistant, system-ui, sans-serif; color: var(--text); }
+.dock.dark { --island: #232329; --text: #e3e3e8; --hover: #2e2d39; --primary: #a8a5ff; --danger: #ffa8a5; }
+.dock > * { pointer-events: auto; background: var(--island); border-radius: .5rem;
+            box-shadow: 0 0 .93px rgba(0, 0, 0, .17), 0 0 3.13px rgba(0, 0, 0, .08), 0 7px 14px rgba(0, 0, 0, .05); }
+.actions { display: flex; gap: 4px; padding: 4px; }
+.actions button { padding: 0 .75rem; height: 2.25rem; border-radius: .5rem; border: 0; background: none; color: var(--text); font: inherit; font-size: .875rem; cursor: pointer; }
+.actions button:hover { background: var(--hover); }
+.actions button:active { color: var(--primary); }
+.ops { font-size: .8125rem; padding: 6px 10px; }
+.ops.failed { color: var(--danger); }
 .pair { max-width: 360px; margin: 18vh auto; padding: 0 24px; display: flex; flex-direction: column; gap: 14px; }
 .pair h1 { margin: 0; font-size: 28px; }
 .pair p { margin: 0; color: #4b5563; line-height: 1.4; }
 .pair input { font-size: 24px; letter-spacing: 4px; text-transform: uppercase; padding: 10px; border-radius: 10px; border: 1px solid #d1d5db; }
-.pair button { padding: 12px; border-radius: 10px; border: 0; background: #2563eb; color: #fff; font-size: 17px; font-weight: 600; }
+.pair button { padding: 12px; border-radius: 10px; border: 0; background: #6965db; color: #fff; font-size: 17px; font-weight: 600; }
 .pair button:disabled { opacity: .4; }
 .error { color: #dc2626 !important; }
 @media (prefers-color-scheme: dark) {
   body { background: #121212; color: #e5e7eb; }
-  .pair p { color: #9ca3af; } .ops { background: #1f2937; }
+  .pair p { color: #9ca3af; }
 }

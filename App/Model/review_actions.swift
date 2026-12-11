@@ -3,10 +3,13 @@ import ProductiumCore
 
 extension AppModel {
     func weekInput(now: Date) -> WeekReview.Input {
-        WeekReview.Input(now: now, calendar: cal, entries: state.entries, items: state.items, history: state.taskHistory,
-                         moods: state.moods, tree: state.categories, dayWork: { [self] in dayScore($0).workMinutes },
-                         dayUntracked: { [self] in dayScore($0).untrackedMinutes }, trackedSince: state.trackingSince,
-                         experiment: state.experiment)
+        var x = WeekReview.Input(now: now, calendar: cal, entries: state.entries, items: state.items, history: state.taskHistory,
+                                 moods: state.moods, tree: state.categories, dayWork: { [self] in dayScore($0).workMinutes },
+                                 dayUntracked: { [self] in dayScore($0).untrackedMinutes }, trackedSince: state.trackingSince,
+                                 experiment: state.experiment)
+        x.book = state.dayRules
+        x.homeArrivals = state.homeArrivals(in: DateInterval(start: now.addingTimeInterval(-15 * 86400), end: now))
+        return x
     }
 
     /// v1.8 §7: Review's one finding, what changed and one optional experiment (the 7 finished days before today).

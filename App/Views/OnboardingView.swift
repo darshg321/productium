@@ -40,8 +40,9 @@ struct OnboardingView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                ForEach(pages, id: \.self) { p in
-                    Capsule().fill(p.rawValue <= page.rawValue ? Color.accentColor : Color(.tertiarySystemFill)).frame(height: 4)
+                let current = pages.firstIndex(of: page) ?? 0
+                ForEach(Array(pages.enumerated()), id: \.element) { i, _ in
+                    Capsule().fill(i <= current ? Color.accentColor : Color(.tertiarySystemFill)).frame(height: 4)
                 }
             }
             .padding(.horizontal, 20).padding(.top, 12)
@@ -67,7 +68,6 @@ struct OnboardingView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(!canContinue)
             }
             .padding(20)
         }
@@ -83,12 +83,6 @@ struct OnboardingView: View {
             do { model.applyRestore(try model.readBackup(from: url)) } catch {
                 restoreError = (error as? ExportBundle.ReadError)?.description ?? error.localizedDescription
             }
-        }
-    }
-
-    private var canContinue: Bool {
-        switch page {
-        default: return true
         }
     }
 
@@ -176,7 +170,7 @@ struct OnboardingView: View {
                         if on { unticked.insert(key) } else { unticked.remove(key) }
                     } label: {
                         TileLabel(title: t.title, symbol: t.symbol,
-                                  color: on ? Theme.color(category: t.category, tree: model.state.categories) : Color(.systemGray4), on: false)
+                                  color: on ? Theme.color(category: t.category, tree: model.state.categories) : Color(.systemGray4))
                             .opacity(on ? 1 : 0.6)
                             .overlay(alignment: .topTrailing) {
                                 Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.accentColor : .secondary)
@@ -196,7 +190,7 @@ struct OnboardingView: View {
             Text("Connect Claude").font(.largeTitle.weight(.bold))
             Text("Productium talks to Claude through the Productium server (\(ProductiumServer.host)). Add the API key you were given (it starts with cs_).")
                 .lineSpacing(3)
-            field("API key (starts with cs_)", text: $serverKey, secure: true)
+            field("API key (starts with cs_)", text: $serverKey)
             HStack(spacing: 16) {
                 Button(serverState == .testing ? "Checking…" : "Check Connection") { test() }
                     .buttonStyle(.bordered)
@@ -258,7 +252,7 @@ struct OnboardingView: View {
         model.state.prefs.schoolDays = highSchool ? [2, 3, 4, 5, 6] : []
         model.state.prefs.autoWake = highSchool
         model.state.prefs.assumeRoutines = highSchool
-        model.state.prefs.wakeAlarms = highSchool
+        model.state.prefs.prompts[.wake] = highSchool ? .alarm : .notification
         model.state.prefs.prompts[.wake] = highSchool ? PromptSettings()[.wake] : .off
     }
 
@@ -379,10 +373,8 @@ struct OnboardingView: View {
         }
     }
 
-    private func field(_ prompt: String, text: Binding<String>, secure: Bool) -> some View {
-        Group {
-            if secure { SecureField(prompt, text: text) } else { TextField(prompt, text: text).keyboardType(.URL) }
-        }
+    private func field(_ prompt: String, text: Binding<String>) -> some View {
+        SecureField(prompt, text: text)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .padding(14)
@@ -425,6 +417,7 @@ struct OnboardingView: View {
         var healthAnswered = false
         do { try await HealthService.shared.requestAuthorization(); healthAnswered = true } catch {}
         model.state.integrations.health = HealthService.shared.available && healthAnswered
+        model.observeSleepIfOn()
         model.state.integrations.healthNeedsRequest = await HealthService.shared.requestNeeded()
         model.state.integrations.calendarImport = await CalendarService.shared.requestAccess()
         model.state.integrations.alarms = await AlarmService.requestAuthorization()

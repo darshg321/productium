@@ -103,13 +103,12 @@ public struct GroupQuest: Hashable, Sendable {
     /// Picks done this week across the group (Monday on, by the pick's day).
     public static func make(_ board: GroupActivityBoard, now: Date, calendar cal: Calendar) -> GroupQuest {
         let week = cal.dateInterval(of: .weekOfYear, for: now) ?? Days.dayInterval(now, cal)
-        let f = DateFormatter.local("yyyy-MM-dd", cal)
-        let picks = board.members.flatMap { $0.picks ?? [] }.filter { f.date(from: $0.day).map(week.contains) ?? false }
+        let picks = board.members.flatMap { $0.picks ?? [] }.filter { DayKeys.date($0.day, cal).map(week.contains) ?? false }
         return GroupQuest(done: picks.filter(\.done).count, picked: picks.count)
     }
 
     public static func today(_ member: GroupActivityBoard.Member, now: Date, calendar cal: Calendar) -> GroupPick? {
-        let day = DateFormatter.local("yyyy-MM-dd", cal).string(from: now)
+        let day = DayKeys.key(now, cal)
         return member.picks?.first { $0.day == day }
     }
 }

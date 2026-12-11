@@ -61,6 +61,9 @@ public struct TracePoint: Codable, Hashable, Sendable {
     public var latitude: Double
     public var longitude: Double
     public var accuracy: Double
+    /// A real fix: iOS reports a negative accuracy for an invalid one, and over 200 m says little about where you were.
+    public var isUsable: Bool { accuracy >= 0 && accuracy <= 200 }
+
     public init(at: Date, latitude: Double, longitude: Double, accuracy: Double) {
         self.at = at
         self.latitude = latitude
@@ -80,7 +83,7 @@ public struct LocationTrace: Codable, Hashable, Sendable {
     public static func bounded(_ visits: [PlaceVisit], points: [TracePoint] = [], book: PlaceBook = PlaceBook(),
                                now: Date) -> [PlaceVisit] {
         let sorted = visits.sorted { $0.arrival < $1.arrival }
-        let fixes = points.filter { $0.accuracy >= 0 && $0.accuracy <= 200 }.sorted { $0.at < $1.at }
+        let fixes = points.filter(\.isUsable).sorted { $0.at < $1.at }
         return sorted.enumerated().map { i, visit in
             guard visit.departure == nil else { return visit }
             var v = visit
@@ -118,7 +121,7 @@ public struct LocationTrace: Codable, Hashable, Sendable {
             out.append(PlaceVisit(latitude: run.map(\.latitude).reduce(0, +) / Double(run.count),
                                   longitude: run.map(\.longitude).reduce(0, +) / Double(run.count), arrival: a.at, departure: b.at))
         }
-        for p in points where p.at >= since && p.accuracy <= 200 {
+        for p in points where p.at >= since && p.isUsable {
             if let a = run.first, PlaceSuggester.meters(a.latitude, a.longitude, p.latitude, p.longitude) > radius
                 || p.at.timeIntervalSince(run.last?.at ?? p.at) > 3 * 3600 {
                 flush()
@@ -300,7 +303,7 @@ extension EntryBuilder {
         let homePlace = home.flatMap { book.place(at: $0.latitude, $0.longitude) }
             ?? book.places.first { $0.title.plainKey == "home" }
         let homeFixes = homePlace.map { p in
-            points.filter { $0.accuracy >= 0 && $0.accuracy <= 200 &&
+            points.filter { $0.isUsable &&
                 PlaceSuggester.meters(p.latitude, p.longitude, $0.latitude, $0.longitude) <= p.radius }.map(\.at)
         } ?? []
         for i in entries.indices where entries[i].repeats == nil && entries[i].source != .plan

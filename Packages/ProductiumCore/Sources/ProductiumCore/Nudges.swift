@@ -39,25 +39,14 @@ public enum NudgeLevel: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// How many follow-ups to send and whether getting home gets a note; each kind's on/off is in `PromptSettings`.
 public struct NudgeSettings: Codable, Hashable, Sendable {
     public var level: NudgeLevel
-    public var alarms: Bool
-    public var scrollCheckIns: Bool
     public var arrivingHome: Bool
-    public var deadlines: Bool
-    /// A stand-up-and-walk reminder after about 90 minutes of study, and a morning-light one on free days (v1.1 H6).
-    public var movement: Bool
-    public var daylight: Bool
 
-    public init(level: NudgeLevel = .standard, alarms: Bool = false, scrollCheckIns: Bool = true,
-                arrivingHome: Bool = true, deadlines: Bool = true, movement: Bool = true, daylight: Bool = true) {
-        self.movement = movement
-        self.daylight = daylight
+    public init(level: NudgeLevel = .standard, arrivingHome: Bool = true) {
         self.level = level
-        self.alarms = alarms
-        self.scrollCheckIns = scrollCheckIns
         self.arrivingHome = arrivingHome
-        self.deadlines = deadlines
     }
 
     public init(from decoder: Decoder) throws {
@@ -65,12 +54,7 @@ public struct NudgeSettings: Codable, Hashable, Sendable {
         let d = NudgeSettings()
         func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? def }
         level = v(.level, d.level)
-        alarms = v(.alarms, d.alarms)
-        scrollCheckIns = v(.scrollCheckIns, d.scrollCheckIns)
         arrivingHome = v(.arrivingHome, d.arrivingHome)
-        deadlines = v(.deadlines, d.deadlines)
-        movement = v(.movement, d.movement)
-        daylight = v(.daylight, d.daylight)
     }
 }
 
@@ -112,7 +96,7 @@ public enum NudgeKind: String, Codable, CaseIterable, Sendable {
     case sleepConfirm
     /// v1.2 N7: a question from what the phone noticed ("You're home, but school's on until 3").
     case question
-    /// v1.2 D6: the running entry, passive.
+    /// Not sent since 1.9 (the Live Activity shows the running entry); kept so stored rule mutes still decode.
     case running
     /// v1.5 B4 / D4: the session you're in reached its planned end (+15 · +30 · Tomorrow · Done, and a stand-up).
     case sessionEnd
@@ -129,7 +113,6 @@ public enum NudgeKind: String, Codable, CaseIterable, Sendable {
         case .untracked: return .untracked
         case .sleepConfirm: return .sleepConfirm
         case .question: return .question
-        case .running: return .running
         case .sessionEnd: return .sessionEnd
         default: return nil
         }
@@ -137,14 +120,19 @@ public enum NudgeKind: String, Codable, CaseIterable, Sendable {
 }
 
 /// v1.2 A8: notification categories. Copy may invite a reply only when its category takes text.
+/// Ids of the notifications core plans; the app replaces all of them on each schedule.
+public enum NudgeID {
+    public static let ownedPrefixes = ["plan.", "track.", "intent."]
+}
+
 public enum NotificationCategory: String, CaseIterable, Sendable {
     case start = "BLOCK_START", lead = "LEAD_UP", checkIn = "CHECK_IN", deadline = "DEADLINE", scroll = "SCROLL"
-    case untracked = "UNTRACKED", sleepConfirm = "SLEEP_CONFIRM", question = "QUESTION", running = "RUNNING"
-    case sessionEnd = "SESSION_END", focusRating = "FOCUS_RATING"
+    case untracked = "UNTRACKED", sleepConfirm = "SLEEP_CONFIRM", question = "QUESTION"
+    case sessionEnd = "SESSION_END"
 
     public var takesText: Bool {
         switch self {
-        case .checkIn, .untracked, .sleepConfirm, .question, .running: return true
+        case .checkIn, .untracked, .sleepConfirm, .question: return true
         default: return false
         }
     }
@@ -236,6 +224,8 @@ public struct NudgeInput {
     public var liveActivity: Bool
     /// v1.8: work in the 7 days before this Sunday (nil: no weekly review notification).
     public var weekWorkMinutes: Int?
+    /// The log, for what's left of each task (`TaskProgress`).
+    public var entries: [Entry] = []
 
     public init(now: Date, calendar: Calendar, plan: Plan, items: [WorkItem], settings: NudgeSettings,
                 startedBlockId: UUID? = nil, answeredBlockIds: Set<UUID> = [], snoozedBlockIds: Set<UUID> = [],
@@ -243,7 +233,7 @@ public struct NudgeInput {
                 policy: BehaviourPolicy = BehaviourPolicy(), dayRules: DayRuleBook = DayRuleBook(),
                 prompts: PromptSettings? = nil, alarmsAllowed: Bool = true, liveActivity: Bool = true,
                 tree: CategoryTree = CategoryTree()) {
-        self.prompts = prompts ?? PromptSettings.migrated(from: settings, wakeAlarms: true)
+        self.prompts = prompts ?? PromptSettings()
         self.alarmsAllowed = alarmsAllowed
         self.liveActivity = liveActivity
         self.dayRules = dayRules
@@ -394,7 +384,7 @@ public enum NudgePlanner {
 
         if input.prompts.notifies(.deadline) {
             for item in input.items where item.isOpen && item.parentId == nil && item.due > now {
-                let left = max(0, item.estimateMinutes - item.completedMinutes)
+                let left = TaskProgress.remaining(item, entries: input.entries, now: now)
                 guard left > 0 || item.kind.isMemoryBased else { continue }
                 let cal = input.calendar
                 let next = plan.blocks.first { $0.isStudy && $0.itemId == item.id && $0.start > now }
@@ -437,7 +427,7 @@ public enum NudgePlanner {
                                  itemId: intent.itemId, deeplink: "productium://now"))
             }
         }
-        let kept = input.prompts.filter(out, liveActivity: input.liveActivity).filter { !plan.isMuted($0.kind, at: $0.at, calendar: input.calendar) }
+        let kept = input.prompts.filter(out).filter { !plan.isMuted($0.kind, at: $0.at, calendar: input.calendar) }
         let quiet = quietWhileWorking(kept, running: input.running, tree: input.tree)
         return Array(dedupe(quiet).sorted { $0.at < $1.at }.prefix(input.limit))
     }
@@ -507,10 +497,9 @@ public enum NudgePlanner {
             liveActivity && n.kind == .start && (liveUntil.map { n.at < $0 } ?? true) ? 99 : capRank(n.kind)
         }
         for (_, day) in Dictionary(grouping: xs, by: { cal.startOfDay(for: $0.at) }) {
-            let counted = day.filter { $0.kind != .running }
-            let order = counted.sorted { (priority($0), $0.at) < (priority($1), $1.at) }
+            let order = day.sorted { (priority($0), $0.at) < (priority($1), $1.at) }
             let keep = Set(order.prefix(cap).map(\.id))
-            for n in day { if n.kind == .running || keep.contains(n.id) { kept.append(n) } else { dropped.append(n) } }
+            for n in day { if keep.contains(n.id) { kept.append(n) } else { dropped.append(n) } }
         }
         return (kept.sorted { $0.at < $1.at }, dropped.sorted { $0.at < $1.at })
     }
@@ -566,11 +555,11 @@ public enum NudgePlanner {
         let now = input.now, end = now.addingTimeInterval(horizon)
         var out: [PlannedAlarm] = []
         if rings(.bedtime), let s = input.plan.blocks.first(where: { $0.kind == .sleep && $0.start > now && $0.start < end }) {
-            out.append(PlannedAlarm(key: "bed.\(AlarmPlanner.dayKey(s.end, input.calendar))", kind: .bedtime, at: s.start, title: "Bedtime"))
+            out.append(PlannedAlarm(key: "bed.\(DayKeys.key(s.end, input.calendar))", kind: .bedtime, at: s.start, title: "Bedtime"))
         }
         for w in input.plan.wakePlans {
             if rings(.leave), let leave = w.leaveBy, leave > now, leave < end {
-                out.append(PlannedAlarm(key: "leave.\(AlarmPlanner.dayKey(leave, input.calendar))", kind: .leave, at: leave, title: "Time to leave"))
+                out.append(PlannedAlarm(key: "leave.\(DayKeys.key(leave, input.calendar))", kind: .leave, at: leave, title: "Time to leave"))
             }
         }
         for b in input.plan.blocks where rings(.missedStart) && b.isStudy && b.minutes >= 25 && b.id != input.startedBlockId

@@ -90,9 +90,11 @@ public enum AppKinds {
         ["", "app", "scrolling app", "shortcut input", "apps"].contains(app.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
     }
 
+    /// "WhatsApp" and "WhatsApp Messenger" (its first word is a messaging app).
     public static func isMessaging(_ app: String) -> Bool {
         let k = app.plainKey
-        return messaging.contains { k == $0.plainKey || k.hasPrefix($0.plainKey + " ") }
+        let first = app.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).first.map(String.init)
+        return messaging.contains { k == $0.plainKey || first == $0 }
     }
 
     /// The category for an app's session, adding Scrolling › <app> when it's new. Your own filing of that title wins.
@@ -272,7 +274,7 @@ public struct ScreenPoint: Hashable, Sendable {
     public var source: ScreenSource
 }
 
-/// One read model for every place that shows screen time (Review Highlights, Your Week, Metrics), so a screenshot
+/// One read model for every place that shows screen time (Review, the Box, metrics exports), so a screenshot
 /// shows up wherever screen time is shown. Day screenshots win; Shortcuts estimates fill other days; a week-view
 /// (daily average) screenshot covers the 7 days up to the day it was sent, but only days with nothing better.
 public enum ScreenSeries {

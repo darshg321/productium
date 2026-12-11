@@ -46,6 +46,8 @@ public struct InsightInput {
     public var grid: [String] = []
     /// v1.5: how focused rated work was (`TimeLog.FocusStats.line`).
     public var focus: String?
+    /// The log, for the time logged on each task.
+    public var entries: [Entry] = []
 
     public init(now: Date, calendar: Calendar, trigger: InsightTrigger, question: String? = nil, aboutMe: AboutMe = .empty,
                 beliefs: Beliefs = Beliefs(), routines: [Routine] = Routine.defaults, deferrals: [Deferral] = [], days: [DayRecord] = [],
@@ -115,7 +117,7 @@ public enum InsightPass {
 
         2. changes: up to 3 small changes to how the app behaves, applied at once without asking. Only make one         when the data shows a clear pattern; none is a fine answer. Never mention them in the note.
         - knob: one of the listed behaviour knobs, value = the new number (the app limits each step).
-        - starter_step: for a task put off often, a 5-20 min concrete first step: task (id), title, minutes, due.
+        - starter_step: for a task put off often, a 5-20 min concrete first step: task (id), title, minutes.
         - intention: an if-then reminder: trigger time (weekdays 1=Sun..7=Sat, time HH:mm) or arrive_home; text;         task (id) if it's about one.
         - belief_group: a pattern worth tracking: group_id, group_title, 3+ evidence lines. At most one.
         - alarm: only proposed, the student taps Allow first: alarm_kind clock (time HH:mm, scope days, label) or \
@@ -137,9 +139,8 @@ public enum InsightPass {
         let s = Schemas.str, i = Schemas.int, n: JSONValue = .object(["type": .string("number")])
         let change = Schemas.obj([
             "type": Schemas.strEnum(["knob", "starter_step", "intention", "belief_group", "alarm"]),
-            "alarm_kind": s, "alarm_target": s, "label": s,
-            "said": s, "scope": s, "effects": Schemas.arr(s), "expires": s,
-            "knob": s, "value": n, "task": s, "title": s, "minutes": i, "due": s,
+            "alarm_kind": s, "label": s, "scope": s,
+            "knob": s, "value": n, "task": s, "title": s, "minutes": i,
             "trigger": Schemas.strEnum(["time", "arrive_home"]), "weekdays": Schemas.arr(i), "time": s, "text": s,
             "group_id": s, "group_title": s, "reason": s, "evidence": Schemas.arr(s),
         ], required: ["type", "reason"])
@@ -162,7 +163,6 @@ public enum InsightPass {
             public var task: String?
             public var title: String?
             public var minutes: Int?
-            public var due: String?
             public var trigger: String?
             public var weekdays: [Int]?
             public var time: String?
@@ -170,12 +170,8 @@ public enum InsightPass {
             public var group_id: String?
             public var group_title: String?
             public var alarm_kind: String?
-            public var alarm_target: String?
             public var label: String?
-            public var said: String?
             public var scope: String?
-            public var effects: [String]?
-            public var expires: String?
             public var reason: String
             public var evidence: [String]?
         }
@@ -210,7 +206,7 @@ public enum InsightPass {
         let df = DateFormatter.local("EEE yyyy-MM-dd HH:mm", cal), short = DateFormatter.local("EEE MM-dd", cal)
         var l = [Prompts.context(now: x.now, items: x.items, plan: x.plan, summary: x.summary, moods: x.moods, taper: x.taper,
                                  learned: x.learned, calendar: cal, aboutMe: x.aboutMe,
-                                 beliefs: x.beliefs.summary(routines: x.routines), changes: x.changes)]
+                                 beliefs: x.beliefs.summary(routines: x.routines), changes: x.changes, entries: x.entries)]
         l.append("Why now: \(x.trigger.rawValue)" + (x.question.map { ". They asked: \($0)" } ?? "") + " (\(df.string(from: x.now)))")
         l.append("Put off: " + (x.deferrals.isEmpty ? "nothing" : x.deferrals.prefix(8).map { d in
             "\(Ref.task(d.itemId)) \"\(d.title)\" \(d.count)×" + (d.lastAt.map { " (last \(short.string(from: $0)))" } ?? "")
@@ -315,8 +311,7 @@ public enum InsightPass {
                 out.append(make(.knob(key: k, to: v), p.reason, ev))
             case "starterstep":
                 guard let t = task(p.task), let title = p.title else { continue }
-                let due = p.due.flatMap { AIMapper.parseDate($0, timeZone: cal.timeZone) } ?? now.addingTimeInterval(2 * 86400)
-                out.append(make(.starterStep(parent: t.id, title: title, minutes: p.minutes ?? 15, due: due), p.reason, ev))
+                out.append(make(.starterStep(parent: t.id, title: title, minutes: p.minutes ?? 15), p.reason, ev))
             case "intention":
                 guard let text = p.text else { continue }
                 let home = p.trigger?.lowercased().contains("home") ?? false

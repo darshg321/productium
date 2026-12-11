@@ -41,30 +41,39 @@ enum NotificationService {
             a("q.sick", "Sick"), a("q.noSchool", "No School Today"), a("q.skipped", "Skipped"),
             text("q.reply", "Something Else", "What happened?"),
         ], intentIdentifiers: [], options: [])
-        let running = cat(.running, [a("run.stop", "Done", "stop.fill"), a("run.pause", "Pause", "pause.fill"),
-                                     text("run.switch", "Switch", "What are you doing now?")])
         let end = cat(.sessionEnd, [a("run.pause", "Pause", "pause.fill"),
                                     a("end.tomorrow", "Finish Tomorrow", "arrow.uturn.forward"), a("item.done", "It's Done", "checkmark")])
-        let rate = cat(.focusRating, [a("rate.1", "Unfocused"), a("rate.2", "Focused")])
         UNUserNotificationCenter.current().setNotificationCategories([start, lead, checkIn, scroll, deadline, untracked, sleep,
-                                                                      question, planQ, running, end, rate])
+                                                                      question, planQ, end])
     }
 
     static func requestAuthorization() async -> Bool {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
     }
 
-    /// Replaces everything Productium scheduled (plan nudges, tracking prompts, the running notification).
-    static func schedule(_ nudges: [PlannedNudge], quietWhileWorking: Bool = false) {
-        let center = UNUserNotificationCenter.current()
-        center.getPendingNotificationRequests { pending in
-            let ours = pending.map(\.identifier).filter {
-                $0.hasPrefix("plan.") || $0.hasPrefix("track.") || $0.hasPrefix("running.")
-                    || (quietWhileWorking && ($0.hasPrefix("snooze.") || $0.hasPrefix("q.")))
-            }
+    /// The last replace still running: replaces go one at a time, so an older one can't leave a stale nudge behind.
+    @MainActor private static var replacing: Task<Void, Never>?
+
+    @MainActor private static func replace(_ remove: @escaping (String) -> Bool, with nudges: [PlannedNudge]) {
+        let previous = replacing
+        replacing = Task {
+            await previous?.value
+            let center = UNUserNotificationCenter.current()
+            let ours = await center.pendingNotificationRequests().map(\.identifier).filter(remove)
             center.removePendingNotificationRequests(withIdentifiers: ours)
-            for n in nudges { add(center, n.id, content(n), at: n.at, sound: n.kind != .running) }
+            for n in nudges { add(center, n.id, content(n), at: n.at) }
         }
+    }
+
+    /// Replaces everything Productium scheduled (plan nudges, tracking prompts, intentions).
+    @MainActor static func schedule(_ nudges: [PlannedNudge], quietWhileWorking: Bool = false) {
+        replace({ id in NudgeID.ownedPrefixes.contains { id.hasPrefix($0) } || (quietWhileWorking && id.hasPrefix("snooze.")) },
+                with: nudges)
+    }
+
+    /// Notifications turned off in Settings: nothing of ours stays scheduled.
+    @MainActor static func clearScheduled() {
+        replace({ id in (NudgeID.ownedPrefixes + ["snooze.", "scroll.", "house."]).contains { id.hasPrefix($0) } }, with: [])
     }
 
     static func content(_ n: PlannedNudge) -> UNMutableNotificationContent {
@@ -79,10 +88,9 @@ enum NotificationService {
         if !n.actions.isEmpty { info["actions"] = n.actions }
         c.userInfo = info
         if let cat = n.kind.category { c.categoryIdentifier = cat.rawValue }
-        if n.kind == .question, (n.id.hasPrefix("q.plan") || n.id.hasPrefix("track.qplan.")) { c.categoryIdentifier = planQuestionCategory }
+        if n.kind == .question, n.id.hasPrefix("track.qplan.") { c.categoryIdentifier = planQuestionCategory }
         if let b = n.blockId { c.threadIdentifier = b.uuidString }
-        if n.kind == .running { c.threadIdentifier = "running" }
-        c.interruptionLevel = n.kind == .running ? .passive : .active
+        c.interruptionLevel = .active
         c.relevanceScore = n.urgent ? 0.9 : 0.4
         return c
     }
@@ -97,7 +105,7 @@ enum NotificationService {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "receipt.\(UUID().uuidString)", content: c, trigger: nil))
     }
 
-    /// Drops delivered tracking prompts and running notices (after an answer, a start or a stop).
+    /// Drops delivered tracking prompts (after an answer, a start or a stop).
     static func clearDelivered(prefixes: [String]) {
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { delivered in
@@ -155,20 +163,17 @@ enum NotificationService {
 
     static func scheduleHousekeeping() {
         let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: ["house.screenshot", "house.expiry"])
-        do {
-            let c = UNMutableNotificationContent()
-            c.title = "Screen Time screenshot"
-            c.body = "Settings → Screen Time → See All Activity → Week. Screenshot it and drop it in the box."
-            c.userInfo = ["deeplink": "productium://today"]
-            center.add(UNNotificationRequest(identifier: "house.screenshot", content: c,
-                                             trigger: UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: 19, weekday: 1), repeats: true)))
-        }
+        center.removePendingNotificationRequests(withIdentifiers: ["house.screenshot"])
+        let c = UNMutableNotificationContent()
+        c.title = "Screen Time screenshot"
+        c.body = "Settings → Screen Time → See All Activity → Week. Screenshot it and drop it in the box."
+        c.userInfo = ["deeplink": "productium://today"]
+        center.add(UNNotificationRequest(identifier: "house.screenshot", content: c,
+                                         trigger: UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: 19, weekday: 1), repeats: true)))
     }
 
-    private static func add(_ center: UNUserNotificationCenter, _ id: String, _ content: UNMutableNotificationContent, at date: Date,
-                            sound: Bool = true) {
-        if sound { content.sound = .default }
+    private static func add(_ center: UNUserNotificationCenter, _ id: String, _ content: UNMutableNotificationContent, at date: Date) {
+        content.sound = .default
         let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         center.add(UNNotificationRequest(identifier: id, content: content,
                                          trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))

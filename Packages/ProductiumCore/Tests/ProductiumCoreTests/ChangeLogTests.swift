@@ -34,7 +34,7 @@ final class ChangeLogTests: XCTestCase {
         XCTAssertEqual(s.prefs.sleepNeedMinutes, 540)
         XCTAssertEqual(log.applied[0].from, "55")
         XCTAssertEqual(log.applied[0].to, "45")
-        let nudges = NudgePlanner.plan(NudgeInput(now: Fx.mon(18), calendar: cal, plan: .empty, items: [], settings: NudgeSettings(),
+        let nudges = NudgePlanner.plan(Fx.nudgeInput(now: Fx.mon(18), calendar: cal, plan: .empty, items: [], settings: NudgeSettings(),
                                                   policy: s.policy))
         XCTAssertTrue(nudges.contains { $0.kind == .intention && $0.at == Fx.mon(15, 30, plusDays: 1) })
     }
@@ -72,7 +72,7 @@ final class ChangeLogTests: XCTestCase {
         var s = state()
         var log = ChangeLog()
         let problems = log.apply(run(), [
-            draft(.starterStep(parent: essay.id, title: "Open the doc and fix one paragraph", minutes: 15, due: Fx.mon(17))),
+            draft(.starterStep(parent: essay.id, title: "Open the doc and fix one paragraph", minutes: 15)),
             draft(.beliefGroup(BeliefGroup(id: "slump", title: "After-school slump 3–4 pm"), evidence: ["Mon", "Tue"])),
             draft(.aboutMe(section: .patterns, text: "puts off university essays")),
         ], to: &s, now: Fx.mon(9))
@@ -87,6 +87,20 @@ final class ChangeLogTests: XCTestCase {
         XCTAssertNil(s.items.first { $0.id == essay.id }?.firstStep, "the first step it named is gone")
         XCTAssertFalse(s.beliefs.groups.contains { $0.id == "slump" })
         XCTAssertTrue(s.aboutMe[.patterns].isEmpty)
+    }
+
+    func testPinsAndWaitsApplyToAboutMeAndEachBeliefGroupApart() {
+        var s = state()
+        var log = ChangeLog()
+        let line = InsightChange.aboutMe(section: .patterns, text: "puts off university essays")
+        log.apply(run(), [draft(line)], to: &s, now: Fx.mon(9))
+        log.neverChange(log.applied[0].id, in: &s, now: Fx.mon(10))
+        XCTAssertEqual(log.apply(run(40), [draft(line)], to: &s, now: Fx.mon(9, plusDays: 40)), ["\(line.target) is pinned"])
+        let evidence = ["Mon", "Tue", "Thu"]
+        log.apply(run(1), [draft(.beliefGroup(BeliefGroup(id: "slump", title: "Slump"), evidence: evidence))], to: &s, now: Fx.mon(9, plusDays: 1))
+        XCTAssertTrue(log.revert(log.applied.last!.id, in: &s, now: Fx.mon(10, plusDays: 1)))
+        XCTAssertEqual(log.apply(run(9), [draft(.beliefGroup(BeliefGroup(id: "sunday", title: "Sunday catch-up"), evidence: evidence))],
+                                 to: &s, now: Fx.mon(9, plusDays: 9)), [], "undoing one group doesn't block another")
     }
 
     func testStudentLinesAreNeverTouched() {

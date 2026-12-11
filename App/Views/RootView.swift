@@ -35,7 +35,7 @@ struct RootView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .onTapGesture { model.toast = nil; model.toastUndo = nil }
                     .task(id: t) {
-                        try? await Task.sleep(nanoseconds: model.toastUndo == nil && model.toastAction == nil ? 4_000_000_000 : 7_000_000_000)
+                        do { try await Task.sleep(nanoseconds: model.toastUndo == nil && model.toastAction == nil ? 4_000_000_000 : 7_000_000_000) } catch { return }
                         withAnimation { model.toast = nil; model.toastUndo = nil }
                     }
             }
@@ -50,7 +50,7 @@ struct RootView: View {
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     .onTapGesture { model.rewardMoment = nil }
                     .task(id: m.at) {
-                        try? await Task.sleep(nanoseconds: UInt64(m.intensity == .big ? 5 : m.intensity == .medium ? 3 : 2) * 1_000_000_000)
+                        do { try await Task.sleep(nanoseconds: UInt64(m.intensity == .big ? 5 : m.intensity == .medium ? 3 : 2) * 1_000_000_000) } catch { return }
                         withAnimation { model.rewardMoment = nil }
                     }
             }
@@ -63,7 +63,9 @@ struct RootView: View {
         .animation(.spring(duration: 0.35), value: model.rewardMoment)
         .sheet(isPresented: $showPause) { PauseSheet() }
         .sheet(isPresented: $showGroup) { GroupView() }
+        .sheet(isPresented: Bindable(model).showShortcutsGuide) { ShortcutsGuideView(inSheet: true) }
         .onChange(of: model.deepLink) { _, link in open(link) }
+        .onChange(of: model.state.onboarded) { open(model.deepLink) }
         .onAppear { open(model.deepLink) }
         .alert("The server has an updated backup", isPresented: Binding(
             get: { model.backupProposal != nil && !model.restoringBackupProposal },
@@ -75,15 +77,6 @@ struct RootView: View {
             Text("Changed on \(proposal.date.formatted(date: .abbreviated, time: .shortened)). This replaces the current data on this device. A copy of your current data will be saved first.")
         }
         .task { TestHooks.shared.start(model) }
-        .task(id: ProgressInputs(entries: model.state.entries, goals: model.state.goals, lifeGoals: model.state.lifeGoals,
-                                 items: model.state.items)) { await model.refreshProgress() }
-    }
-
-    private struct ProgressInputs: Equatable {
-        let entries: [Entry]
-        let goals: [Goal]
-        let lifeGoals: [LifeGoal]
-        let items: [WorkItem]
     }
 
     private func open(_ link: String?) {
@@ -92,8 +85,7 @@ struct RootView: View {
         showGroup = link.hasPrefix("productium://group") || link.hasPrefix("productium://join")
         if link.hasPrefix("productium://week") || link.hasPrefix("productium://schedule") { tab = 1 }
         else if link.hasPrefix("productium://tasks") { tab = 2 }
-        else if link == "productium://review/skills" || link.hasPrefix("productium://skills") { tab = 3; showSettings = false }
-        else if link.hasPrefix("productium://review") { tab = 3; showSettings = false }
+        else if link.hasPrefix("productium://review") || link.hasPrefix("productium://skills") { tab = 3; showSettings = false }
         else if link.hasPrefix("productium://settings") { tab = 3; showSettings = true }
         else if link.hasPrefix("productium://group") { tab = 0 }
         else if link.hasPrefix("productium://gap") { tab = 0; showPause = true }

@@ -87,6 +87,12 @@ final class ScreenTimeTests: XCTestCase {
         XCTAssertTrue(scroll.allSatisfy(\.inferred))
         XCTAssertEqual(TimelineBuilder.totals(segs, screen: inputs.screen)[.screen], 90)
     }
+
+    func testAMessagingAppByItsFirstWord() {
+        XCTAssertTrue(AppKinds.isMessaging("WhatsApp Messenger"))
+        XCTAssertTrue(AppKinds.isMessaging("Discord"))
+        XCTAssertFalse(AppKinds.isMessaging("Lineage"))
+    }
 }
 
 /// v1.1 C6/C8: every kind of Screen Time screenshot reaches the numbers Review shows.
@@ -142,4 +148,20 @@ enum ShotFx {
         return .object(o)
     }
 
+}
+
+final class AutomationTests: XCTestCase {
+    func testOldAutomationsThatKeepRunningAreShownNextToNewOnes() {
+        let now = Fx.mon(12)
+        var x = SetupProblems.Input(now: now)
+        x.oldAutomationSeen = now.addingTimeInterval(-60)
+        x.categoryAutomationSeen = now.addingTimeInterval(-600)
+        x.oldAutomationRuns = SetupProblems.oldRunsToFlag - 1
+        XCTAssertFalse(SetupProblems.find(x).contains { $0.fix == .shortcutsGuide }, "a stray old run")
+        x.oldAutomationRuns = 97
+        x.oldAutomationNames = ["Opened an App", "Closed a Distracting App"]
+        let card = SetupProblems.find(x).first { $0.fix == .shortcutsGuide }
+        XCTAssertNotNil(card)
+        XCTAssertTrue(card?.message.contains("Closed a Distracting App, Opened an App") ?? false)
+    }
 }

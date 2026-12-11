@@ -4,19 +4,6 @@ import XCTest
 final class LearningTests: XCTestCase {
     let cal = Fx.cal
 
-    func testMarkerParsing() {
-        let c = [Fx.school, Fx.soccer]
-        func p(_ s: String, _ h: Int = 8) -> [CheckIn] { MarkerParser.parse(s, at: Fx.mon(h), commitments: c, calendar: cal) }
-        XCTAssertEqual(p("left home").first?.activity, "to_school")
-        XCTAssertEqual(p("At school").map(\.activity), ["to_school", "school"])
-        XCTAssertEqual(p("finished math class", 10).first?.phase, .end)
-        XCTAssertEqual(p("finished math class", 10).first?.category, .school)
-        XCTAssertEqual(p("starting soccer", 16).first?.category, .activities)
-        XCTAssertEqual(p("finished homework", 19).first?.activity, "study")
-        XCTAssertEqual(p("home", 16).first?.activity, "from_school")
-        XCTAssertTrue(p("lol idk").isEmpty)
-    }
-
     func testRoutinesComeFromTheLog() {
         // Mon–Thu: told a 50-minute get-ready, a walk to school ending before 8:30, and the trip home.
         var es = Fx.timetable
@@ -105,24 +92,6 @@ final class LearningTests: XCTestCase {
         XCTAssertEqual(totals.values.reduce(0, +), 1440)
     }
 
-    func testCheckinsOverrideSchedule() {
-        let evs = MarkerParser.parse("left school", at: Fx.mon(15, 0), commitments: [Fx.school], calendar: cal)
-            + MarkerParser.parse("home", at: Fx.mon(15, 40), commitments: [Fx.school], calendar: cal)
-        let d = DayInputs(day: Fx.mon(12), entries: Fx.log(evs), routines: Routine.defaults, health: nil, screen: nil, prefs: Preferences())
-        let segs = TimelineBuilder.segments(d, calendar: cal)
-        let trip = segs.first { $0.label == "Home from school" }!
-        XCTAssertEqual(trip.minutes, 40)
-        XCTAssertFalse(trip.inferred)
-    }
-
-    func testEstimateCalibration() {
-        var m = LearnedModel()
-        XCTAssertEqual(m.estimateFactor(for: .essay), 1.3, accuracy: 0.001)
-        for _ in 0..<10 { m.recordCompletion(kind: .essay, estimated: 60, actual: 120) }
-        XCTAssertGreaterThan(m.estimateFactor(for: .essay), 1.8)
-        XCTAssertEqual(m.estimateFactor(for: .quiz), 1.3, accuracy: 0.001)
-    }
-
     func testChronotypeFromSleepMidpoint() {
         XCTAssertEqual(LearnedModel.chronotype(fromFreeDaySleepMidpointsHours: [6, 5.8, 6.2]), .late)
         XCTAssertEqual(LearnedModel.chronotype(fromFreeDaySleepMidpointsHours: [3, 3.2, 3.1]), .early)
@@ -180,31 +149,38 @@ final class StabilityTests: XCTestCase {
 
 
 final class StatedRoutineTests: XCTestCase {
-    func testStatedIsThePriorUntilThreeSamplesThenTheMedianTakesOver() {
-        var r = Routine(id: "to_school", name: "To school", anchor: .beforeFirstCommitment, category: .commute, defaultMinutes: 20)
-        XCTAssertEqual(r.confidence, .assumed)
-        r.stated = 25
-        XCTAssertEqual(r.minutes, 25)
-        XCTAssertEqual(r.confidence, .stated)
-        r.observe(14)
-        XCTAssertEqual(r.minutes, 25, "one real sample doesn't override what you said")
-        r.observe(14); r.observe(15)
-        XCTAssertEqual(r.minutes, 14)
-        XCTAssertEqual(r.confidence, .learned)
-        XCTAssertEqual(r.disagreement, "You said 25 min, it's been 14 min lately")
-    }
-
-    func testStatedAndLearnedAgreeIsConfirmed() {
-        var r = Routine(id: "get_ready", name: "Get ready", anchor: .afterWake, category: .routine, defaultMinutes: 40, samples: [34, 35, 36])
-        XCTAssertEqual(r.confidence, .learned)
-        r.stated = 35
-        XCTAssertEqual(r.confidence, .confirmed)
-        XCTAssertNil(r.disagreement)
-    }
 
 }
 
 final class MarkerMergeTests: XCTestCase {
 
 
+}
+
+final class BeliefPinTests: XCTestCase {
+    func testPinnedBeliefsKeepYourValueAndUndoGoesBack() {
+        var b = Beliefs()
+        let id = "study.schoolDayCapacity"
+        CapacityLearner.set(&b, id, observed: 60, n: 15, bounds: 30...600, evidence: "x", now: Fx.mon(9))
+        let learned = b.value(id)
+        XCTAssertLessThan(learned, 180)
+        b.undoLearning(id, now: Fx.mon(10))
+        XCTAssertEqual(b.value(id), 180)
+        CapacityLearner.set(&b, id, observed: 60, n: 15, bounds: 30...600, evidence: "x", now: Fx.mon(11))
+        XCTAssertEqual(b.value(id), 180, "undo pins it")
+        b.unpin(id)
+        XCTAssertEqual(b.value(id), learned)
+    }
+
+    func testResetClearsThePinAndTheUndo() {
+        var b = Beliefs()
+        let id = "study.schoolDayCapacity"
+        CapacityLearner.set(&b, id, observed: 60, n: 15, bounds: 30...600, evidence: "x", now: Fx.mon(9))
+        b.undoLearning(id, now: Fx.mon(10))
+        b.reset(id)
+        XCTAssertNil(b[id]?.pinned)
+        XCTAssertNil(b[id]?.before)
+        CapacityLearner.set(&b, id, observed: 60, n: 15, bounds: 30...600, evidence: "x", now: Fx.mon(11))
+        XCTAssertLessThan(b.value(id), 180, "learning works again after a reset")
+    }
 }
