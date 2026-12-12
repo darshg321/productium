@@ -155,3 +155,15 @@ struct FindingsCard: View {
         }
     }
 }
+
+/// Time by source: what you told, what was measured, what was assumed, and what's unknown.
+struct SourceConfidenceLine: View {
+    @Environment(AppModel.self) private var model
+    let range: DateInterval
+
+    var body: some View {
+        let c = model.coverage(in: range, now: Date())
+        Text("Told \(minutesLabel(c.told)) · Measured \(minutesLabel(c.measured)) · Assumed \(minutesLabel(c.assumed)) · Unknown \(minutesLabel(c.unknown))")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+}
