@@ -62,7 +62,11 @@ extension AppModel {
     }
 
     private func runPlanner(now: Date) {
-        state.categories.fileTasks(&state.items)
+        var tree = state.categories, items = state.items
+        if tree.fileTasks(&items) > 0 {
+            state.categories = tree
+            state.items = items
+        }
         let input = plannerInput(now: now)
         PlanHistory.record(previous: state.plan, into: &state.planHistory, now: now, calendar: cal)
         PlanHistory.recordBedtimes(plan: state.plan, into: &state.plannedBedtimes, now: now, calendar: cal)

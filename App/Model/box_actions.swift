@@ -96,7 +96,12 @@ extension AppModel {
         defer { busy.remove(.dump); boxEcho = nil; boxStream = nil }
         let now = Date()
         // A conversation whose cache has expired is archived, not replayed cold.
-        if state.conversation.startFreshIfCold(archive: &state.archive, now: now) { log(.box, "conversation_archived", ["why": "cache expired"]) }
+        var conversation = state.conversation, archive = state.archive
+        if conversation.startFreshIfCold(archive: &archive, now: now) {
+            state.conversation = conversation
+            state.archive = archive
+            log(.box, "conversation_archived", ["why": "cache expired"])
+        }
         let revisionId = revisableTurn(for: item)
         let bs = boxState
         var input = BoxContextInput(now: now, calendar: cal, state: bs,

@@ -113,7 +113,10 @@ extension AppModel {
     }
 
     func recordFeel(_ feel: SessionFeel, for entryId: UUID) {
-        let lines = SessionFeels.record(feel, for: entryId, entries: &state.entries, items: &state.items, now: Date())
+        var entries = state.entries, items = state.items
+        let lines = SessionFeels.record(feel, for: entryId, entries: &entries, items: &items, now: Date())
+        state.entries = entries
+        if items != state.items { state.items = items }
         commit(.replan, log: LogLine(.log, "session_feel", ["feel": feel.rawValue, "resized": lines.joined(separator: " | ")]),
                toast: lines.first)
     }

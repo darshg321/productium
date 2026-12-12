@@ -130,8 +130,11 @@ extension AppModel {
         let me = board.members.first { $0.id == g.memberId }
         guard let pick = me.flatMap({ GroupQuest.today($0, now: now, calendar: cal) }) else { return }
         let before = state.leaderboard.picks
-        GroupPicks.adopt(pick, group: g.id, items: &state.items, stored: &state.leaderboard.picks, now: now, calendar: cal)
-        if state.leaderboard.picks != before {
+        var items = state.items, picks = before
+        GroupPicks.adopt(pick, group: g.id, items: &items, stored: &picks, now: now, calendar: cal)
+        if picks != before {
+            state.items = items
+            state.leaderboard.picks = picks
             commit(.replan, log: LogLine(.lifecycle, "group_pick_adopted", ["group": g.name]), toast: "\(pick.byName) picked “\(pick.title)” for you today")
         }
     }
