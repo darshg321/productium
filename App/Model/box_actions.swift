@@ -26,7 +26,6 @@ extension AppModel {
         b.goals = state.goals
         b.places = state.placeBook
         b.categoryRules = state.categoryRules
-        b.homeArrivals = state.homeArrivals(in: DateInterval(start: Date().addingTimeInterval(-8 * 86400), end: Date()))
         if let v = state.visits.last, v.departure == nil { b.here = v }
         return b
     }
@@ -70,6 +69,7 @@ extension AppModel {
             receipt.problems += result.problems
             if me != aboutMe { aboutMe = me }
         }
+        if !receipt.links.isEmpty { taskLinks = receipt.links }
         if bs.entries != entriesBefore {
             if runningBefore?.id != running?.id { resumedEnds = nil }
             let sleep = { (es: [Entry]) in Set(es.filter { $0.category == CategoryTree.sleep && $0.source != .plan }) }
@@ -91,20 +91,31 @@ extension AppModel {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !images.isEmpty else { return false }
         busy.insert(.dump)
-        defer { busy.remove(.dump) }
+        boxEcho = text.isEmpty ? "Screenshot" : text
+        boxStream = nil
+        defer { busy.remove(.dump); boxEcho = nil; boxStream = nil }
         let now = Date()
+        // A conversation whose cache has expired is archived, not replayed cold.
+        if state.conversation.startFreshIfCold(archive: &state.archive, now: now) { log(.box, "conversation_archived", ["why": "cache expired"]) }
         let revisionId = revisableTurn(for: item)
         let bs = boxState
         var input = BoxContextInput(now: now, calendar: cal, state: bs,
                                     aboutMe: aboutMe.markdown, settings: settingsLine)
+        input.trackRecord = state.taskHistory.summary()
+        input.plan = state.plan
+        input.mood = state.moods.last { cal.isDate($0.at, inSameDayAs: now) }
+        input.next = nextActions.first
+        input.standing = dayStanding(now: now).line
         let context = BoxContext.make(input)
-        let route = AIFeature.box.route
-        let (req, content) = BoxTurn.request(state.conversation, context: context, text: text, images: images,
+        var route = BoxRouting.route(text: text, images: images.count, hackClub: aiProvider == .hackClub)
+        var (req, content) = BoxTurn.request(state.conversation, context: context, text: text, images: images,
                                              model: route.model, effort: route.effort, canRevise: revisionId != nil, now: now)
         do {
             let tz = cal.timeZone
             let sent = SuspendingClock.now
-            let (result, res, tokens) = try await ClaudeClient.shared.send(req, feature: .box) { BoxResult.read($0, timeZone: tz) }
+            var (result, res, tokens) = try await ClaudeClient.shared.send(req, feature: .box, onReply: { [weak self] words in
+                self?.boxStream = words
+            }) { BoxResult.read($0, timeZone: tz) }
             let took = sent.duration(to: .now)
             providerMs = Int(took.components.seconds * 1000 + took.components.attoseconds / 1_000_000_000_000_000)
             guard state.outbox.items.contains(where: { $0.id == item.id }) else { return false }
@@ -116,7 +127,21 @@ extension AppModel {
             let side = snapshotSide()
             let itemsBefore = state.items
             let beforeIds = Set(itemsBefore.map(\.id))
-            let (applied, ops) = applyTurnOps(result, revised: revised, item: item, images: images, now: now)
+            var (applied, ops) = applyTurnOps(result, revised: revised, item: item, images: images, now: now)
+            // Sonnet's ops all failed or couldn't be read: nothing changed, so Opus reads the message once more.
+            if BoxRouting.shouldEscalate(route: route, asked: result.ops.count, receipt: applied, unreadable: result.unreadable.count) {
+                route = BoxRouting.route(text: text, images: images.count, retry: true)
+                boxStream = nil
+                let again = BoxTurn.request(state.conversation, context: context, text: text + "\n" + BoxRouting.retryNote(applied),
+                                            images: images, model: route.model, effort: route.effort, canRevise: false, now: now)
+                if let second = try? await ClaudeClient.shared.send(again.0, feature: .box, read: { BoxResult.read($0, timeZone: tz) }) {
+                    (req, content) = again
+                    (result, res) = (second.value, second.response)
+                    tokens = tokens + second.tokens
+                    (applied, ops) = applyTurnOps(result, revised: false, item: item, images: images, now: now)
+                    log(.box, "escalated", ["model": route.model, "lines": "\(applied.lines.count)"])
+                }
+            }
             var receipt = applied
             noteFacts(result, receipt: &receipt, now: now)
             let reply = boxReply(result, truncated: res.isTruncated, receipt: &receipt, beforeIds: beforeIds, now: now)
@@ -183,8 +208,7 @@ extension AppModel {
         if !result.queries.isEmpty {
             let results = result.queries.map {
                 TimeQueryEngine.run($0, entries: state.entries, items: state.items, tree: state.categories, now: now,
-                                    book: state.dayRules, homeArrivals: state.homeArrivals(in: .init(start: .distantPast, end: now)),
-                                    calendar: cal)
+                                    book: state.dayRules, calendar: cal)
             }
             reply = QueryText.fill(reply, results)
             receipt.problems += results.flatMap(\.problems)
@@ -235,12 +259,9 @@ extension AppModel {
             let d = since.duration(to: .now)
             return "\(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000)"
         }
-        if images.isEmpty, context == nil, let command = LocalCommand.parse(raw, grid: state.quickStarts, running: running) {
-            switch command {
-            case .start(let b): start(b)
-            case .stop: stopRunning(source: "box")
-            }
-            boxPhase = .done(toast ?? "Done.")
+        if images.isEmpty, context == nil,
+           let command = LocalCommand.parse(raw, grid: state.quickStarts, items: state.items, running: running, now: Date(), calendar: cal) {
+            runLocal(command, text: raw.trimmingCharacters(in: .whitespacesAndNewlines))
             log(.box, "timing", ["lane": "local", "receiptMs": ms(tapped)])
             return true
         }
@@ -278,6 +299,35 @@ extension AppModel {
         return ok
     }
 
+    /// v2.0 §5.5: the lane with no model. The message is echoed with one chip and an Undo.
+    func runLocal(_ command: LocalCommand, text: String) {
+        let now = Date(), before = running, side = snapshotSide()
+        clearUndo()
+        let receipt = applyBoxOps(command.ops(calendar: cal), now: now, approved: true)
+        let chip = receipt.problems.first ?? command.chip(calendar: cal)
+        let turnId = state.conversation.addLocal(text: text, reply: chip, receipt: receipt, at: now)
+        if receipt.problems.isEmpty {
+            undoReceipt = receipt
+            undoSide = side
+            undoTurnId = turnId
+        }
+        switch command {
+        case .stop:
+            if let before { stoppedTracking(before) }
+        case .start, .startTask, .startedAt: Haptics.start()
+        case .logged, .done, .mood: Haptics.tap()
+        }
+        boxPhase = .done(chip)
+        commit(.replan, log: LogLine(.box, "local", ["text": text, "chip": chip]))
+    }
+
+    /// "Count toward Study for Data test?" answered.
+    func answerTaskLink(_ link: TaskLinkSuggestion, yes: Bool) {
+        taskLinks.removeAll { $0.id == link.id }
+        guard yes, TaskLink.confirm(link, entries: &state.entries, items: state.items, tree: state.categories) else { return }
+        commit(.replan, log: LogLine(.log, "task_linked", ["task": link.taskId.uuidString]))
+    }
+
     /// Something was started, stopped or logged: it answers any tracking prompt, the start gets a button (D2), and
     /// iOS learns the pattern (M4 donations). The Live Activity is renewed by the replan that follows.
     func afterLogChange() {
@@ -289,7 +339,7 @@ extension AppModel {
             state.paused = nil
             state.quickStarts.noteStart(r, at: Date())
             Donations.started(r.title)
-            if r.category == CategoryTree.other, !r.filedByYou, OnDeviceModel.available { Task { await fileOnDevice(r.id) } }
+            if r.category == CategoryTree.unlabelled, !r.filedByYou, OnDeviceModel.available { Task { await fileOnDevice(r.id) } }
         } else {
             Donations.stopped()
         }
@@ -346,7 +396,7 @@ extension AppModel {
 
     func run(_ q: TimeQuery) -> QueryResult {
         TimeQueryEngine.run(q, entries: state.entries, items: state.items, tree: state.categories, now: Date(),
-                            book: state.dayRules, homeArrivals: state.homeArrivals(in: .init(start: .distantPast, end: Date())), calendar: cal)
+                            book: state.dayRules, calendar: cal)
     }
 
     /// Changes waiting for Approve / Decline (risky box ops, alarms the insight pass proposed), newest first.

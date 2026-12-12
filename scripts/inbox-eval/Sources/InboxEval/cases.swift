@@ -88,7 +88,7 @@ enum World {
         var tree = CategoryTree()
         var entries = withTimetable ? timetable(openSpares: openSpares, &tree) : []
         entries.append(Entry(id: Entry.calendarId("cs-club"), title: "CS Club Meeting", start: at(19, 11, 10), end: at(19, 12),
-                             category: CategoryTree.other, source: .calendar, createdAt: at(18, 8)))
+                             category: CategoryTree.unlabelled, source: .calendar, createdAt: at(18, 8)))
         entries.append(Entry(title: "Dinner", start: at(18, 19, 30), end: at(18, 20), category: CategoryTree.meals,
                              repeats: Repeat(.weekdays(Set(1...7))), source: .you, createdAt: at(18, 13, 40)))
         entries.append(Entry(title: "Valorant with friend", start: at(18, 21, 30), end: at(18, 22, 30), category: CategoryTree.free,
@@ -365,7 +365,7 @@ enum V12 {
                 reference: [[BoxOp(.entry, .skip, ref: nil)]],
                 check: { s in
                     var e = Expect()
-                    let day = TimeLog.past(.init(entries: s.entries, book: DayRuleBook(), homeArrivals: []), in: Days.dayInterval(W.at(18, 12), W.cal), now: W.at(18, 23, 59), calendar: W.cal)
+                    let day = TimeLog.past(.init(entries: s.entries, book: DayRuleBook()), in: Days.dayInterval(W.at(18, 12), W.cal), now: W.at(18, 23, 59), calendar: W.cal)
                     e.that(!day.contains { $0.entry?.title.lowercased().contains("valorant") == true }, "no Valorant in today's log")
                     e.that(day.contains { $0.entry?.taskId == W.brag && $0.minutes == 117 }, "the brag sheet 21:59–23:56 is untouched")
                     return e.fails

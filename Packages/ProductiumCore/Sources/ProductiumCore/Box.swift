@@ -44,7 +44,13 @@ public struct BoxResult: Hashable, Sendable {
         var ops: [BoxOp] = [], bad: [String] = []
         if case .array(let raw)? = o["ops"] {
             for item in raw {
-                if let op = decode(BoxOp.self, normalise(item)) { ops.append(op) } else { bad.append(item.compactText) }
+                let n = normalise(item)
+                // "minutes": "90" and the like: fitted to the schema before the op is given up on.
+                if let op = decode(BoxOp.self, n) ?? decode(BoxOp.self, StructuredRepair.coerce(n, to: BoxSchema.op)) {
+                    ops.append(op)
+                } else {
+                    bad.append(item.compactText)
+                }
             }
         }
         var reply = ""
@@ -153,6 +159,12 @@ public struct BoxContextInput: Sendable {
     public var settings: String
     /// H2: how tasks of each kind usually end (`TaskHistory.summary`).
     public var trackRecord: [String] = []
+    /// v2.0 §5.5: what the app knows, so the Box can answer "why is Thursday heavy?" and change the plan: each
+    /// day's budget and queue, what's short, today's mood, and why Next is next.
+    public var plan: Plan?
+    public var mood: MoodEntry?
+    public var next: NextAction?
+    public var standing: String?
 
     public init(now: Date, calendar: Calendar, state: BoxState, aboutMe: String = "", settings: String = "") {
         self.now = now
@@ -169,7 +181,7 @@ public enum BoxContext {
 
     public static func make(_ c: BoxContextInput) -> String {
         let w = Sections(c)
-        return (w.header() + w.series() + w.days() + w.tasks() + w.goals() + w.places() + w.rules() + w.categories())
+        return (w.header() + w.series() + w.days() + w.plan() + w.tasks() + w.goals() + w.places() + w.rules() + w.categories())
             .joined(separator: "\n")
     }
 
@@ -207,6 +219,32 @@ public enum BoxContext {
             } else {
                 l.append("Running now: nothing")
             }
+            if let m = c.mood {
+                l.append("Mood today: \(m.mood)/5\(m.energy.map { ", energy \($0)/5" } ?? "") at \(hm.string(from: m.at))\(m.note.map { " (\($0.prefix(80)))" } ?? "")")
+            }
+            return l
+        }
+
+        /// v2.0: the plan as it is: minutes per day and an order, no clock times for work.
+        func plan() -> [String] {
+            guard let p = c.plan, let days = p.days, !days.isEmpty else { return [] }
+            var l = ["Plan (required work is a budget of minutes per day and an order to take it in, with no clock times; "
+                     + "today's budget is its share less what's done; changing a task's due, minutes, notBefore or maxMinutesPerDay re-levels it):"]
+            for (i, d) in days.enumerated() where i == 0 || d.share > 0 {
+                guard i <= BoxContext.daysAhead else { break }
+                let queue = d.queue.map { "\(Ref.task($0.itemId)) \"\($0.title)\" \($0.minutes)m\($0.isReview ? " review" : "")" }.joined(separator: "; ")
+                let head = i == 0 ? "today: share \(d.share)m, done \(d.done)m, left \(d.left)m" : "\(dayF.string(from: d.day)): \(d.share)m"
+                l.append("  \(head) of a usual \(d.cap)m\(d.isStretched ? " (over: unmet work spread here)" : "")\(queue.isEmpty ? "" : " · \(queue)")")
+            }
+            for d in FitDecisions.make(plan: p, items: s.items, now: now) {
+                l.append("  Short: \(Ref.task(d.id)) \"\(d.title)\" \(d.minutes)m before \(dt.string(from: d.deadline)) (needs a decision: trim, more time, or drop)")
+            }
+            if let open = p.open, !open.isEmpty {
+                l.append("  When ahead (no deadline, outside the budget): " + open.prefix(5).map { "\(Ref.task($0.itemId)) \"\($0.title)\"" }.joined(separator: "; "))
+            }
+            if let standing = c.standing { l.append("  Standing: \(standing)") }
+            if let n = c.next { l.append("  Next: \"\(n.title)\" \(n.minutes)m, because: \(n.reason)") }
+            if !p.warnings.isEmpty { l.append("  Notes: " + p.warnings.map(\.message).joined(separator: " | ")) }
             return l
         }
 
@@ -230,11 +268,17 @@ public enum BoxContext {
         func days() -> [String] {
             var l: [String] = []
             let today = cal.startOfDay(for: now)
-            l.append("Days (past entries are assumed unless confirmed; planned = the planner's, moving one makes it yours):")
+            l.append("Days (past entries are assumed unless confirmed; planned = the planner's, moving one makes it yours; "
+                     + "a repeating entry is listed on a day only when that day differs from its series; planned ones are shown through tomorrow):")
             for i in -BoxContext.daysBack...BoxContext.daysAhead {
                 let day = cal.date(byAdding: .day, value: i, to: today)!
+                // v2.0 §5.5: each series is sent once (above), not once a day; routines planned further out add nothing.
                 let occ = Days.on(day, s.entries + s.planned, now: now, book: s.dayRules, calendar: cal, includeSkipped: true)
                     .filter { cal.isDate($0.start, inSameDayAs: day) }
+                    .filter { o in
+                        if o.entry.repeats != nil { return o.mark != nil || o.running }
+                        return o.source != .plan || i <= 1
+                    }
                 let label = i == 0 ? " (today)" : i == 1 ? " (tomorrow)" : i == -1 ? " (yesterday)" : ""
                 l.append("\(dayF.string(from: day)), \(parity(day))\(label):\(occ.isEmpty ? " nothing" : "")")
                 for o in occ {
@@ -287,7 +331,7 @@ public enum BoxContext {
             guard !s.goals.isEmpty else { return [] }
             return ["Goals: " + s.goals.map { g in
                 let p = Goals.progress(g, entries: s.entries, tree: s.categories, items: s.items, now: now, book: s.dayRules,
-                                       homeArrivals: s.homeArrivals, calendar: cal)
+                                       calendar: cal)
                 return "\(g.ref) \(p.line) (\(g.period.rawValue))"
             }.joined(separator: "; ")]
         }
@@ -403,7 +447,8 @@ public enum BoxPrompt {
         class" is the category School › Math; "math" overall is topics ["math"].
         facts (optional): what they said about themselves or their life (section Stated).
         gap (optional): only if you couldn't do part of it: what and why.
-        reply: 1–3 short sentences about what the ops do or one clarifying question. Disclose guesses.
+        reply: 1–3 short sentences about what the ops do or one clarifying question. Disclose guesses. Write reply \
+        first; it shows while ops arrive.
         """
     }
 }

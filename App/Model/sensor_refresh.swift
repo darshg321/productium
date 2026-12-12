@@ -12,7 +12,7 @@ extension AppModel {
         let paths = tree.nodes.filter { !tree.isUnder($0.id, CategoryTree.school) }.map { tree.pathText($0.id) }
         guard let path = await OnDeviceModel.categorise(e.title, paths: paths),
               let node = tree.nodes.first(where: { tree.pathText($0.id) == path }),
-              let i = state.entries.firstIndex(where: { $0.id == id }), state.entries[i].category == CategoryTree.other else { return }
+              let i = state.entries.firstIndex(where: { $0.id == id }), state.entries[i].category == CategoryTree.unlabelled else { return }
         state.entries[i].category = node.id
         state.categoryRules.learn(e.title, node.id, byYou: false, at: Date())
         if let b = state.quickStarts.buttons.first(where: { $0.key == CategoryRules.key(e.title) }) {
@@ -133,29 +133,7 @@ extension AppModel {
                 LocalStore.defaults.set(now.timeIntervalSince1970, forKey: LocalStore.Key.commuteDeparture(place))
             }
         }
-        if place == "home" && entered { arrivedHome() }
         Task { await runInferences(); replan() }
-    }
-
-    private func arrivedHome() {
-        guard !NudgePlanner.isWorking(running, tree: state.categories) else { return }
-        if state.integrations.notifications, let intent = state.policy.intentions.first(where: {
-            $0.trigger == .arriveHome && ($0.weekdays.isEmpty || $0.weekdays.contains(cal.component(.weekday, from: Date())))
-        }) {
-            NotificationService.notify("You're home", intent.text, deeplink: "productium://now")
-            return
-        }
-        guard state.integrations.notifications, state.prefs.nudges.arrivingHome, state.prefs.nudges.level != .gentle,
-              running == nil else { return }
-        let now = Date()
-        if let b = state.plan.current(at: now), b.isStudy, !Sessions.isWorked(b, entries: state.entries, now: now) {
-            NotificationService.notify("Welcome home", "\(b.title) is on now, until \(b.end.hm). Start when you're in the door.",
-                                       deeplink: "productium://now", blockId: b.id)
-        } else if let n = state.plan.blocks.first(where: { $0.isStudy && $0.start > now && $0.start < now.addingTimeInterval(2 * 3600) }) {
-            let mins = Int(n.start.timeIntervalSince(now) / 60)
-            NotificationService.notify("Welcome home", "\(mins) minutes free, then \(n.title) at \(n.start.hm). Snack, change, then start.",
-                                       deeplink: "productium://now", blockId: n.id)
-        }
     }
 
     func syncHealth() async {
@@ -252,7 +230,7 @@ extension AppModel {
                                             dismissed: state.dismissed)
         for var cand in fresh {
             let filed = classify(cand.title)
-            if filed != CategoryTree.other { cand.category = state.categories.studyNode(for: filed) }
+            if filed != CategoryTree.unlabelled { cand.category = state.categories.studyNode(for: filed) }
             if cand.kind.isMemoryBased && !cand.title.lowercased().hasPrefix("study") { cand.title = "Study for \(cand.title)" }
             if let j = TaskMatch.twin(of: cand, in: state.items, calendar: cal) {
                 state.items[j].externalId = cand.externalId

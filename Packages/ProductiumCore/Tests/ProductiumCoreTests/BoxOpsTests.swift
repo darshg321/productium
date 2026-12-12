@@ -4,7 +4,7 @@ import XCTest
 // v1.2 O6 / O8: the box's operations, approval instead of refusal, and Undo.
 final class BoxRiskTests: XCTestCase {
     func testConfirmingYourOwnTimeIsNeverHeld() {
-        let e = Entry(title: "Reviews", start: Fx.mon(15), end: Fx.mon(16, 5), category: CategoryTree.other, source: .you, createdAt: Fx.mon(16, 5))
+        let e = Entry(title: "Reviews", start: Fx.mon(15), end: Fx.mon(16, 5), category: CategoryTree.unlabelled, source: .you, createdAt: Fx.mon(16, 5))
         var s = BoxState(entries: [e])
         let r = BoxApplier.apply([BoxOp(.entry, .change, ref: EntryRef.entry(e.id), BoxFields(end: "16:12")),
                                   BoxOp(.entry, .confirm, ref: EntryRef.entry(e.id, occurrence: "2026-11-16"))], to: &s, now: Fx.mon(16, 12), calendar: Fx.cal)
@@ -15,7 +15,7 @@ final class BoxRiskTests: XCTestCase {
     }
 
     func testConfirmingAPlannedRoutine() {
-        let p = Entry(title: "Dinner", start: Fx.mon(18), end: Fx.mon(18, 30), category: CategoryTree.other, source: .plan, createdAt: Fx.mon(8))
+        let p = Entry(title: "Dinner", start: Fx.mon(18), end: Fx.mon(18, 30), category: CategoryTree.unlabelled, source: .plan, createdAt: Fx.mon(8))
         var s = BoxState()
         s.planned = [p]
         let r = BoxApplier.apply([BoxOp(.entry, .confirm, ref: EntryRef.entry(p.id))], to: &s, now: Fx.mon(19), calendar: Fx.cal, approved: true)
@@ -115,7 +115,7 @@ final class BoxOpsTests: XCTestCase {
 
     func testCalendarChangeBecomesYourOwnEntry() {
         let club = Entry(id: Entry.calendarId("ek1"), title: "CS Club", start: Fx.mon(11, 10, plusDays: 1), end: Fx.mon(12, plusDays: 1),
-                         category: CategoryTree.other, source: .calendar)
+                         category: CategoryTree.unlabelled, source: .calendar)
         var s = BoxState(entries: [club])
         let ref = EntryRef.entry(club.id)
         _ = apply([BoxOp(.entry, .change, ref: ref, BoxFields(start: "2026-11-17 12:00"))], &s)
@@ -184,7 +184,7 @@ final class BoxOpsTests: XCTestCase {
     func testBackupPromptsAreExpressible() {
         let cal = Fx.toronto
         var s = BoxState(entries: [Entry(id: Entry.calendarId("cs"), title: "CS Club Meeting", start: at(11, 10, day: 19),
-                                         end: at(12, day: 19), category: CategoryTree.other, source: .calendar)])
+                                         end: at(12, day: 19), category: CategoryTree.unlabelled, source: .calendar)])
         func run(_ t: Date, _ ops: [BoxOp], approved: Bool = false) -> BoxReceipt {
             let r = BoxApplier.apply(ops, to: &s, now: t, calendar: cal, approved: approved)
             XCTAssertTrue(r.problems.isEmpty, "\(ops): \(r.problems)")
@@ -299,7 +299,7 @@ final class BoxOpsTests: XCTestCase {
 
     func testCategoryMoveAndCategoryStartButton() throws {
         let now = Fx.mon(17)
-        let e = Entry(title: "Psych", start: Fx.mon(16), end: now, category: CategoryTree.other, source: .you, createdAt: now)
+        let e = Entry(title: "Psych", start: Fx.mon(16), end: now, category: CategoryTree.unlabelled, source: .you, createdAt: now)
         var s = BoxState(entries: [e])
         let receipt = BoxApplier.apply([BoxOp(.category, .move, ref: "Psych", BoxFields(category: "Studying")),
                                         BoxOp(.category, .add, BoxFields(title: "Chatting", category: "free"))], to: &s, now: now, calendar: cal)
@@ -372,11 +372,31 @@ final class BoxOpsTests: XCTestCase {
         _ = BoxApplier.apply([BoxOp(.task, .start, ref: Ref.task(s.items[0].id))], to: &s, now: Fx.mon(14), calendar: Fx.cal)
         XCTAssertEqual(s.categories.pathText(TimeLog.running(s.entries)!.category), "Work › Studying › English")
         _ = BoxApplier.apply([BoxOp(.entry, .start, BoxFields(title: "Hanging out"))], to: &s, now: Fx.mon(15), calendar: Fx.cal)
-        XCTAssertEqual(TimeLog.running(s.entries)?.category, CategoryTree.other, "not a task: no study filing")
+        XCTAssertEqual(TimeLog.running(s.entries)?.category, CategoryTree.unlabelled, "not a task: no study filing")
     }
 }
 
 extension BoxOpsTests {
+    func testCorrectingAStartToLaterKeepsTheTimeTracked() {
+        let task = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(21, plusDays: 2))
+        let logged = Entry(title: "Essay", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.studying, taskId: task.id,
+                           source: .you, createdAt: Fx.mon(16))
+        var s = BoxState(entries: [logged], items: [task])
+        _ = apply([BoxOp(.entry, .change, ref: EntryRef.entry(logged.id), BoxFields(start: "16:10"))], &s)
+        let d = Days.on(Fx.mon(12), s.entries, now: now, calendar: cal).first { $0.entry.id == logged.id }
+        XCTAssertEqual(d?.start, Fx.mon(16, 10))
+        XCTAssertEqual(d?.isPlannedSession, false, "it started ten minutes later; it didn't become a plan")
+        XCTAssertEqual(d?.assumed, false)
+    }
+
+    func testANewTaskAlwaysHasACategory() {
+        var s = BoxState()
+        _ = apply([BoxOp(.task, .add, BoxFields(title: "asic", due: "2026-11-25", kind: "project",
+                                                subtasks: [.init(title: "Floorplan", minutes: 60)]))], &s)
+        XCTAssertEqual(s.items.count, 2)
+        XCTAssertEqual(Set(s.items.map(\.category)), [s.categories.find("Projects", under: CategoryTree.work)?.id])
+    }
+
     func testChangingAOneOffWithADateEditsThatEntry() {
         let a = Entry(title: "Essay", start: Fx.mon(10), end: Fx.mon(11), category: CategoryTree.studying, source: .you, createdAt: Fx.mon(8))
         let b = Entry(title: "Piano", start: Fx.mon(12), end: Fx.mon(13), category: CategoryTree.free, source: .you, createdAt: Fx.mon(8))

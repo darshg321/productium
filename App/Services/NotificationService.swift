@@ -64,7 +64,7 @@ enum NotificationService {
             let center = UNUserNotificationCenter.current()
             let ours = await center.pendingNotificationRequests().map(\.identifier).filter(remove)
             center.removePendingNotificationRequests(withIdentifiers: ours)
-            for n in nudges { add(center, n.id, content(n), at: n.at) }
+            for n in nudges { add(center, n.id, content(n), at: n.at, silent: n.silent) }
         }
     }
 
@@ -93,7 +93,7 @@ enum NotificationService {
         if let cat = n.kind.category { c.categoryIdentifier = cat.rawValue }
         if n.kind == .question, n.id.hasPrefix("track.qplan.") { c.categoryIdentifier = planQuestionCategory }
         if let b = n.blockId { c.threadIdentifier = b.uuidString }
-        c.interruptionLevel = .active
+        c.interruptionLevel = n.silent ? .passive : .active
         c.relevanceScore = n.urgent ? 0.9 : 0.4
         return c
     }
@@ -164,25 +164,32 @@ enum NotificationService {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: (0..<4).map { "scroll.\($0)" })
     }
 
+    /// The weekly Screen Time screenshot reminder is retired; one an older build scheduled is removed.
     static func scheduleHousekeeping() {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: ["house.screenshot"])
-        let c = UNMutableNotificationContent()
-        c.title = "Screen Time screenshot"
-        c.body = "Settings → Screen Time → See All Activity → Week. Screenshot it and drop it in the box."
-        c.userInfo = ["deeplink": "productium://today"]
-        center.add(UNNotificationRequest(identifier: "house.screenshot", content: c,
-                                         trigger: UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: 19, weekday: 1), repeats: true)))
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["house.screenshot"])
     }
 
-    private static func add(_ center: UNUserNotificationCenter, _ id: String, _ content: UNMutableNotificationContent, at date: Date) {
-        content.sound = .default
+    private static func add(_ center: UNUserNotificationCenter, _ id: String, _ content: UNMutableNotificationContent, at date: Date,
+                            silent: Bool = false) {
+        content.sound = silent ? nil : .default
         let cal = Calendar.current
         var comps = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         // The zone the plan was made in: after a zone change it still fires at the same moment (then it's replanned).
         comps.timeZone = cal.timeZone
         center.add(UNNotificationRequest(identifier: id, content: content,
                                          trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
+    }
+
+    /// v2.0 §5.10: a group member's nudge: their name and the line they wrote.
+    static func groupNudge(from name: String, text: String, group: String, id: String) {
+        let c = UNMutableNotificationContent()
+        c.title = name
+        c.subtitle = group
+        c.body = text
+        c.sound = .default
+        c.threadIdentifier = "group"
+        c.userInfo = ["deeplink": "productium://group"]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
     }
 
     static func notify(_ title: String, _ body: String, deeplink: String? = nil, blockId: UUID? = nil) {

@@ -161,27 +161,9 @@ extension AppModel {
 
     func removeGoal(_ id: UUID) { state.goals.removeAll { $0.id == id }; save() }
 
-    /// Closing a goal, keeping a limit: checked after each replan, each once a day. A fully tracked day earns nothing (v1.8 §7).
+    /// v2.0 §5.6: checked after each replan. Hours become levels; milestones and the met budget show once.
     func checkGoalMoments() {
-        let now = Date()
-        let month = cal.dateInterval(of: .month, for: now)
-        let days = (month.map { m in stride(from: m.start, to: min(m.end, now), by: 86400).map { $0 } } ?? []).filter(isTracked)
-        for g in state.goals where g.active && g.direction == .atLeast {
-            let p = progress(g)
-            if p.met {
-                let n = g.period == .day ? Goals.daysMet(g, days: days, entries: state.entries, tree: state.categories, items: state.items,
-                                                        now: now, book: state.dayRules,
-                                                        homeArrivals: state.homeArrivals(in: month ?? Days.dayInterval(now, cal)), calendar: cal) : nil
-                celebrate(.goalClosed(title: g.title, weekly: g.period == .week, daysThisMonth: n))
-            }
-        }
-        // At bedtime: limits kept.
-        guard let bed = state.plan.blocks.first(where: { $0.kind == .sleep && cal.isDate($0.start, inSameDayAs: now) })?.start,
-              now >= bed.addingTimeInterval(-20 * 60), now < bed.addingTimeInterval(3 * 3600) else { return }
-        for g in state.goals where g.active && g.direction == .atMost && g.period == .day {
-            let p = progress(g)
-            if p.met { celebrate(.limitKept(title: g.title, minutes: p.value, limit: g.target)) }
-        }
+        updateLevels()
     }
 
     // MARK: Day score and the forecast (G.0a, G.0c)
@@ -192,9 +174,6 @@ extension AppModel {
     /// A day the log can say something about. Health and Screen Time from before it still count; the log doesn't.
     func isTracked(_ day: Date) -> Bool { cal.startOfDay(for: day) >= trackingStart }
 
-    func dayScore(_ day: Date) -> DayScore {
-        DayScore.make(day, state: state, now: Date(), calendar: cal)
-    }
 
     func addFeedback(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)

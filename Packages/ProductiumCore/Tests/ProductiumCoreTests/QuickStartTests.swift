@@ -212,17 +212,9 @@ final class QuickStartTests: XCTestCase {
         XCTAssertNotNil(GridTidy.refusal(.hide(title: "Bus home"), grid: st.quickStarts, lastUse: st.quickStarts.lastUse(st.entries),
                                          tree: st.categories, now: now))
         var full = st.quickStarts
-        while full.live.count < GridTidy.maxLive { full.buttons.append(QuickStart(title: "T\(full.buttons.count)", category: CategoryTree.other, createdAt: now)) }
-        XCTAssertEqual(GridTidy.refusal(.add(title: "One more", category: CategoryTree.other, symbol: nil), grid: full, lastUse: [:],
+        while full.live.count < GridTidy.maxLive { full.buttons.append(QuickStart(title: "T\(full.buttons.count)", category: CategoryTree.unlabelled, createdAt: now)) }
+        XCTAssertEqual(GridTidy.refusal(.add(title: "One more", category: CategoryTree.unlabelled, symbol: nil), grid: full, lastUse: [:],
                                         tree: st.categories, now: now), "The grid has 40 tiles")
-    }
-
-    func testInsightPassGridLinesBecomeDrafts() throws {
-        let json = #"{"headline":"h","wins":[],"suggestions":[],"changes":[],"grid":[{"action":"add","title":"Bus home","category":"travel","symbol":"bus","reason":"typed 5×"},{"action":"merge","title":"Lunch","to":"Eating","reason":"same"},{"action":"rename","title":"x","reason":"no to"}]}"#
-        let out = try JSONDecoder().decode(InsightPass.Output.self, from: Data(json.utf8))
-        let d = InsightPass.drafts(out, runId: UUID(), items: [], now: Fx.mon(12), model: "m", calendar: cal)
-        XCTAssertEqual(d.map(\.change), [.grid(.add(title: "Bus home", category: "travel", symbol: "bus")), .grid(.merge(from: "Lunch", into: "Eating"))])
-        XCTAssertTrue(InsightPass.system().contains("grid:"))
     }
 
     func testOldTilesDecodeAsYours() throws {
@@ -325,5 +317,49 @@ final class ActivityMergeTests: XCTestCase {
         XCTAssertNil(LocalCommand.parse("start reading chapter 3", grid: grid, running: nil))
         XCTAssertNil(LocalCommand.parse("stop", grid: grid, running: nil))
         XCTAssertNil(LocalCommand.parse("I read for an hour", grid: grid, running: nil))
+    }
+
+    func testTheLocalLaneLogsStretchesFinishesTasksAndNeverActsOnATypo() {
+        var grid = QuickStarts()
+        grid.buttons = [QuickStart(title: "ASIC", category: CategoryTree.work, createdAt: Fx.mon(8), aliases: ["asic lab"]),
+                        QuickStart(title: "Shower", category: CategoryTree.gettingReady, createdAt: Fx.mon(8))]
+        let items = [WorkItem(title: "Essay draft", kind: .essay, due: Fx.mon(23, plusDays: 3))]
+        let cal = Fx.cal, now = Fx.mon(10)
+        func parse(_ s: String, at: Date = now, running: Entry? = nil) -> LocalCommand? {
+            LocalCommand.parse(s, grid: grid, items: items, running: running, now: at, calendar: cal)
+        }
+        let asic = LocalName(title: "ASIC", category: CategoryTree.work), shower = LocalName(title: "Shower", category: CategoryTree.gettingReady)
+        XCTAssertEqual(parse("8:57-9:30 asic"), .logged(asic, DateInterval(start: Fx.mon(8, 57), end: Fx.mon(9, 30))))
+        XCTAssertEqual(parse("asic lab 8:57 to 9:30"), .logged(asic, DateInterval(start: Fx.mon(8, 57), end: Fx.mon(9, 30))), "an alias")
+        XCTAssertEqual(parse("8:57-9:30 asic", at: Fx.mon(22)), .logged(asic, DateInterval(start: Fx.mon(20, 57), end: Fx.mon(21, 30))),
+                       "no am or pm: the latest stretch that has ended")
+        XCTAssertEqual(parse("8:57am-9:30am asic", at: Fx.mon(22)), .logged(asic, DateInterval(start: Fx.mon(8, 57), end: Fx.mon(9, 30))))
+        XCTAssertNil(parse("11-11:30 asic"), "not over yet: the model's to work out")
+        XCTAssertEqual(parse("asic 10 min ago"), .startedAt(asic, Fx.mon(9, 50)))
+        XCTAssertEqual(parse("past 30 min shower"), .logged(shower, DateInterval(start: Fx.mon(9, 30), end: now)))
+        XCTAssertEqual(parse("done essay draft"), .done(items[0]))
+        XCTAssertEqual(parse("start essay draft"), .startTask(items[0]))
+        XCTAssertEqual(parse("mood 4"), .mood(4))
+        for typo in ["8:57-9:30 asci", "asik 10 min ago", "past 30 min showr", "done essay", "start essay drafts", "mood 7", "8:57-9:30 lab"] {
+            XCTAssertNil(parse(typo), "\(typo) goes to the model")
+        }
+        var s = BoxState(items: items)
+        s.quickStarts = grid
+        let logged = parse("8:57-9:30 asic")!
+        let r = BoxApplier.apply(logged.ops(calendar: cal), to: &s, now: now, calendar: cal)
+        XCTAssertTrue(r.problems.isEmpty)
+        XCTAssertEqual(s.entries.map(\.title), ["ASIC"])
+        XCTAssertEqual(s.entries.first?.category, CategoryTree.work)
+        XCTAssertEqual(logged.chip(calendar: cal), "Logged ASIC 8:57–9:30")
+        XCTAssertEqual(s.quickStarts, grid, "nothing is created")
+        BoxApplier.undo(r, in: &s)
+        XCTAssertTrue(s.entries.isEmpty, "Undo takes it back")
+        _ = BoxApplier.apply(parse("done essay draft")!.ops(calendar: cal), to: &s, now: now, calendar: cal)
+        XCTAssertFalse(s.items[0].isOpen)
+        var convo = Conversation(startedAt: Fx.mon(8))
+        convo.addLocal(text: "8:57-9:30 asic", reply: logged.chip(calendar: cal), receipt: r, at: now)
+        XCTAssertEqual(convo.turns.last?.reply, "Logged ASIC 8:57–9:30")
+        XCTAssertTrue(convo.messages.isEmpty, "the model is never sent it")
+        XCTAssertNil(convo.lastRequestAt)
     }
 }

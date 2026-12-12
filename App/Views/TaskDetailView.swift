@@ -54,19 +54,15 @@ struct TaskDetailView: View {
                     if todayMinutes > 0 {
                         LabeledContent("Scheduled Today", value: minutesLabel(todayMinutes, .long))
                     }
-                    if !model.state.lifeGoals.isEmpty {
-                        Picker("Life Goal", selection: Binding(get: { item.lifeGoalId }, set: { id in
+                    let goals = Levels.skillGoals(model.state.goals)
+                    if !goals.isEmpty {
+                        Picker("Goal", selection: Binding(get: { item.goalId }, set: { id in
                             var changed = item
-                            changed.lifeGoalId = id
+                            changed.goalId = id
                             model.update(changed)
                         })) {
-                            Text("None").tag(nil as UUID?)
-                            ForEach(model.state.lifeGoals.filter { $0.parentId == nil }) { goal in
-                                Text(goal.title).tag(Optional(goal.id))
-                                ForEach(model.state.lifeGoals.filter { $0.parentId == goal.id }) { step in
-                                    Text("\(goal.title) › \(step.title)").tag(Optional(step.id))
-                                }
-                            }
+                            Text("By Category").tag(nil as UUID?)
+                            ForEach(goals) { goal in Text(goal.title).tag(Optional(goal.id)) }
                         }
                     }
                     let logged = TaskProgress.logged(item.id, entries: model.state.entries, now: Date())

@@ -80,7 +80,7 @@ public enum TaxonomyPass {
     }
 
     /// Nodes that say little on their own: time sitting directly in them is worth filing somewhere more exact.
-    static let broad: Set<CategoryID> = [CategoryTree.other, CategoryTree.work, CategoryTree.free, CategoryTree.essentials,
+    static let broad: Set<CategoryID> = [CategoryTree.unlabelled, CategoryTree.work, CategoryTree.free, CategoryTree.essentials,
                                          CategoryTree.unproductive]
 
     /// The model sometimes answers with a name or a path ("Work › Studying") instead of an id.
@@ -147,7 +147,7 @@ public enum TaxonomyPass {
         let fresh = Set(mine.filter { $0.createdAt > now.addingTimeInterval(-7 * 86400) }.map(\.category))
             .filter { !seedIds.contains($0) }.map { tree.pathText($0) }.sorted()
         if !fresh.isEmpty { l.append("Used for the first time this week: " + fresh.joined(separator: "; ")) }
-        let other = Dictionary(grouping: mine.filter { $0.category == CategoryTree.other }, by: \.title).mapValues(\.count)
+        let other = Dictionary(grouping: mine.filter { $0.category == CategoryTree.unlabelled }, by: \.title).mapValues(\.count)
             .sorted { $0.value > $1.value }.prefix(15).map { "\"\($0.key)\" ×\($0.value)" }
         if !other.isEmpty { l.append("In Other (file them if they fit somewhere): " + other.joined(separator: ", ")) }
         // v1.7.6: every recent title and where it's filed, so misfiled ones get moved, not only what's in Other.
@@ -317,15 +317,15 @@ public enum TaxonomyPass {
             }
         }
         for i in restored.nodes.indices {
-            if let p = restored.nodes[i].parentId, restored.node(p) == nil { restored.nodes[i].parentId = CategoryTree.other }
+            if let p = restored.nodes[i].parentId, restored.node(p) == nil { restored.nodes[i].parentId = CategoryTree.free }
         }
         var gone: [CategoryID: CategoryID] = [:]
         for n in current.nodes where restored.node(n.id) == nil {
-            gone[n.id] = current.path(n.id).reversed().dropFirst().first { restored.node($0.id) != nil }?.id ?? CategoryTree.other
+            gone[n.id] = current.path(n.id).reversed().dropFirst().first { restored.node($0.id) != nil }?.id ?? CategoryTree.unlabelled
         }
         tree = restored
         for i in entries.indices {
-            if let old = run.remapped[entries[i].id], !entries[i].filedByYou, tree.node(old) != nil {
+            if let old = run.remapped[entries[i].id], !entries[i].filedByYou, tree.node(old) != nil || old == CategoryTree.unlabelled {
                 entries[i].category = old
             } else if let to = gone[entries[i].category] {
                 entries[i].category = to

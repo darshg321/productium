@@ -69,9 +69,8 @@ public enum Registry {
         KnobSpec("nudgeLevel", .data, "gentle|standard|persistent"),
         KnobSpec("alarms", .data, "true|false"), KnobSpec("wakeAlarms", .data, "true|false (the morning alarm)"),
         KnobSpec("movementNudges", .data, "true|false"), KnobSpec("daylightNudges", .data, "true|false"),
-        KnobSpec("celebrations", .data, "full|subtle|off"), KnobSpec("celebrationSound", .data, "true|false"),
         KnobSpec("scrollingApps", .data, "App:on|off, … (what counts as scrolling)"), KnobSpec("scrollCheckIns", .data, "true|false"),
-        KnobSpec("arrivingHome", .data, "true|false"), KnobSpec("deadlineNudges", .data, "true|false"),
+        KnobSpec("deadlineNudges", .data, "true|false"),
         KnobSpec("prompt.<kind>", .data, "off|quiet|live activity|notification|alarm",
                  note: "kinds: \(PromptKind.allCases.map(\.rawValue).joined(separator: "|"))"),
         KnobSpec("sleepNeedMinutes", .learned, "450-600", reflectionForbidden: true),
@@ -208,8 +207,6 @@ public enum Knobs {
         if spec.key == "prompt.<kind>" { return setPrompt(rawKey, value, in: &s) }
         let lowerValue = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch spec.key {
-        case "celebrations": return setCelebrations(lowerValue, in: &s)
-        case "celebrationSound": return setCelebrationSound(lowerValue, in: &s)
         case "scrollingApps": return setScrollingApps(value, in: &s)
         case "wakeAlarms":
             if let why = wakeAlarmsRefusal(lowerValue, s) { return .refused(why) }
@@ -291,18 +288,6 @@ public enum Knobs {
         return .changed("\(kind.title) → \(sev.title)")
     }
 
-    static func setCelebrations(_ lowerValue: String, in s: inout DumpState) -> KnobResult {
-        guard let l = CelebrationLevel(rawValue: lowerValue) else { return .refused("celebrations is full, subtle or off") }
-        s.rewardSettings.level = l
-        return .changed("Celebrations → \(l.title)")
-    }
-
-    static func setCelebrationSound(_ lowerValue: String, in s: inout DumpState) -> KnobResult {
-        guard let b = ["true", "on", "yes"].contains(lowerValue) ? true : ["false", "off", "no"].contains(lowerValue) ? false : nil else { return .refused("celebrationSound is true or false") }
-        s.rewardSettings.sound = b
-        return .changed("Celebration sound → \(b ? "on" : "off")")
-    }
-
     static func setScrollingApps(_ value: String, in s: inout DumpState) -> KnobResult {
         var n = 0
         for part in value.split(separator: ",") {
@@ -365,7 +350,7 @@ enum PreferenceKnobs {
         case "movementnudges": guard let b = bool() else { return nil }; p.prompts[.movement] = b ? .notification : .off
         case "daylightnudges": guard let b = bool() else { return nil }; p.prompts[.daylight] = b ? .notification : .off
         case "scrollcheckins": guard let b = bool() else { return nil }; p.prompts[.scrollCheckIns] = b ? .notification : .off
-        case "arrivinghome": guard let b = bool() else { return nil }; p.nudges.arrivingHome = b
+
         case "deadlinenudges": guard let b = bool() else { return nil }; p.prompts[.deadline] = b ? .notification : .off
         default: return nil
         }

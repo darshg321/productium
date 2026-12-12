@@ -71,14 +71,20 @@ struct OnboardingView: View {
         .background(Theme.background)
         .sheet(isPresented: $showGuide) { ShortcutsGuideView(inSheet: true) }
         .onAppear {
-            if offer == nil && !updating { offer = model.backupToOffer() }
-            if offer == nil && !updating { Task { if offer == nil, let o = await model.serverBackupToOffer() { offer = o } } }
+            if offer == nil && !updating {
+                Task {
+                    if let o = await model.backupToOffer() { offer = o }
+                    if offer == nil, let o = await model.serverBackupToOffer() { offer = o }
+                }
+            }
             scrollApps = Set(model.state.scrollingApps.filter { $0.value && ScrollingApps.common.contains($0.key) }.map(\.key))
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { r in
             guard case .success(let url) = r else { return }
-            do { model.applyRestore(try model.readBackup(from: url)) } catch {
-                restoreError = (error as? ExportBundle.ReadError)?.description ?? error.localizedDescription
+            Task {
+                do { model.applyRestore(try await model.readBackup(from: url)) } catch {
+                    restoreError = (error as? ExportBundle.ReadError)?.description ?? error.localizedDescription
+                }
             }
         }
     }

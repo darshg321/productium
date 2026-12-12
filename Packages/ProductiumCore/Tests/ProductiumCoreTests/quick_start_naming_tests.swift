@@ -12,7 +12,7 @@ final class QuickStartNamingTests: XCTestCase {
     func testCategoryRulesLearnAndYourCorrectionsWin() {
         var rules = CategoryRules()
         let tree = CategoryTree()
-        XCTAssertEqual(rules.category(for: "Bball", tree: tree), CategoryTree.other)
+        XCTAssertEqual(rules.category(for: "Bball", tree: tree), CategoryTree.unlabelled)
         rules.learn("Bball", CategoryTree.extracurricular, byYou: false, at: now)
         XCTAssertEqual(rules.category(for: "bball", tree: tree), CategoryTree.extracurricular)
         rules.correct("Shower", from: "essentials.shower", to: CategoryTree.free, at: now)

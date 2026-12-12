@@ -112,6 +112,26 @@ public struct Conversation: Codable, Hashable, Identifiable, Sendable {
         if !turn.failed { lastRequestAt = turn.at }
     }
 
+    /// v2.0 §5.5: once the cache has expired, replaying the whole conversation cold costs more than it gives. It is
+    /// archived (Past Prompts keeps it) and the next message starts a new one with the full context. True if it did.
+    @discardableResult
+    public mutating func startFreshIfCold(archive: inout ConversationArchive, now: Date) -> Bool {
+        guard cacheExpired(now: now) else { return false }
+        archive.archive(self, now: now)
+        self = Conversation(startedAt: now)
+        return true
+    }
+
+    /// v2.0 §5.5: a message the Box handled without a model. It shows as the latest receipt (with Undo) but is no
+    /// part of what the model is sent, and doesn't count as a request (the cache clock is untouched).
+    @discardableResult
+    public mutating func addLocal(text: String, reply: String, receipt: BoxReceipt, at: Date) -> UUID {
+        let turn = ConversationTurn(at: at, text: text, userContent: .string(text), reply: reply,
+                                    applied: AppliedReport(changes: receipt.lines, problems: receipt.problems))
+        turns.append(turn)
+        return turn.id
+    }
+
     public func request(system: String, tool: AITool, userContent: JSONValue, maxTokens: Int,
                         model: String = AIModel.sonnet, effort: String? = nil, now: Date? = nil) -> AIRequest {
         AIRequest(model: model, system: system, messages: messages(now: now) + [AIMessage(role: "user", raw: userContent)],

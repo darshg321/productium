@@ -11,7 +11,7 @@ public enum NudgeFilter {
 
     public static func apply(_ planned: [PlannedNudge], prompts: PromptSettings, paused: PausedSession?, plan: Plan,
                              running: Entry?, tree: CategoryTree, alarmsAllowed: Bool, liveActivity: Bool, liveUntil: Date?,
-                             calendar: Calendar) -> Result {
+                             delivered: (today: Date, count: Int)? = nil, calendar: Calendar) -> Result {
         var planned = prompts.filter(planned)
         // While a session is paused, nothing about it (or untracked time) is sent.
         if let p = paused {
@@ -27,7 +27,8 @@ public enum NudgeFilter {
             .compactMap { $0.key.split(separator: ".", maxSplits: 1).last.map(String.init) })
         planned = NudgePlanner.quietWhileWorking(planned, running: running, tree: tree)
         let (kept, dropped) = NudgePlanner.capped(planned.filter { !ringing.contains($0.id) }, cap: NudgePlanner.dailyCap,
-                                                  liveActivity: liveActivity, liveUntil: liveUntil, calendar: calendar)
+                                                  delivered: delivered, liveActivity: liveActivity, liveUntil: liveUntil,
+                                                  calendar: calendar)
         let sent = kept + planned.filter { ringing.contains($0.id) }
         return Result(kept: sent, dropped: dropped, alarms: prompts.alarms(from: sent, alarmsAllowed: alarmsAllowed))
     }

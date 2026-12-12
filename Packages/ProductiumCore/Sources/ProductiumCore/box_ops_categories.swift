@@ -9,7 +9,7 @@ extension BoxApplier.Ctx {
         switch op.verb {
         case .add:
             let path = [f.category, f.title].compactMap { $0 }.joined(separator: " › ")
-            let id = category(path, fallback: CategoryTree.other, &s)
+            let id = category(path, fallback: CategoryTree.unlabelled, &s)
             if let i = s.categories.nodes.firstIndex(where: { $0.id == id }) { s.categories.nodes[i].yours = true }
         case .move:
             guard let raw = op.ref ?? f.title, let destination = f.category.flatMap(s.categories.resolve) else {
@@ -56,7 +56,7 @@ extension BoxApplier.Ctx {
             if let t = f.title?.trimmingCharacters(in: .whitespaces), !t.isEmpty { s.categories.nodes[i].name = t }
             if let c = f.colour?.lowercased().trimmingCharacters(in: .whitespaces), !c.isEmpty { s.categories.nodes[i].colour = c }
             if let p = f.category {
-                let parent = category(p, fallback: CategoryTree.other, &s)
+                let parent = category(p, fallback: CategoryTree.free, &s)
                 guard !s.categories.isUnder(parent, id), s.categories.depth(parent) + 1 <= CategoryTree.maxDepth else {
                     return problem("Can't put \(s.categories.nodes[i].name) there")
                 }
@@ -70,7 +70,7 @@ extension BoxApplier.Ctx {
                 return problem("Couldn't find category \(op.ref ?? "?")")
             }
             guard !TaxonomyPass.seedIds.contains(id) else { return problem("\(s.categories.pathText(id)) is one the app needs") }
-            let into = category(f.category, fallback: s.categories.node(id)?.parentId ?? CategoryTree.other, &s)
+            let into = category(f.category, fallback: s.categories.node(id)?.parentId ?? CategoryTree.free, &s)
             guard into != id, !s.categories.isUnder(into, id) else { return problem("Merge it into what?") }
             let old = s.entries
             for t in s.items where t.category == id { snapTask(t.id, s) }

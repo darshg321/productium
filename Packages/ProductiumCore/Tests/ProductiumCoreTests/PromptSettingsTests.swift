@@ -11,13 +11,14 @@ final class PromptSettingsTests: XCTestCase {
         XCTAssertEqual(p[.leave], .liveActivity)
         XCTAssertEqual(p[.untracked], .liveActivity)
         XCTAssertEqual(p[.celebrations], .quiet)
-        XCTAssertEqual(p[.deadline], .quiet, "v1.8: no routine nags")
-        XCTAssertEqual(p[.paceBrief], .notification)
-        XCTAssertEqual(p[.weeklyReview], .notification)
+        XCTAssertEqual(p[.deadline], .notification, "v2.0: only sent when a deadline needs a decision")
+        XCTAssertEqual([p[.paceBrief], p[.sessionStart], p[.closeDay]], [.notification, .notification, .notification], "the three defaults")
+        XCTAssertEqual(p[.weeklyReview], .quiet)
+        XCTAssertEqual(p[.bedtime], .liveActivity)
         var q = p
         q[.deadline] = .alarm
         XCTAssertEqual(q[.deadline], .alarm, "any kind can be an alarm")
-        q[.deadline] = .quiet
+        q[.deadline] = .notification
         q[.wake] = .alarm
         XCTAssertTrue(q.severity.isEmpty, "defaults aren't stored")
     }
@@ -38,20 +39,19 @@ final class PromptSettingsTests: XCTestCase {
             Fx.nudgeInput(now: Fx.mon(12), calendar: cal, plan: plan, items: [essay], settings: NudgeSettings(), prompts: p, alarmsAllowed: alarms)
         }
         let defaults = NudgePlanner.plan(input(PromptSettings()))
-        XCTAssertFalse(defaults.contains { [.deadline, .start, .leadUp, .followUp, .checkIn, .windDown].contains($0.kind) }, "\(defaults)")
-        let all = NudgePlanner.plan(input(PromptSettings([.deadline: .notification, .sessionStart: .notification])))
-        XCTAssertTrue(all.contains { $0.kind == .deadline })
-        XCTAssertTrue(all.contains { $0.kind == .start })
-        let quiet = NudgePlanner.plan(input(PromptSettings([.deadline: .off, .sessionStart: .quiet])))
-        XCTAssertFalse(quiet.contains { $0.kind == .deadline || $0.kind == .start || $0.kind == .leadUp })
+        XCTAssertTrue(defaults.contains { $0.kind == .start } && defaults.contains { $0.kind == .closeDay }, "\(defaults.map(\.title))")
+        XCTAssertFalse(defaults.contains { [.bedtime, .leaveNow, .weeklyReview].contains($0.kind) })
+        let quiet = NudgePlanner.plan(input(PromptSettings([.closeDay: .off, .sessionStart: .quiet])))
+        XCTAssertFalse(quiet.contains { $0.kind == .closeDay || $0.kind == .start })
         XCTAssertTrue(NudgePlanner.alarms(input(PromptSettings())).isEmpty, "bedtime is a notification by default")
         let ring = PromptSettings([.bedtime: .alarm])
         XCTAssertTrue(NudgePlanner.alarms(input(ring)).contains { $0.kind == .bedtime })
         XCTAssertTrue(NudgePlanner.alarms(input(ring, alarms: false)).isEmpty, "not without alarms allowed")
-        let deadline = PromptSettings([.deadline: .alarm])
-        let rung = deadline.alarms(from: NudgePlanner.plan(input(deadline)), alarmsAllowed: true)
-        XCTAssertTrue(rung.contains { $0.kind == .prompt && $0.title.contains("Essay") }, "a deadline set to Alarm rings")
-        XCTAssertTrue(deadline.alarms(from: NudgePlanner.plan(input(deadline)), alarmsAllowed: false).isEmpty)
+        let bed = PromptSettings([.sessionStart: .alarm])
+        let rung = bed.alarms(from: NudgePlanner.plan(input(bed)), alarmsAllowed: true)
+        XCTAssertTrue(rung.contains { $0.kind == .prompt && $0.title.contains("Essay") }, "a kind set to Alarm rings")
+        XCTAssertTrue(bed.alarms(from: NudgePlanner.plan(input(bed)), alarmsAllowed: false).isEmpty)
+        XCTAssertEqual(PromptKind.shown.prefix(3), [.paceBrief, .sessionStart, .closeDay], "the three defaults lead Settings")
     }
 
     func testTheBoxCanChangeOne() {

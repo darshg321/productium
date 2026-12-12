@@ -229,11 +229,12 @@ final class TestHooks {
         let r = m.rings(now)
         l.append("rings: work \(r.workLabel), tracked \(r.trackedLabel) (\(r.trackedSubtitle)), limit \(r.limitLabel)")
         l.append("grid: " + m.startButtons(now: now).row.map { $0.isPinned ? "\($0.title)📌" : $0.title }.joined(separator: ", "))
-        let score = m.dayScore(now)
-        l.append("score \(score.score): tracked \(Int(score.tracked)) work \(Int(score.work)) deadlines \(Int(score.deadlines)) scrolling \(Int(score.scrolling)) on plan \(Int(score.onPlan)); untracked \(score.untrackedMinutes)m, work \(score.workMinutes)/\(score.askedMinutes)m")
+        let standing = m.standing(now: now)
+        l.append("budget: share \(standing.share)m, done \(standing.done)m · \(standing.line)" + (standing.offer.map { " · offer: \($0.line)" } ?? ""))
+        l.append("level: \(m.overallLevel.line) · streak \(m.streak)")
         l.append("\n## Plan (next 7 days)")
-        for b in s.plan.blocks where b.isStudy && b.start < now.addingTimeInterval(7 * 86400) {
-            l.append("\(b.start.formatted(.dateTime.weekday(.abbreviated))) \(b.start.hm)–\(b.end.hm) \(b.title)")
+        for d in (s.plan.days ?? []).prefix(7) where d.share > 0 {
+            l.append("\(d.day.formatted(.dateTime.weekday(.abbreviated))) \(d.share)m of \(d.cap)m: " + d.queue.map { "\($0.title) \($0.minutes)m" }.joined(separator: ", "))
         }
         for w in s.plan.warnings { l.append("note (\(w.level)): \(w.message)") }
         for d in m.fitDecisions { l.append("decision: \(d.message(now: now, calendar: m.cal))") }
@@ -247,11 +248,9 @@ final class TestHooks {
         if !m.approvals.isEmpty { l.append("\n## Waiting for approval"); l += m.approvals.map { "- \($0.why)" } }
         if let q = s.inference.pending.first { l.append("\n## Question\n\(q.question ?? q.kind.rawValue) answers: \(q.answers)") }
         for g in s.leaderboard.groups {
-            l.append("\n## Leaderboard \(g.name)")
-            if let b = s.leaderboard.boards[g.id] {
-                for m in b.members {
-                    l.append("\(m.name)\(m.id == g.memberId ? " (you)" : "") \(m.days.last.map { "\($0.d) \($0.score)" } ?? "–")")
-                }
+            l.append("\n## Group \(g.name)")
+            for member in m.groupBoards[g.id]?.members ?? [] {
+                l.append("\(member.name)\(member.id == g.memberId ? " (you)" : "") \(member.activity?.progress.budgetLine ?? "–")")
             }
         }
         if let t = s.conversation.turns.last { l.append("\n## Last box turn\n> \(t.text)\n< \(t.reply)") }

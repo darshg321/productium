@@ -84,26 +84,25 @@ final class PlannerGoldenTests: XCTestCase {
         tired.moods = [MoodEntry(id: id("mood2"), at: Fx.mon(6, 40), mood: 3)]
         out.append(("tired", tired))
 
-        let base = Planner.plan(input(now: Fx.mon(16), items: heavyItems))
-        var kept = input(now: Fx.mon(16, 30), items: heavyItems)
-        kept.previous = base.blocks.filter { $0.isStudy && $0.start >= Fx.mon(16, 30) }
-        out.append(("previousKept", kept))
-        var moved = kept
-        moved.previous = kept.previous.map { b in
-            var b = b; b.start.addTimeInterval(3 * 3600); b.end.addTimeInterval(3 * 3600); return b
-        }
-        out.append(("previousMoved", moved))
+        var worked = input(now: Fx.mon(19), items: heavyItems)
+        worked.entries.append(Entry(id: id("worked"), title: "Poem", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.studying,
+                                    taskId: id("Poem"), source: .you, createdAt: Fx.mon(17)))
+        out.append(("workedToday", worked))
+        var open = input(now: Fx.mon(16), items: heavyItems + [item("Robot arm", .project, due: WorkItem.noDue, minutes: 60),
+                                                               item("Capstone", .project, due: Fx.mon(23, plusDays: 9), minutes: 60)])
+        open.items[4].undated = true
+        open.items[4].openEnded = true
+        open.items[5].openEnded = true
+        open.items[5].dailyMinutes = 45
+        out.append(("openWork", open))
 
         var cons = basicItems
         cons.indices.forEach { cons[$0].sessionMinutes = $0 == 1 ? 45 : nil }
         cons[0].maxMinutesPerDay = 60
         cons[2].notBefore = Fx.mon(0, plusDays: 1)
         cons[2].firstStep = "Read the first five pages"
-        cons[3].mealMinutes = 20
-        cons[1].sleepCutMinutes = 30
         var c = input(now: Fx.mon(12), items: cons + [item("Later", .assignment, due: Fx.mon(22, plusDays: 5), minutes: 60)])
         c.items[4].notBefore = Fx.mon(0, plusDays: 2)
-        c.pullForwardMinutes = 60
         c.atRisk = [cons[2].id, cons[0].id]
         c.habits = [Habit(title: "Gym", category: CategoryTree.extracurricular, start: TimeOfDay(18), minutes: 60, days: 5),
                     Habit(title: "Piano", category: CategoryTree.extracurricular, start: TimeOfDay(20, 30), minutes: 30, days: 4)]
@@ -117,8 +116,6 @@ final class PlannerGoldenTests: XCTestCase {
                    Rule(id: id("r3"), text: "Quiet Thursday", days: .weekdays([5]),
                         limits: PlannerLimits(mute: [.start, .bedtime]), createdAt: Fx.mon(0)),
                    Rule(id: id("r4"), text: "Off Friday", days: .weekdays([6]), limits: PlannerLimits(muteAll: true), createdAt: Fx.mon(0))]
-        r.locked = [PlannedBlock(id: id("locked"), kind: .work, start: Fx.mon(17, 45), end: Fx.mon(18, 30), title: "Essay",
-                                 itemId: id("Essay"))]
         r.entries += fixed([
             Entry(title: "Spare", start: Fx.mon(11), end: Fx.mon(12), category: CategoryTree.school, open: true, source: .you,
                   createdAt: Fx.mon(0)),
@@ -136,10 +133,6 @@ final class PlannerGoldenTests: XCTestCase {
                       item("Art", .project, due: Fx.mon(23, 59, plusDays: 2), minutes: 300, importance: 1),
                       item("Vocab", .quiz, due: Fx.mon(9, plusDays: 2), minutes: 90, importance: 2)]
         out.append(("crunch", input(now: Fx.mon(15, 30), items: crunch)))
-        var sleepy = input(now: Fx.mon(15, 30), items: crunch)
-        sleepy.items[0].sleepCutMinutes = 60
-        sleepy.items[1].mealMinutes = 15
-        out.append(("crunchSleep", sleepy))
 
         out.append(("night", input(now: Fx.mon(2, plusDays: 1), items: basicItems)))
         var plain = input(now: Fx.mon(10, plusDays: 5), items: basicItems + stepItems, horizon: 7)
@@ -172,6 +165,11 @@ final class PlannerGoldenTests: XCTestCase {
             return [bid, b.kind.rawValue, t(b.start), t(b.end), b.title, name(b.itemId, input), b.hint ?? "-",
                     "\(b.borrowsSleep)", "\(b.usesFreeTime)", b.color ?? "-", b.sourceId ?? "-"].joined(separator: "|")
         }
+        for d in p.days ?? [] {
+            lines.append("day|\(t(d.day))|share|\(d.share)|done|\(d.done)|cap|\(d.cap)")
+            lines += d.queue.map { "queue|\(name($0.itemId, input))|\($0.minutes)|\($0.isReview)" }
+        }
+        lines += (p.open ?? []).map { "open|\(name($0.itemId, input))|\($0.minutes)" }
         lines += p.warnings.map { "warn|\($0.level)|\($0.message)|\(name($0.itemId, input))|\($0.shortfall ?? -1)" }
         lines += shortfalls(p.shortfalls, input)
         lines.append("sleep|\(p.sleepTradeoffMinutes)|load|\(p.loadFactor)|gen|\(t(p.generatedAt))")
@@ -242,7 +240,6 @@ final class PlannerGoldenTests: XCTestCase {
                                   scrollSessions: [ScrollSession(id: id("s"), app: "TikTok", openedAt: day.addingTimeInterval(20 * 3600),
                                                                  endedAt: day.addingTimeInterval(20 * 3600 + 1500), endSource: .closed)],
                                   scrollingApps: ["TikTok": true])
-                d.homeArrivals = [day.addingTimeInterval(15 * 3600 + 2400)]
                 for n in [now, nil] {
                     let segs = TimelineBuilder.segments(d, calendar: cal, now: n)
                     out.append(("timeline.\(s.rawValue).\(back).\(n == nil ? "all" : "now")",
@@ -267,7 +264,7 @@ final class PlannerGoldenTests: XCTestCase {
             XCTAssertEqual(forecast?.likelyShortfalls, fresh?.likelyShortfalls, key)
             XCTAssertEqual(forecast?.conservativeShortfalls, fresh?.conservativeShortfalls, key)
             let run = Planner.planned(input)
-            if !run.widened, let high = run.conservative, let again = Planner.conservative(input) {
+            if let high = run.conservative, let again = Planner.conservative(input) {
                 XCTAssertEqual(render(high.plan, input), render(again.plan, input), key)
                 forecasts += 1
             }
@@ -291,115 +288,110 @@ final class PlannerGoldenTests: XCTestCase {
     }
 
     static let pins: [String: String] = [
-        "nudges.basic.gentle": "b60aec1b-ae61",
-        "nudges.basic.persistent": "8d030477-f248",
-        "nudges.basic.standard": "5c5329fd-c2b5",
-        "nudges.basic.standard.live": "8b1fc2fb-30b9",
-        "nudges.basicAfternoon.gentle": "6a8e1511-725b",
-        "nudges.basicAfternoon.persistent": "c65edff7-e610",
-        "nudges.basicAfternoon.standard": "3990c47e-9ae4",
-        "nudges.basicAfternoon.standard.live": "2b6baf20-e89f",
-        "nudges.constraints.gentle": "24dd4f3e-9a43",
-        "nudges.constraints.persistent": "53d78f19-053f",
-        "nudges.constraints.standard": "01039487-b768",
-        "nudges.constraints.standard.live": "68311ad5-ccd6",
-        "nudges.crunch.gentle": "62f0ea4c-acac",
-        "nudges.crunch.persistent": "6aa6a554-40fb",
-        "nudges.crunch.standard": "c29b623f-045e",
-        "nudges.crunch.standard.live": "68311ad5-ccd6",
-        "nudges.crunchSleep.gentle": "9a7e97a5-0587",
-        "nudges.crunchSleep.persistent": "ade5624a-aa49",
-        "nudges.crunchSleep.standard": "b609d02e-720e",
-        "nudges.crunchSleep.standard.live": "68311ad5-ccd6",
-        "nudges.hardDay.gentle": "ca7820be-d374",
-        "nudges.hardDay.persistent": "39cc560f-b775",
-        "nudges.hardDay.standard": "e524bcbb-3e81",
-        "nudges.hardDay.standard.live": "8b1fc2fb-30b9",
-        "nudges.heavy.gentle": "f0c70e20-4625",
-        "nudges.heavy.persistent": "7dfd15ad-2b4d",
-        "nudges.heavy.standard": "4f425d81-e6d6",
-        "nudges.heavy.standard.live": "68311ad5-ccd6",
-        "nudges.night.gentle": "2f9d18f3-fbda",
-        "nudges.night.persistent": "bed4ec74-f4b6",
-        "nudges.night.standard": "6f7ef1d8-6944",
-        "nudges.night.standard.live": "68311ad5-ccd6",
-        "nudges.noRoutines.gentle": "c866fb56-1610",
-        "nudges.noRoutines.persistent": "be0358c7-feaa",
-        "nudges.noRoutines.standard": "8204f0dc-b402",
-        "nudges.noRoutines.standard.live": "25232284-e49c",
-        "nudges.noTimetable.gentle": "ff972922-f078",
-        "nudges.noTimetable.persistent": "badbf019-a77d",
-        "nudges.noTimetable.standard": "84febabd-a614",
-        "nudges.noTimetable.standard.live": "25232284-e49c",
-        "nudges.previousKept.gentle": "f0c70e20-4625",
-        "nudges.previousKept.persistent": "7dfd15ad-2b4d",
-        "nudges.previousKept.standard": "4f425d81-e6d6",
-        "nudges.previousKept.standard.live": "68311ad5-ccd6",
-        "nudges.previousMoved.gentle": "9cb369ef-0557",
-        "nudges.previousMoved.persistent": "25799806-b851",
-        "nudges.previousMoved.standard": "5783d31e-6812",
-        "nudges.previousMoved.standard.live": "68311ad5-ccd6",
-        "nudges.rules.gentle": "986ddb63-f4e3",
-        "nudges.rules.persistent": "a04b347f-1930",
-        "nudges.rules.standard": "4981c407-f9da",
-        "nudges.rules.standard.live": "25232284-e49c",
-        "nudges.scenario.alerts.gentle": "93c7ffdd-9a71",
-        "nudges.scenario.alerts.persistent": "be6361c6-443f",
-        "nudges.scenario.alerts.standard": "4f76feda-2469",
-        "nudges.scenario.alerts.standard.live": "1c6c8e60-c8bd",
-        "nudges.scenario.evening.gentle": "51720065-58aa",
-        "nudges.scenario.evening.persistent": "ba9ba246-9fe4",
-        "nudges.scenario.evening.standard": "093d4453-3088",
-        "nudges.scenario.evening.standard.live": "1c6c8e60-c8bd",
-        "nudges.scenario.history.gentle": "51720065-58aa",
-        "nudges.scenario.history.persistent": "ba9ba246-9fe4",
-        "nudges.scenario.history.standard": "093d4453-3088",
-        "nudges.scenario.history.standard.live": "1c6c8e60-c8bd",
-        "nudges.scenario.today.gentle": "9a756fe0-59b3",
-        "nudges.scenario.today.persistent": "42b1c2d8-ea05",
-        "nudges.scenario.today.standard": "7bb3a940-58bd",
-        "nudges.scenario.today.standard.live": "1c6c8e60-c8bd",
-        "nudges.steps.gentle": "a410f843-8dda",
-        "nudges.steps.persistent": "66ecdebb-414e",
-        "nudges.steps.standard": "c9f45b0b-a932",
-        "nudges.steps.standard.live": "68311ad5-ccd6",
-        "nudges.tired.gentle": "b60aec1b-ae61",
-        "nudges.tired.persistent": "8d030477-f248",
-        "nudges.tired.standard": "5c5329fd-c2b5",
-        "nudges.tired.standard.live": "8b1fc2fb-30b9",
-        "plan.basic": "4e0aeae2-4479",
-        "plan.basicAfternoon": "ec33f3e2-ef63",
-        "plan.constraints": "aae37f9a-82a9",
-        "plan.crunch": "647b2315-2590",
-        "plan.crunchSleep": "fb850f08-1d15",
-        "plan.hardDay": "09c65043-7b6c",
-        "plan.heavy": "5c10661c-9c26",
-        "plan.night": "42217424-e8ad",
-        "plan.noRoutines": "6ce3fd11-7f9f",
-        "plan.noTimetable": "1cd73f79-b889",
-        "plan.previousKept": "a196c707-a0d2",
-        "plan.previousMoved": "a1047396-1b84",
-        "plan.rules": "b8ec48a3-e699",
-        "plan.scenario.alerts": "1d0bbbd5-8a95",
-        "plan.scenario.evening": "dc2794a0-a9bc",
-        "plan.scenario.history": "dc2794a0-a9bc",
-        "plan.scenario.today": "16083b3a-fdaf",
-        "plan.steps": "611f3927-a2c5",
-        "plan.tired": "c8a6dfeb-2f04",
-        "timeline.evening.0.all": "afd6863b-c80e",
-        "timeline.evening.0.now": "8485cd42-6917",
-        "timeline.evening.1.all": "fb9c31f1-0b26",
-        "timeline.evening.1.now": "fb9c31f1-0b26",
+        "plan.workedToday": "7ef71938-b9fa",
+        "plan.openWork": "63343ca0-4495",
+        "nudges.workedToday.standard.live": "2805d746-2d6c",
+        "nudges.workedToday.standard": "bd151cc8-5ba4",
+        "nudges.workedToday.persistent": "bd151cc8-5ba4",
+        "nudges.workedToday.gentle": "bd151cc8-5ba4",
+        "nudges.openWork.standard.live": "8bed4e25-0ced",
+        "nudges.openWork.standard": "8bed4e25-0ced",
+        "nudges.openWork.persistent": "8bed4e25-0ced",
+        "nudges.openWork.gentle": "8bed4e25-0ced",
+        "nudges.basic.gentle": "6edccac4-186f",
+        "nudges.basic.persistent": "6edccac4-186f",
+        "nudges.basic.standard": "6edccac4-186f",
+        "nudges.basic.standard.live": "6edccac4-186f",
+        "nudges.basicAfternoon.gentle": "dc19cebd-5cb1",
+        "nudges.basicAfternoon.persistent": "dc19cebd-5cb1",
+        "nudges.basicAfternoon.standard": "dc19cebd-5cb1",
+        "nudges.basicAfternoon.standard.live": "dc19cebd-5cb1",
+        "nudges.constraints.gentle": "0dd43754-b2b8",
+        "nudges.constraints.persistent": "0dd43754-b2b8",
+        "nudges.constraints.standard": "0dd43754-b2b8",
+        "nudges.constraints.standard.live": "0dd43754-b2b8",
+        "nudges.crunch.gentle": "a4d05e8a-a7b2",
+        "nudges.crunch.persistent": "a4d05e8a-a7b2",
+        "nudges.crunch.standard": "a4d05e8a-a7b2",
+        "nudges.crunch.standard.live": "52420a34-e688",
+        "nudges.hardDay.gentle": "92fffea4-0aa1",
+        "nudges.hardDay.persistent": "92fffea4-0aa1",
+        "nudges.hardDay.standard": "92fffea4-0aa1",
+        "nudges.hardDay.standard.live": "92fffea4-0aa1",
+        "nudges.heavy.gentle": "425b0c59-56c2",
+        "nudges.heavy.persistent": "425b0c59-56c2",
+        "nudges.heavy.standard": "425b0c59-56c2",
+        "nudges.heavy.standard.live": "425b0c59-56c2",
+        "nudges.night.gentle": "d553908f-3cad",
+        "nudges.night.persistent": "d553908f-3cad",
+        "nudges.night.standard": "d553908f-3cad",
+        "nudges.night.standard.live": "d553908f-3cad",
+        "nudges.noRoutines.gentle": "1668f935-1cfa",
+        "nudges.noRoutines.persistent": "1668f935-1cfa",
+        "nudges.noRoutines.standard": "1668f935-1cfa",
+        "nudges.noRoutines.standard.live": "ecaa5c04-86dd",
+        "nudges.noTimetable.gentle": "d5b24181-32c8",
+        "nudges.noTimetable.persistent": "d5b24181-32c8",
+        "nudges.noTimetable.standard": "d5b24181-32c8",
+        "nudges.noTimetable.standard.live": "a08cfb69-400c",
+        "nudges.rules.gentle": "56ad631d-c6ce",
+        "nudges.rules.persistent": "56ad631d-c6ce",
+        "nudges.rules.standard": "56ad631d-c6ce",
+        "nudges.rules.standard.live": "56ad631d-c6ce",
+        "nudges.scenario.alerts.gentle": "885e79ca-b5ff",
+        "nudges.scenario.alerts.persistent": "885e79ca-b5ff",
+        "nudges.scenario.alerts.standard": "885e79ca-b5ff",
+        "nudges.scenario.alerts.standard.live": "885e79ca-b5ff",
+        "nudges.scenario.evening.gentle": "35c629f0-d5be",
+        "nudges.scenario.evening.persistent": "35c629f0-d5be",
+        "nudges.scenario.evening.standard": "35c629f0-d5be",
+        "nudges.scenario.evening.standard.live": "35c629f0-d5be",
+        "nudges.scenario.history.gentle": "35c629f0-d5be",
+        "nudges.scenario.history.persistent": "35c629f0-d5be",
+        "nudges.scenario.history.standard": "35c629f0-d5be",
+        "nudges.scenario.history.standard.live": "35c629f0-d5be",
+        "nudges.scenario.today.gentle": "f5d47d17-8931",
+        "nudges.scenario.today.persistent": "f5d47d17-8931",
+        "nudges.scenario.today.standard": "f5d47d17-8931",
+        "nudges.scenario.today.standard.live": "f5d47d17-8931",
+        "nudges.steps.gentle": "b7fde643-2784",
+        "nudges.steps.persistent": "b7fde643-2784",
+        "nudges.steps.standard": "b7fde643-2784",
+        "nudges.steps.standard.live": "e2db5d27-8d0d",
+        "nudges.tired.gentle": "6edccac4-186f",
+        "nudges.tired.persistent": "6edccac4-186f",
+        "nudges.tired.standard": "6edccac4-186f",
+        "nudges.tired.standard.live": "6edccac4-186f",
+        "plan.basic": "70101cb8-a29f",
+        "plan.basicAfternoon": "ccddbe38-e053",
+        "plan.constraints": "ddf6b4d1-a692",
+        "plan.crunch": "07e71445-3371",
+        "plan.hardDay": "bd31d4de-2c6e",
+        "plan.heavy": "02648e4d-1b03",
+        "plan.night": "ced6ba6b-9f4a",
+        "plan.noRoutines": "a736495f-bc15",
+        "plan.noTimetable": "a2b7ec67-8e36",
+        "plan.rules": "052c108a-e41e",
+        "plan.scenario.alerts": "e2348292-0a26",
+        "plan.scenario.evening": "57c5d8c2-8eff",
+        "plan.scenario.history": "ec14321a-c299",
+        "plan.scenario.today": "3be9e5e0-2f42",
+        "plan.steps": "ae7ae440-2568",
+        "plan.tired": "ba64f280-bdd9",
+        "timeline.evening.0.all": "781cc4dd-6849",
+        "timeline.evening.0.now": "c3ceef3d-0a3a",
+        "timeline.evening.1.all": "10c9acaa-0c25",
+        "timeline.evening.1.now": "10c9acaa-0c25",
         "timeline.evening.3.all": "45d81cdf-3a07",
         "timeline.evening.3.now": "45d81cdf-3a07",
-        "timeline.history.0.all": "ec1ff955-ba3d",
-        "timeline.history.0.now": "ade67455-7c9e",
-        "timeline.history.1.all": "fb9c31f1-0b26",
-        "timeline.history.1.now": "fb9c31f1-0b26",
+        "timeline.history.0.all": "3589be39-f17d",
+        "timeline.history.0.now": "5c0e53e1-d955",
+        "timeline.history.1.all": "10c9acaa-0c25",
+        "timeline.history.1.now": "10c9acaa-0c25",
         "timeline.history.3.all": "45d81cdf-3a07",
         "timeline.history.3.now": "45d81cdf-3a07",
-        "timeline.today.0.all": "ec1ff955-ba3d",
-        "timeline.today.0.now": "ade67455-7c9e",
+        "timeline.today.0.all": "3589be39-f17d",
+        "timeline.today.0.now": "5c0e53e1-d955",
         "timeline.today.1.all": "866f74fa-bafd",
         "timeline.today.1.now": "866f74fa-bafd",
         "timeline.today.3.all": "34e9ae11-18d5",

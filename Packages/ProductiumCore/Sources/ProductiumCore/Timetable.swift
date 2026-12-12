@@ -35,7 +35,7 @@ public enum Timetable {
         case .extracurricular:
             return (tree.add(title, under: CategoryTree.extracurricular)?.id ?? CategoryTree.extracurricular, [])
         case .job: return (CategoryTree.work, [])
-        case .family, .other: return (CategoryTree.other, [])
+        case .family, .other: return (CategoryTree.unlabelled, [])
         }
     }
 

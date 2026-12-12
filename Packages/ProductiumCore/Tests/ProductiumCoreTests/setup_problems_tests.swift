@@ -12,6 +12,8 @@ final class RecoveryTests: XCTestCase {
         XCTAssertEqual(SetupProblems.find(x).first { $0.id == "backups" }?.fix, .backupSettings)
         x.hasFolder = true
         XCTAssertFalse(SetupProblems.find(x).contains { $0.id == "backups" }, "an export folder still recovers")
+        x.folderFailing = true
+        XCTAssertTrue(SetupProblems.find(x).contains { $0.id == "backups" }, "a folder every write fails in is no copy")
     }
 
     func testNoServerKeyIsTheProblemNotTheFolder() {

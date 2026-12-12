@@ -24,6 +24,33 @@ final class BoxNounTests: XCTestCase {
                        ["Goal: Tasks done at least 3 a day"])
     }
 
+    func testTheContextSendsEachSeriesOnceAndThePlanAsBudgets() {
+        let essay = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(23, plusDays: 3), estimateMinutes: 180)
+        let input = Fx.input(now: Fx.mon(9), items: [essay], routines: Routine.defaults)
+        let plan = Planner.plan(input)
+        var skipped = Fx.timetable
+        skipped[1].marks[DayKeys.key(Fx.mon(12, plusDays: 2), cal)] = .skipped
+        var s = BoxState(entries: skipped, items: [essay])
+        s.planned = PlanEntries.from(plan, now: Fx.mon(9), calendar: cal)
+        var c = BoxContextInput(now: Fx.mon(9), calendar: cal, state: s)
+        c.plan = plan
+        c.mood = MoodEntry(at: Fx.mon(8, 50), mood: 2, energy: 3)
+        c.next = NextActions.make(plan: plan, items: [essay], entries: skipped, running: nil, now: Fx.mon(9), calendar: cal).first
+        c.standing = "Still on pace"
+        let ctx = BoxContext.make(c)
+        XCTAssertEqual(ctx.components(separatedBy: "\"School\"").count - 1, 1, "the series, once")
+        XCTAssertEqual(ctx.components(separatedBy: "–15:00 School").count - 1, 0, "not again on each of nine days")
+        XCTAssertTrue(ctx.contains("Soccer practice [skipped]"), "a day that differs from its series is still listed")
+        XCTAssertTrue(ctx.contains("Mood today: 2/5, energy 3/5 at 08:50"))
+        XCTAssertTrue(ctx.contains("today: share \(plan.days![0].share)m, done 0m"), ctx)
+        XCTAssertTrue(ctx.contains("\(Ref.task(essay.id)) \"Essay\" "))
+        XCTAssertTrue(ctx.contains("Standing: Still on pace"))
+        XCTAssertTrue(ctx.contains("Next: \"Essay\""))
+        let planned = ctx.components(separatedBy: "[planned]").count - 1
+        XCTAssertGreaterThan(planned, 0)
+        XCTAssertLessThan(planned, 14, "routines planned past tomorrow add nothing")
+    }
+
     func testThisIsTheLibrary() {
         var s = BoxState()
         let none = BoxApplier.apply([BoxOp(.place, .add, BoxFields(title: "Library"))], to: &s, now: Fx.mon(16), calendar: cal)

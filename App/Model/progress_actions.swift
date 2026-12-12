@@ -4,7 +4,7 @@ import ProductiumCore
 extension AppModel {
     /// v1.8: finished tasks and steps, this week and toward the next milestone (no XP for minutes logged).
     var stepProgress: StepProgress {
-        StepProgress.make(items: state.items, history: state.taskHistory, goals: state.lifeGoals, now: Date(), calendar: cal)
+        StepProgress.make(items: state.items, history: state.taskHistory, now: Date(), calendar: cal)
     }
 
     var nextActions: [NextAction] {

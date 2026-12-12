@@ -126,7 +126,6 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
     public var state: TaskState
     public var doneAt: Date?
     public var parentId: UUID?
-    public var lifeGoalId: UUID? = nil
     public var topics: [String]
     public var notes: String?
     public var source: ItemSource
@@ -155,6 +154,20 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
     public var estimateBounds: EstimateBounds?
     /// v1.8: a background second look at its steps (`TaskRefinements`).
     public var refinement: TaskRefinement?
+    /// v2.0 §5.4 #10: no deadline. Open work: outside the budget, offered when required work is in good shape.
+    public var undated: Bool?
+    /// v2.0 §5.4 #9: no estimate (a project whose length nobody can name); `estimateMinutes` isn't read.
+    public var openEnded: Bool?
+    /// v2.0: what an open-ended task with a deadline takes a day ("about an hour"); nil: its own recent pace.
+    public var dailyMinutes: Int?
+    /// v2.0: the goal its hours count toward (a step uses its parent's).
+    public var goalId: UUID?
+
+    /// Has a deadline: leveled into the days before it, and part of each day's budget.
+    public var isRequired: Bool { undated != true }
+    public var isOpenEnded: Bool { openEnded == true }
+    /// What an undated task's `due` holds, so nothing reads it as late.
+    public static let noDue = Date(timeIntervalSince1970: 4_102_444_800)
 
     public var isDone: Bool {
         get { state == .done }
@@ -192,6 +205,7 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
                             importance: parent.importance, difficulty: parent.difficulty, parentId: parent.id,
                             topics: parent.topics, notes: notes, source: source, createdAt: createdAt, color: parent.color)
         step.category = parent.category
+        step.goalId = parent.goalId
         step.notBefore = parent.notBefore
         step.prerequisiteStep = after
         return step
@@ -509,8 +523,57 @@ public struct PlanWarning: Codable, Hashable, Sendable {
     public var dismissKey: String { shortfall != nil ? "shortfall:\(itemId?.uuidString ?? message)" : message }
 }
 
+/// v2.0 §5.4: one thing on a day's queue: a task or step and how long to put into it. No clock time.
+public struct QueueItem: Codable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    public var itemId: UUID
+    public var title: String
+    public var minutes: Int
+    public var isReview: Bool
+    public var hint: String?
+
+    public init(id: UUID, itemId: UUID, title: String, minutes: Int, isReview: Bool = false, hint: String? = nil) {
+        self.id = id
+        self.itemId = itemId
+        self.title = title
+        self.minutes = minutes
+        self.isReview = isReview
+        self.hint = hint
+    }
+}
+
+/// v2.0 §5.4: what a day asks for: a number of minutes of required work and the order to take it in.
+public struct DayBudget: Codable, Hashable, Sendable {
+    public var day: Date
+    /// Required work leveled into the day. Today's is as the day began, so it doesn't move as you work.
+    public var share: Int
+    /// Today: required work already done.
+    public var done: Int
+    /// What the day can take.
+    public var cap: Int
+    public var queue: [QueueItem]
+    /// The share by task (today's: as the day began). What the day is judged against, in minutes.
+    public var asks: [UUID: Int]
+
+    public init(day: Date, share: Int, done: Int = 0, cap: Int, queue: [QueueItem], asks: [UUID: Int] = [:]) {
+        self.day = day
+        self.share = share
+        self.done = done
+        self.cap = cap
+        self.queue = queue
+        self.asks = asks
+    }
+
+    /// The budget: always the share less what's done.
+    public var left: Int { max(0, share - done) }
+    public var isMet: Bool { left == 0 }
+    /// Asked for more than a normal day (unmet work spread onto it).
+    public var isStretched: Bool { share > cap }
+}
+
 public struct Plan: Codable, Hashable, Sendable {
     public var generatedAt: Date
+    /// Fixed things at their times, and the queue poured into the free time as a forecast.
     public var blocks: [PlannedBlock]
     public var warnings: [PlanWarning]
     public var shortfalls: [UUID: Int]
@@ -519,10 +582,16 @@ public struct Plan: Codable, Hashable, Sendable {
     public var wakePlans: [WakePlan]
     /// Days a situation muted reminders on (v1.1 A.2). Nil in plans made before situations.
     public var mutes: [NudgeMute]?
+    /// v2.0: each day's budget and queue, today first. Nil in plans made before 2.0.
+    public var days: [DayBudget]?
+    /// v2.0: open work (no deadline), in the order to offer it: "When you're ahead".
+    public var open: [QueueItem]?
 
     public init(generatedAt: Date, blocks: [PlannedBlock], warnings: [PlanWarning],
                 shortfalls: [UUID: Int], sleepTradeoffMinutes: Int, loadFactor: Double, wakePlans: [WakePlan] = [],
-                mutes: [NudgeMute]? = nil) {
+                mutes: [NudgeMute]? = nil, days: [DayBudget]? = nil, open: [QueueItem]? = nil) {
+        self.days = days
+        self.open = open
         self.mutes = mutes
         self.generatedAt = generatedAt
         self.blocks = blocks
@@ -543,6 +612,16 @@ public struct Plan: Codable, Hashable, Sendable {
 
     public func blocks(on day: Date, calendar: Calendar) -> [PlannedBlock] {
         blocks.filter { calendar.isDate($0.start, inSameDayAs: day) }
+    }
+
+    public func budget(on day: Date, calendar: Calendar) -> DayBudget? {
+        (days ?? []).first { calendar.isDate($0.day, inSameDayAs: day) }
+    }
+
+    /// Required work is in good shape: today's budget met, nothing short of its deadline, no day over its cap.
+    public func isAhead(on day: Date, calendar: Calendar) -> Bool {
+        (budget(on: day, calendar: calendar)?.isMet ?? true) && shortfalls.values.allSatisfy { $0 <= 0 }
+            && !(days ?? []).contains { $0.isStretched }
     }
 
     public func current(at now: Date) -> PlannedBlock? {

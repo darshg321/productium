@@ -43,7 +43,7 @@ final class PlaceBookTests: XCTestCase {
         let a = book.places[0].id
         let b = Place(latitude: gym.0 + 0.01, longitude: gym.1, createdAt: Fx.mon(18))
         book.places.append(b)
-        var es = [Entry(title: "x", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.other, placeId: b.id, source: .you)]
+        var es = [Entry(title: "x", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.unlabelled, placeId: b.id, source: .you)]
         book.merge(a, b.id, entries: &es)
         XCTAssertEqual(es[0].placeId, a)
         XCTAssertEqual(book.places.count, 1)
@@ -61,7 +61,7 @@ final class PlaceBookTests: XCTestCase {
         let far = Place(name: "Erin Mills Town Centre", latitude: gym.0 + 0.1, longitude: gym.1, named: .map, createdAt: Fx.mon(9))
         let unnamed = [Place(latitude: home.0, longitude: home.1, createdAt: Fx.mon(8)), Place(latitude: home.0, longitude: home.1 + 0.001, createdAt: Fx.mon(8))]
         book.places = [mall, yours, far] + unnamed
-        var es = [Entry(title: "Shopping", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.other, placeId: mall.id, source: .you)]
+        var es = [Entry(title: "Shopping", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.unlabelled, placeId: mall.id, source: .you)]
         XCTAssertEqual(book.mergeSameNames(entries: &es), [mall.id])
         XCTAssertEqual(es[0].placeId, yours.id, "the one you named keeps its id")
         XCTAssertEqual(book.places.first { $0.id == yours.id }?.visits, 6)

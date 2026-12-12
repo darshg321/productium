@@ -21,7 +21,26 @@ public struct PromptLog: Codable, Hashable, Sendable {
     public var answered: [Date] = []
     /// Mornings the sleep question was answered (or measured), so it isn't asked twice.
     @SortedSet public var sleepAnswered: Set<String> = []
+    /// When each notification handed to iOS fires. Past ones were delivered and count against the day's cap.
+    public var sent: [Date]?
+    /// v2.0 §5.9: when today's Free Now was set to fire; once it has, there is no second one that day.
+    public var freeNowAt: Date?
     public init() {}
+
+    /// The set now scheduled replaces what was pending; what already fired stays counted.
+    public mutating func noteSent(_ kept: [PlannedNudge], now: Date) {
+        sent = (sent ?? []).filter { $0 <= now && now.timeIntervalSince($0) < 2 * 86400 } + kept.map(\.at).filter { $0 > now }
+        // v2.0: Free Now fires once a day. A pending one that was withdrawn (something started) never fired.
+        if let free = kept.first(where: { $0.id.hasPrefix("plan.free.") }) {
+            freeNowAt = free.at
+        } else if let at = freeNowAt, at > now {
+            freeNowAt = nil
+        }
+    }
+
+    public func delivered(on day: Date, now: Date, calendar cal: Calendar) -> Int {
+        (sent ?? []).filter { $0 <= now && cal.isDate($0, inSameDayAs: day) }.count
+    }
 
     /// Prompts whose time has passed were delivered: they count as asked (for the back-off and "asked once").
     public mutating func roll(now: Date) {
@@ -43,8 +62,6 @@ public struct PromptLog: Codable, Hashable, Sendable {
 }
 
 public struct TrackPromptInput: Sendable {
-    /// Getting home, from location (`AppState.homeArrivals`), for Mixed Home Time.
-    public var homeArrivals: [Date] = []
     public var now: Date
     public var calendar: Calendar
     public var entries: [Entry]
@@ -113,7 +130,7 @@ public enum TrackPrompts {
         let hm = { TimeText.clock($0, cal) }
         let actions = Array(x.buttons.prefix(3))
         let today = Days.dayInterval(now, cal)
-        let slices = TimeLog.past(.init(entries: x.entries, book: x.book, homeArrivals: x.homeArrivals),
+        let slices = TimeLog.past(.init(entries: x.entries, book: x.book),
                                   in: DateInterval(start: today.start, end: now), now: now, calendar: cal)
 
         // Past tense: closed untracked stretches today, ≥ `goalMinutes`, after wake, not asked yet. One question at a time.

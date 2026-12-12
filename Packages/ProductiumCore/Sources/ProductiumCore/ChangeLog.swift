@@ -204,11 +204,7 @@ public struct ChangeLog: Codable, Hashable, Sendable {
             guard (5...20).contains(minutes) else { return "A first step is 5-20 minutes" }
             p.from = task.title
             p.to = title
-        case .intention(let i):
-            guard !i.text.trimmingCharacters(in: .whitespaces).isEmpty, i.trigger == .arriveHome || i.time != nil else {
-                return "A reminder needs text and a time"
-            }
-            guard s.policy.intentions.filter({ $0.byStudent != true }).count < 3 else { return "Three reminders already" }
+        case .intention: return "If-then reminders were removed in 2.0"
         case .beliefGroup(let g, let ev):
             guard ev.count >= 3 else { return "A new group needs 3 pieces of evidence" }
             if done.contains(where: \.change.isBeliefGroup) || changes.contains(where: {
@@ -216,10 +212,7 @@ public struct ChangeLog: Codable, Hashable, Sendable {
                 return "One new group a week"
             }
             guard !s.beliefs.groups.contains(where: { $0.id == g.id }) else { return "\(g.title) already exists" }
-        case .celebrations(let to, let from):
-            guard to == .subtle, from == .full, s.rewardSettings.level == .full else { return "Celebrations are already turned down" }
-            p.from = from.title
-            p.to = to.title
+        case .celebrations: return "Celebrations became milestones in 2.0"
         case .grid(let g):
             if let why = GridTidy.refusal(g, grid: s.quickStarts, lastUse: s.quickStartUse, tree: s.categories, now: now) { return why }
         case .aboutMe: break
@@ -237,16 +230,13 @@ public struct ChangeLog: Codable, Hashable, Sendable {
             guard let i = s.items.firstIndex(where: { $0.id == parent }) else { return "No task" }
             p.previousText = s.items[i].firstStep
             s.items[i].firstStep = title
-        case .intention(let intent):
-            s.policy.intentions.append(intent)
+        case .intention, .celebrations: break
         case .beliefGroup(let g, let ev):
             var g = g
             g.createdBy = "reflection"
             g.createdAt = now
             g.note = ev.joined(separator: "; ")
             s.beliefs.groups.append(g)
-        case .celebrations(let to, _):
-            s.rewardSettings.level = to
         case .grid(let g):
             let r = GridTidy.apply(g, to: &s.quickStarts, now: now)
             p.created = r.created
@@ -268,13 +258,10 @@ public struct ChangeLog: Codable, Hashable, Sendable {
             Knobs.write(key, prev, in: &s.policy)
         case .starterStep(let parent, let title, _):
             if let i = s.items.firstIndex(where: { $0.id == parent }), s.items[i].firstStep == title { s.items[i].firstStep = p.previousText }
-        case .intention(let intent):
-            s.policy.intentions.removeAll { $0.id == intent.id }
+        case .intention, .celebrations: break
         case .beliefGroup(let g, _):
             s.beliefs.groups.removeAll { $0.id == g.id }
             s.beliefs.items.removeAll { $0.group == g.id }
-        case .celebrations(_, let from):
-            s.rewardSettings.level = from
         case .grid(let g):
             GridTidy.revert(g, created: p.created, previous: p.previousText, in: &s.quickStarts)
         case .aboutMe(let section, let text):

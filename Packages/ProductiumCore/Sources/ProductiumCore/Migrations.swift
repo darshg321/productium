@@ -14,6 +14,11 @@ public enum Migrations {
         "metricTiles", "pinnedCharts", "learned.estimateRatio", "items[].completedMinutes", "prefs.allowSleepTradeoffs",
         "prefs.interests", "prefs.wakeAlarms", "integrations.photos", "health[].hrv", "prefs.nudges.alarms",
         "prefs.nudges.scrollCheckIns", "prefs.nudges.deadlines", "prefs.nudges.movement", "prefs.nudges.daylight",
+        "prefs.nudges.arrivingHome",
+        // v2.0 (schema 20): life goals, if-then reminders, the screen-time taper, celebrations, the Review experiment
+        // and the weekly note are gone (plan §4); the score board went with them.
+        "lifeGoals", "items[].lifeGoalId", "goals[].lifeGoalId", "policy.intentions", "taper", "rewards", "rewardSettings",
+        "experiment", "review", "leaderboard.boards", "leaderboard.lastPost", "leaderboard.lastPostAt",
     ]
 
     struct Step {
@@ -31,7 +36,20 @@ public enum Migrations {
         Step(from: 14, run: step14),
         Step(from: 15, run: step15),
         Step(from: 16, run: step16),
+        Step(from: 17, run: step17),
+        Step(from: 18, run: step18),
+        Step(from: 19, run: step19),
     ]
+
+    /// v2.0 §4–§5.6 (schema 19 → 20): what the plan removes is dropped on decode (`retired`); levels, closed days and
+    /// findings start empty. A daily time target becomes a weekly one, so each goal has one number (a skill's weekly
+    /// target), and the queue is balanced by it.
+    static func step19(_ state: inout AppState, _: Date) {
+        for i in state.goals.indices where state.goals[i].direction == .atLeast && !state.goals[i].isCount && state.goals[i].period == .day {
+            state.goals[i].period = .week
+            state.goals[i].target *= 7
+        }
+    }
 
     static func step8(_ state: inout AppState, _: Date) {
         let duplicate = "free2"
@@ -58,7 +76,7 @@ public enum Migrations {
             if !state.taxonomy.runs[i].reverted {
                 let run = state.taxonomy.runs[i]
                 for j in state.entries.indices where state.entries[j].category == CategoryTree.messaging && !state.entries[j].filedByYou {
-                    guard let from = run.remapped[state.entries[j].id], from != CategoryTree.other,
+                    guard let from = run.remapped[state.entries[j].id], from != CategoryTree.unlabelled,
                           let old = run.treeBefore.node(from), old.parentId == CategoryTree.free,
                           let restored = protected.first(where: { $0.name.plainKey == old.name.plainKey }) else { continue }
                     state.entries[j].category = restored.id
@@ -99,19 +117,46 @@ public enum Migrations {
         ActivityIdentity.mergeDuplicates(&state.quickStarts, entries: state.entries)
     }
 
-    static func step15(_ state: inout AppState, _: Date) {
-        // v1.8: Mixed Home Time joins Essentials; the experiment, step refinements, merges and pinned beliefs are
-        // new optional fields that decode as nil.
-        if state.categories.node(CategoryTree.homeTime) == nil,
-           let node = CategoryTree.seedNodes.first(where: { $0.id == CategoryTree.homeTime }),
-           state.categories.node(CategoryTree.essentials) != nil {
-            state.categories.nodes.append(node)
-        }
-    }
+    /// v1.8: the experiment, step refinements, merges and pinned beliefs are new optional fields that decode as nil.
+    /// (Mixed Home Time, added here once, is gone again in `step18`.)
+    static func step15(_: inout AppState, _: Date) {}
 
     /// v1.9: dead fields stop being stored (`retired`); a taxonomy run's after-state and filings, and a refinement's
     /// step order, are new optional fields that decode as nil.
     static func step16(_: inout AppState, _: Date) {}
+
+    /// v2.0: every task has a category (steps take their parent's). Follow-through is judged by the day, so the
+    /// per-session figure, which counted every moved session as skipped, starts over.
+    static func step17(_ state: inout AppState, _ now: Date) {
+        state.categories.fileTasks(&state.items)
+        state.learned.adherence = LearnedModel().adherence
+        state.learned.adherenceSamples = 0
+        state.learned.learnedThrough = DayKeys.key(now.addingTimeInterval(-86400), Calendar.current)
+    }
+
+    /// v2.0 tracking: Other, Transition and Mixed Home Time are gone (what was filed there is unlabelled; Other's
+    /// own children move to Free Time), a stray Exercise root joins Free Time, and Projects is a seed.
+    static func step18(_ state: inout AppState, _: Date) {
+        for id in CategoryTree.retired where state.categories.node(id) != nil {
+            state.categories.retire(id, into: CategoryTree.free)
+        }
+        state.remapCategories(Dictionary(uniqueKeysWithValues: CategoryTree.retired.map { ($0, CategoryTree.unlabelled) }))
+        if let free = state.categories.node(CategoryTree.free),
+           let i = state.categories.nodes.firstIndex(where: { $0.parentId == nil && $0.name.plainKey == "exercise" }) {
+            let id = state.categories.nodes[i].id
+            state.categories.nodes[i].parentId = free.id
+            for j in state.categories.nodes.indices where state.categories.isUnder(state.categories.nodes[j].id, id) {
+                state.categories.nodes[j].group = free.group
+            }
+        }
+        if state.categories.node(CategoryTree.projects) == nil, state.categories.node(CategoryTree.work) != nil,
+           let seed = CategoryTree.seedNodes.first(where: { $0.id == CategoryTree.projects }) {
+            state.categories.nodes.append(seed)
+        }
+        // §5.3: one activity, one row. Twin categories and twin tiles (two wordings of one name) merge.
+        state.remapCategories(state.categories.mergeTwins())
+        ActivityIdentity.mergeDuplicates(&state.quickStarts, entries: state.entries)
+    }
 
     /// The schema stored data was written with (0: unreadable), read without decoding the rest.
     public static func storedSchema(_ data: Data) -> Int {

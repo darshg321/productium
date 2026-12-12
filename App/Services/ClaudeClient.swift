@@ -239,8 +239,57 @@ final class ClaudeClient {
         return res
     }
 
-    func send<T>(_ req: AIRequest, feature: AIFeature, read: (AIResponse) -> T?) async throws -> (value: T, response: AIResponse, tokens: TokenCount) {
-        let first = try await complete(req, feature: feature)
+    /// v2.0 §5.5: the same call as an event stream: `onReply` gets the reply's words as they arrive. Anything the
+    /// stream can't give (Hack Club AI, an error status, a cut stream) goes through `complete`, which knows the errors.
+    func stream(_ req: AIRequest, feature: AIFeature, onReply: @escaping @MainActor (String) -> Void) async throws -> AIResponse {
+        guard provider != .hackClub else { return try await complete(req, feature: feature) }
+        var streamed = req
+        streamed.stream = true
+        var call = AICall(request: req, feature: feature, at: Date(), attempt: 1)
+        let started = Date()
+        var r = try request("v1/messages")
+        if let ttl = req.cacheTTL { r.setValue(String(ttl), forHTTPHeaderField: "x-cache-ttl") }
+        r.httpBody = try JSONEncoder().encode(streamed)
+        r.httpMethod = "POST"
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        r.timeoutInterval = 120
+        guard let (bytes, resp) = try? await session.bytes(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            return try await complete(req, feature: feature)
+        }
+        var assembled = MessageStream()
+        do {
+            for try await line in bytes.lines {
+                guard assembled.feed(line) else { continue }
+                let text = assembled.reply
+                await onReply(text)
+            }
+        } catch {
+            return try await complete(req, feature: feature)
+        }
+        guard let data = assembled.response, let res = try? JSONDecoder().decode(AIResponse.self, from: data) else {
+            return try await complete(req, feature: feature)
+        }
+        let tokens = res.tokens, model = res.model ?? req.model
+        call.status = 200
+        call.response = String(data: data, encoding: .utf8) ?? ""
+        call.model = model
+        call.tokens = tokens
+        call.durationMs = Int(Date().timeIntervalSince(started) * 1000)
+        let logged = call
+        if let cb = onCall { await MainActor.run { cb(logged) } }
+        if let cb = onUsage { await MainActor.run { cb(feature, model, tokens, logged.id) } }
+        return res
+    }
+
+    func send<T>(_ req: AIRequest, feature: AIFeature, onReply: (@MainActor (String) -> Void)? = nil,
+                 read: (AIResponse) -> T?) async throws -> (value: T, response: AIResponse, tokens: TokenCount) {
+        let first: AIResponse
+        if let onReply {
+            first = try await stream(req, feature: feature, onReply: onReply)
+        } else {
+            first = try await complete(req, feature: feature)
+        }
         if let v = read(first) { return (v, first, first.tokens) }
         let second = try await complete(req.retry(after: first), feature: feature, attempt: 2)
         guard let v = read(second) else { throw AIError.unusable(second.text.isEmpty ? first.text : second.text) }

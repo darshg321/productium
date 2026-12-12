@@ -66,8 +66,6 @@ public struct Segment: Codable, Hashable, Sendable {
 }
 
 public struct DayInputs: Sendable {
-    /// Getting home, from location (`AppState.homeArrivals`), for Mixed Home Time.
-    public var homeArrivals: [Date] = []
     public var day: Date
     /// Your timetable and everything else timed (v1.2): the days' fixed time comes from here.
     public var entries: [Entry]
@@ -166,7 +164,7 @@ public enum TimelineBuilder {
             .sorted { $0.start < $1.start }
         // What the log says happened (resolved by rank, up to now); planned and assumed time shows ahead of that.
         let nowOrEnd = min(now ?? dayEnd, dayEnd)
-        let slices = TimeLog.past(.init(entries: d.entries, book: d.dayRules, homeArrivals: d.homeArrivals),
+        let slices = TimeLog.past(.init(entries: d.entries, book: d.dayRules),
                                   in: DateInterval(start: dayStart, end: dayEnd), now: nowOrEnd, calendar: cal)
         for o in occ where o.end > nowOrEnd { canvas.paint(max(o.start, nowOrEnd), o.end, o.category, o.title, observed: false) }
         for sl in slices { if let e = sl.entry, e.assumed { canvas.paint(sl.start, sl.end, d.categories.legacy(e.category), e.title, observed: false) } }

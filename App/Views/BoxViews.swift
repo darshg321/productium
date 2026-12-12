@@ -71,6 +71,30 @@ struct DumpBox: View {
                 }
             }
             .buttonStyle(.borderless)
+            if let echo = model.boxEcho {
+                VStack(alignment: .trailing, spacing: 6) {
+                    Text(echo)
+                        .font(.subheadline)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    Text(model.boxStream ?? "Thinking…")
+                        .font(.subheadline)
+                        .foregroundStyle(model.boxStream == nil ? .secondary : .primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            ForEach(model.taskLinks) { link in
+                HStack(spacing: 16) {
+                    Text(link.question).font(.subheadline).lineLimit(2)
+                    Spacer()
+                    Button("Yes") { withAnimation { model.answerTaskLink(link, yes: true) } }
+                    Button("No") { withAnimation { model.answerTaskLink(link, yes: false) } }.foregroundStyle(.secondary)
+                }
+                .font(.subheadline).buttonStyle(.borderless)
+            }
             if !model.state.conversation.isEmpty { ThreadView() }
         }
         .animation(.easeOut(duration: 0.2), value: model.state.conversation.turns.count)
@@ -116,12 +140,16 @@ struct DumpBox: View {
         let t = text, imgs = model.draftImages.map(\.ai)
         storeDraft(t)
         focused = false
+        // v2.0 §5.5: the message leaves the field at once (it is echoed while the reply streams); it comes back if it
+        // could neither be sent nor saved.
+        text = ""
         Task {
             let sent = await model.submit(t, images: imgs, source: .app)
             let queued = model.state.outbox.items.contains {
                 $0.text == t.trimmingCharacters(in: .whitespacesAndNewlines) && ($0.images ?? []) == imgs
             }
-            if (sent || queued) && text == t {
+            if !sent && !queued && text.isEmpty { text = t }
+            if (sent || queued) && (text == t || text.isEmpty) {
                 model.clearDraft()
                 text = ""
                 picks = []

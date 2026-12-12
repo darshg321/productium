@@ -10,8 +10,11 @@ public struct ExportBundle: Codable, Sendable {
         public var systemVersion: String?
         public var model: String?
         public var timeZone: String
+        /// The bundle id of the build that wrote it.
+        public var appId: String?
         public init(appVersion: String? = nil, appBuild: String? = nil, systemVersion: String? = nil, model: String? = nil,
-                    timeZone: String = TimeZone.current.identifier) {
+                    timeZone: String = TimeZone.current.identifier, appId: String? = nil) {
+            self.appId = appId
             self.appVersion = appVersion
             self.appBuild = appBuild
             self.systemVersion = systemVersion

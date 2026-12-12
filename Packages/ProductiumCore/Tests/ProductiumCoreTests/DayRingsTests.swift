@@ -8,7 +8,7 @@ final class DayRingsTests: XCTestCase {
 
     func rings(_ st: AppState, _ day: Date) -> DayRings {
         DayRings.make(day, asked: st.dayPlans[DayKeys.key(day, cal)] ?? [:], entries: st.entries, items: st.items, tree: st.categories,
-                      limit: DayRings.limit(goals: st.goals, taper: st.taper, tree: st.categories), now: now, calendar: cal)
+                      limit: DayRings.limit(goals: st.goals, tree: st.categories), now: now, calendar: cal)
     }
 
     func testHistoryDaysHaveThreeRings() {
@@ -45,15 +45,12 @@ final class DayRingsTests: XCTestCase {
         XCTAssertFalse(none.workClosed)
     }
 
-    func testTheLimitComesFromAGoalOrTheTaper() {
+    func testTheLimitComesFromAGoalElseAnHour() {
         let tree = CategoryTree()
-        var taper = ScreenTaper()
-        XCTAssertEqual(DayRings.limit(goals: [], taper: taper, tree: tree), 60)
-        taper.targetMinutes = 75
-        XCTAssertEqual(DayRings.limit(goals: [], taper: taper, tree: tree), 75)
+        XCTAssertEqual(DayRings.limit(goals: [], tree: tree), 60)
         let g = Goal(title: "Scrolling", measure: .category(CategoryTree.scrolling), period: .day, target: 45, direction: .atMost,
                      origin: .you, createdAt: now)
-        XCTAssertEqual(DayRings.limit(goals: [g], taper: taper, tree: tree), 45)
+        XCTAssertEqual(DayRings.limit(goals: [g], tree: tree), 45)
     }
 
     func testShortGapsDontCountAsUntracked() {
@@ -93,7 +90,7 @@ final class DayRingsTests: XCTestCase {
         XCTAssertEqual(rest.deadlines, 15)
         s.entries = [
             Entry(title: "Film reel", start: Fx.mon(14), end: Fx.mon(15), category: CategoryTree.work, source: .you, createdAt: now),
-            Entry(title: "Social media", start: Fx.mon(15), end: Fx.mon(15, 20), category: CategoryTree.other, source: .you, createdAt: now),
+            Entry(title: "Social media", start: Fx.mon(15), end: Fx.mon(15, 20), category: CategoryTree.unlabelled, source: .you, createdAt: now),
             Entry(title: "Scrolling", start: Fx.mon(15, 10), end: Fx.mon(15, 30), category: CategoryTree.scrolling, source: .sensor, createdAt: now),
         ]
         let score = DayScore.make(now, state: s, now: now, calendar: cal)
@@ -105,6 +102,5 @@ final class DayRingsTests: XCTestCase {
         XCTAssertEqual(rings.workGoal, score.askedMinutes)
         XCTAssertEqual(rings.limitMinutes, score.scrollingMinutes)
         XCTAssertEqual(rings.limitGoal, score.limitGoal)
-        XCTAssertEqual(BoardDay(day: DayKeys.key(now, cal), score).work, score.workMinutes)
     }
 }

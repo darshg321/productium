@@ -16,11 +16,11 @@ public struct Pattern: Codable, Hashable, Identifiable, Sendable {
 
 public enum PatternFinder {
     public static func find(entries: [Entry], tree: CategoryTree, now: Date, book: DayRuleBook = DayRuleBook(),
-                            homeArrivals: [Date] = [], calendar cal: Calendar, days: Int = 28) -> [Pattern] {
+                            calendar cal: Calendar, days: Int = 28) -> [Pattern] {
         let today = cal.startOfDay(for: now)
         let dayList = (1...days).compactMap { cal.date(byAdding: .day, value: -$0, to: today) }.reversed()
         var slicesByDay: [Date: [LogSlice]] = [:]
-        let log = TimeLog.Input(entries: entries, book: book, homeArrivals: homeArrivals)
+        let log = TimeLog.Input(entries: entries, book: book)
         for d in dayList { slicesByDay[d] = TimeLog.past(log, in: Days.dayInterval(d, cal), now: now, calendar: cal) }
         var out: [Pattern] = []
         out += followThrough(entries: entries, now: now, from: dayList.first ?? today, calendar: cal)

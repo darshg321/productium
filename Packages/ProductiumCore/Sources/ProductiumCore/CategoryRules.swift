@@ -97,9 +97,13 @@ public struct CategoryRules: Codable, Hashable, Sendable {
     public func category(for title: String, task: WorkItem? = nil, tree: CategoryTree,
                          scrollingApps: [String: Bool] = [:]) -> CategoryID {
         let k = Self.key(title)
-        let rule = learned[k].flatMap { tree.node($0.category) != nil ? $0 : nil }
+        // v2.0: a rule learned for "get ready" files "getting ready" too.
+        let identity = ActivityIdentity.key(title)
+        let known = learned[k] ?? learned.filter { ActivityIdentity.key($0.key) == identity }.sorted { $0.key < $1.key }
+            .max { ($0.value.byYou ? 1 : 0) < ($1.value.byYou ? 1 : 0) }?.value
+        let rule = known.flatMap { tree.node($0.category) != nil ? $0 : nil }
         if let r = rule, r.byYou { return r.category }
-        if let t = task { return t.category ?? studyCategory(for: t, tree: tree) }
+        if let t = task { return tree.taskCategory(t) }
         if let r = rule { return r.category }
         // A node named exactly that ("Shower", "Volleyball", "Math" under School is a class, so not for free time).
         if let n = tree.nodes.filter({ $0.name.lowercased() == k && !tree.isUnder($0.id, CategoryTree.school) })
@@ -114,14 +118,9 @@ public struct CategoryRules: Codable, Hashable, Sendable {
         // A leaf whose name appears in the title ("volleyball practice" → Extracurricular › Volleyball).
         if let n = tree.nodes.filter({ tree.depth($0.id) >= 2 && !tree.isUnder($0.id, CategoryTree.school)
             && padded.contains(" \(Self.key($0.name)) ") }).max(by: { $0.name.count < $1.name.count }) { return n.id }
-        return CategoryTree.other
+        return CategoryTree.unlabelled
     }
 
-    /// A task's time, filed under Work › Studying › its subject when there is one (created as needed by the caller).
-    public func studyCategory(for t: WorkItem, tree: CategoryTree) -> CategoryID {
-        if let s = t.subject, let n = tree.find(s, under: CategoryTree.studying) { return n.id }
-        return CategoryTree.studying
-    }
 
     /// Topics cut across the tree: a class's name, the task's subject and topics, and title words that name a class.
     public static func topics(for title: String, category: CategoryID, task: WorkItem? = nil, tree: CategoryTree) -> [String] {

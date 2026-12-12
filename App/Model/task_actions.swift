@@ -30,12 +30,7 @@ extension AppModel {
                 toast = receipt.lines.last
                 return
             }
-            let stepsLeft = item.parentId.map { p in state.items.filter { $0.parentId == p && $0.isOpen }.count } ?? 0
-            let today = cal.startOfDay(for: Date())
-            let daysEarly = max(0, cal.dateComponents([.day], from: today, to: cal.startOfDay(for: item.due)).day ?? 0)
-            celebrate(.itemDone(title: item.title, isStep: item.parentId != nil, stepsLeft: stepsLeft, daysEarly: daysEarly))
             toast = StepProgress.make(items: state.items, history: state.taskHistory, now: Date(), calendar: cal).receipt(title: item.title)
-            for (group, pick) in groupPicks where !pick.done && groupPickItem(pick)?.id == id { Task { await markGroupPickDone(group) } }
         } else {
             log(.log, "task_cleared", ["title": item.title, "why": why ?? ""])
             toast = "Cleared. It's counted, so Productium learns from it."
@@ -89,10 +84,9 @@ extension AppModel {
         return true
     }
 
+    /// v2.0 §5.4 #7: one splitter, at intake, for anything 90 minutes or more or with a source document.
     func followUp(new item: WorkItem) {
-        if [.application, .essay, .project].contains(item.kind), item.due.timeIntervalSinceNow > 10 * 86400, item.parentId == nil {
-            Task { await decompose(item.id) }
-        }
+        if TaskSplit.isNeeded(item, items: state.items) { Task { await decompose(item.id) } }
     }
 
     /// The task sheet's edits. Done, cleared and reopened go through the box, so the track record follows.
@@ -142,25 +136,21 @@ extension AppModel {
 
     func decompose(_ id: UUID) async {
         guard let item = state.items.first(where: { $0.id == id }), aiAllowed(.breakdown),
-              !state.items.contains(where: { $0.parentId == id }) else { return }
+              TaskSplit.isNeeded(item, items: state.items) else { return }
         busy.insert(.decompose)
         defer { busy.remove(.decompose) }
-        guard let d = try? await ClaudeClient.shared.structured(
-            feature: .breakdown, system: Prompts.decomposition(),
-            user: Prompts.decompositionRequest(item: item, now: Date(), timeZone: cal.timeZone, aboutMe: aboutMe),
-            schema: Schemas.decomposition, as: Decomposition.self, maxTokens: 700,
-            accept: { !$0.steps.isEmpty }) else { return }
-        var added = 0
-        for s in d.steps {
-            let p = ParsedItem(title: "\(item.title): \(s.title)", kind: s.kind, subject: item.subject, due: s.due,
-                               estimateMinutes: s.estimateMinutes, importance: item.importance, difficulty: item.difficulty, topics: nil)
-            if var child = AIMapper.item(p, timeZone: cal.timeZone, parentId: item.id) {
-                child.due = min(child.due, item.due)
-                state.items.append(child)
-                added += 1
-            }
+        let user = TaskSplit.request(item, history: state.taskHistory, focusMinutes: Int(state.learned.focusMinutes.rounded()),
+                                     aboutMe: aboutMe, now: Date(), calendar: cal)
+        do {
+            let reply = try await ClaudeClient.shared.structured(feature: .breakdown, system: TaskSplit.system, user: user,
+                                                                 schema: TaskSplit.schema, as: TaskSplit.Reply.self, maxTokens: 1500,
+                                                                 accept: { $0.steps.count >= 2 })
+            let added = TaskSplit.apply(reply, to: id, items: &state.items, now: Date())
+            guard added > 0 else { return }
+            commit(.replan, log: LogLine(.ai, "task_split", ["task": Ref.task(id), "steps": "\(added)"]),
+                   toast: "Split “\(item.title)” into \(added) steps.")
+        } catch {
+            log(.ai, "split_failed", level: .warn, ["task": Ref.task(id), "error": error.localizedDescription])
         }
-        guard added > 0 else { return }
-        commit(.replan, toast: "Broke “\(item.title)” into \(added) steps.")
     }
 }

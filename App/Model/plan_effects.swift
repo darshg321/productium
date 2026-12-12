@@ -43,11 +43,7 @@ extension AppModel {
             // to notify, and no repeating running-entry notification (the Live Activity and Today show it).
             var promptInput = TrackPromptInput(now: now, calendar: cal, entries: state.entries, plan: plan,
                                                book: state.dayRules, log: state.prompts, buttons: buttons)
-            promptInput.homeArrivals = state.homeArrivals(in: Days.dayInterval(now, cal))
             let prompts = TrackPrompts.plan(promptInput)
-            state.prompts.scheduled = prompts.map {
-                PromptLog.Asked(at: $0.at, stretchStart: $0.window?.start ?? $0.at, past: $0.id == "track.past")
-            }
             planned += prompts
             if let q = TrackPrompts.sleepQuestion(entries: state.entries, now: now, log: state.prompts, book: state.dayRules, calendar: cal) {
                 planned.append(q)
@@ -55,8 +51,15 @@ extension AppModel {
             planned += questionNudges(now: now)
             let filtered = NudgeFilter.apply(planned, prompts: state.prefs.prompts, paused: state.paused, plan: plan, running: running,
                                              tree: state.categories, alarmsAllowed: state.integrations.alarms,
-                                             liveActivity: RunningActivity.showing, liveUntil: RunningActivity.showingUntil, calendar: cal)
+                                             liveActivity: RunningActivity.showing, liveUntil: RunningActivity.showingUntil,
+                                             delivered: (now, state.prompts.delivered(on: now, now: now, calendar: cal)), calendar: cal)
             planned = filtered.kept
+            // Only prompts that are really sent count as asked (and against the back-off).
+            let sentIds = Set(planned.map(\.id))
+            state.prompts.scheduled = prompts.filter { sentIds.contains($0.id) }.map {
+                PromptLog.Asked(at: $0.at, stretchStart: $0.window?.start ?? $0.at, past: $0.id == "track.past")
+            }
+            state.prompts.noteSent(planned, now: now)
             let dropped = filtered.dropped
             promptAlarms = filtered.alarms
             let quiet = NudgePlanner.isWorking(running, tree: state.categories)
@@ -106,11 +109,14 @@ extension AppModel {
                                policy: state.policy, dayRules: state.dayRules, prompts: state.prefs.prompts,
                                alarmsAllowed: state.integrations.alarms, liveActivity: RunningActivity.showing, tree: state.categories)
         input.entries = state.entries
+        input.freeNowAt = state.prompts.freeNowAt
+        input.liveUntil = RunningActivity.showingUntil
+        input.dismissed = state.dismissed
         // v1.8: Sunday's review uses the same work total as Review, over the 7 finished days before today.
         if NudgePlanner.weeklyReviewAt(now: now, calendar: cal) != nil {
             let today = cal.startOfDay(for: now)
             input.weekWorkMinutes = (1...7).compactMap { cal.date(byAdding: .day, value: -$0, to: today) }
-                .reduce(0) { $0 + dayScore($1).workMinutes }
+                .reduce(0) { $0 + (state.ledger.days[DayKeys.key($1, cal)]?.work ?? 0) }
         }
         return input
     }

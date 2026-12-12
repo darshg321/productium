@@ -205,16 +205,22 @@ private struct GroupMemberCard: View {
     var groupId: String = ""
     @State private var showingSchedule = false
     @State private var picking = false
+    @State private var nudging = false
+    @State private var nudge = ""
 
     var body: some View {
         TitledCard(isYou ? "\(member.name) (you)" : member.name) {
             if let activity = member.activity, !live || time(activity.dayEnd) > Date() {
+                // v2.0 §5.10: budget progress, level and whether they closed the day.
+                let p = activity.progress
                 HStack(spacing: 12) {
-                    ActivityRings(rings: activity.rings, lineWidth: 6).frame(width: 56, height: 56)
+                    RingArc(progress: p.share == 0 ? 0 : min(1, Double(p.done) / Double(p.share)), color: RingStyle.work, lineWidth: 6)
+                        .frame(width: 56, height: 56)
                     VStack(spacing: 3) {
-                        stat("Work", minutesLabel(activity.rings.workMinutes), RingStyle.work)
-                        stat("Tracked", activity.rings.trackedLabel, RingStyle.tracked)
-                        stat("Scrolling", minutesLabel(activity.rings.limitMinutes), RingStyle.limit(activity.rings.limit))
+                        stat("Budget", p.budgetLine, RingStyle.work)
+                        stat("Level", p.levelLine, .primary)
+                        stat("Closed", p.closedToday(Date(), calendar: model.cal) ? "Today" : "\(p.streak) in a row", .primary)
+                        if !isYou { stat("Both Closed", "\(model.sharedStreak(with: member)) in a row", .green) }
                     }
                 }
                 if live, let current = activity.current {
@@ -227,7 +233,7 @@ private struct GroupMemberCard: View {
                     Text("Updated \(time(updated).formatted(.relative(presentation: .named)))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if !activity.schedule.isEmpty || !(activity.planned ?? []).isEmpty {
+                if !activity.schedule.isEmpty || !activity.planned.isEmpty {
                     Button { showingSchedule = true } label: {
                         Label(live ? "View Today’s Schedule" : "View Schedule", systemImage: "calendar")
                     }
@@ -246,7 +252,23 @@ private struct GroupMemberCard: View {
                 } else if !isYou {
                     Button("Pick Their Task for Today", systemImage: "flag") { picking = true }
                 }
+                if !isYou {
+                    Button("Nudge", systemImage: "hand.wave") { nudging = true }
+                    Toggle("Mute Their Nudges", isOn: Binding(get: { model.isMuted(member.id) }, set: { model.setMuted(member.id, $0) }))
+                        .font(.subheadline)
+                }
             }
+        }
+        .alert("Nudge \(member.name)", isPresented: $nudging) {
+            TextField("A line for them", text: $nudge)
+            Button("Send") {
+                let line = nudge
+                nudge = ""
+                Task { _ = await model.sendNudge(line, to: member.id, in: groupId) }
+            }
+            Button("Cancel", role: .cancel) { nudge = "" }
+        } message: {
+            Text("They get a notification with your name and this line. \(GroupNudges.perDay) a day.")
         }
         .sheet(isPresented: $picking) {
             GroupPickSheet(name: member.name, options: Array(Set((member.activity?.planned ?? []).map(\.title))).sorted()) { title in
@@ -311,7 +333,7 @@ private struct GroupDayGrid: View {
     var body: some View {
         let now = Int(Date().timeIntervalSince1970)
         let posted = activity.updatedAt ?? min(now, activity.dayEnd)
-        let planned = activity.planned ?? activity.schedule.filter { $0.start >= posted }
+        let planned = activity.planned
         let plannedKeys = Set(planned.map { "\($0.title)|\($0.start)|\($0.end ?? 0)" })
         var happened = activity.schedule.filter { ($0.end ?? posted) <= posted
             && !plannedKeys.contains("\($0.title)|\($0.start)|\($0.end ?? 0)") }
@@ -450,7 +472,7 @@ private struct GroupPickSheet: View {
                     TextField("A task", text: $title)
                     Button("Pick") { submit(title) }.disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                 } footer: {
-                    Text("It's binding for the group quest: \(name) sees it on Today, with whether it fits their day.")
+                    Text("It becomes a real item at the top of \(name)'s queue today, worth a small bonus when it's done.")
                 }
             }
             .disabled(working)

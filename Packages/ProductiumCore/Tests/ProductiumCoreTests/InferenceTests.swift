@@ -42,7 +42,7 @@ final class InferenceTests: XCTestCase {
         var s = BoxState(entries: input.entries)
         let r = BoxApplier.apply(InferenceAnswers.ops(for: "No school today", c!, calendar: cal), to: &s, now: Fx.mon(11, 20), calendar: cal)
         XCTAssertTrue(r.problems.isEmpty, "\(r.problems)")
-        let today = TimeLog.past(.init(entries: s.entries, book: s.dayRules, homeArrivals: []), in: Days.dayInterval(Fx.mon(12), cal),
+        let today = TimeLog.past(.init(entries: s.entries, book: s.dayRules), in: Days.dayInterval(Fx.mon(12), cal),
                                  now: Fx.mon(23), calendar: cal)
         XCTAssertFalse(today.contains { $0.category == CategoryTree.school })
         let essay = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(23, plusDays: 1), estimateMinutes: 120)
@@ -66,8 +66,15 @@ final class InferenceTests: XCTestCase {
         let steps = [StepBucket(start: Fx.mon(7, 55), end: Fx.mon(8, 18), steps: 2400)]
         let arrive = PlaceVisit(latitude: schoolLoc.0, longitude: schoolLoc.1, arrival: Fx.mon(8, 20), departure: nil)
         let w = InferenceEngine.run(x(Fx.mon(9), visits: [arrive], motion: [walk], steps: steps)).first { $0.kind == .walk }
-        XCTAssertEqual(w?.proposal.first?.fields.title, "Walk to school")
-        XCTAssertEqual(w?.proposal.first?.fields.category, "Travel › Walk to school")
+        XCTAssertEqual(w?.proposal.first?.fields.title, "Commute")
+        XCTAssertEqual(w?.proposal.first?.fields.category, "Travel")
+        XCTAssertEqual(w?.proposal.first?.fields.note, "To school")
+        let left = PlaceVisit(latitude: schoolLoc.0, longitude: schoolLoc.1, arrival: Fx.mon(8, 20), departure: Fx.mon(15, 2))
+        let back = MotionSpan(start: Fx.mon(15, 5), end: Fx.mon(15, 27), kind: .walking, confidence: 2)
+        let h = InferenceEngine.run(x(Fx.mon(16), visits: [left], motion: [back],
+                                      steps: [StepBucket(start: Fx.mon(15, 5), end: Fx.mon(15, 27), steps: 2300)])).first { $0.kind == .walk }
+        XCTAssertEqual(h?.proposal.first?.fields.title, "Commute", "the walk home is the same activity, not exercise")
+        XCTAssertEqual(h?.proposal.first?.fields.note, "From school")
         XCTAssertEqual(w?.band, .auto, "104 steps a minute: sure enough to log by itself")
         // A slow, stepless walk is only a question.
         let slow = InferenceEngine.run(x(Fx.mon(19), motion: [MotionSpan(start: Fx.mon(18), end: Fx.mon(18, 12), kind: .walking, confidence: 1)],

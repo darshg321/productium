@@ -24,9 +24,8 @@ struct TasksView: View {
                             Section { PastDueCard(now: now) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                         }
                         Section {
-                            NavigationLink { SkillsProgressView().navigationTitle("Goals and Progress") } label: {
-                                let p = model.stepProgress
-                                LabeledContent("Goals and Progress", value: "\(p.thisWeek) done this week")
+                            NavigationLink { SkillsProgressView().navigationTitle("Goals") } label: {
+                                LabeledContent("Goals", value: "Level \(model.overallLevel.level) · \(Levels.hours(model.overallLevel.minutes))")
                             }
                         }
                         if let board = model.whiteboardBoard, board == WhiteboardClient()?.board {

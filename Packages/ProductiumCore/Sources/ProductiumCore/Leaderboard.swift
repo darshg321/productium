@@ -1,60 +1,16 @@
 import Foundation
 
-// Leaderboard: friends compare day scores through the Productium server (`server/`, v1.6.1; a Cloudflare Worker before). Only each day's score
-// parts and a display name leave the phone, never entries, tasks or places. A group is a random id; whoever has the
-// invite link is in it. Each member writes only their own row (a random key, set on the first write).
+// The group: friends see each other's day through the Productium server (`server/`). Only the day's blocks, budget
+// progress, level and closed days leave the phone, with a display name; never tasks' details or places. A group is a
+// random id; whoever has the invite link is in it. Each member writes only their own row (a random key, set on the
+// first write). v2.0 §5.10: the day-score board is gone.
 
-/// One day as the board sees it.
-public struct BoardDay: Codable, Hashable, Sendable {
-    /// "yyyy-MM-dd"
-    public var d: String
-    public var score: Int
-    /// Share of waking time tracked, 0–100.
-    public var tracked: Int
-    /// Focus-weighted productive minutes.
-    public var work: Int
-    public var met: Int
-    public var missed: Int
-    /// Minutes scrolling.
-    public var scroll: Int
-
-    public init(d: String, score: Int, tracked: Int, work: Int, met: Int, missed: Int, scroll: Int) {
-        self.d = d; self.score = score; self.tracked = tracked; self.work = work; self.met = met; self.missed = missed; self.scroll = scroll
-    }
-
-    public init(day: String, _ s: DayScore) {
-        self.init(d: day, score: s.score,
-                  tracked: s.wakingMinutes == 0 ? 0 : Int((100 * Double(s.wakingMinutes - s.untrackedMinutes) / Double(s.wakingMinutes)).rounded()),
-                  work: s.workMinutes, met: s.deadlinesMet, missed: s.deadlinesDue - s.deadlinesMet, scroll: s.scrollingMinutes)
-    }
-}
-
-/// What a phone sends: its last days and its own usual score (so "vs usual" is fair across different timetables).
+/// Your row: the name the group sees.
 public struct BoardPost: Codable, Hashable, Sendable {
     public var name: String
-    public var usual: Int?
-    public var days: [BoardDay]
-    public init(name: String, usual: Int?, days: [BoardDay]) { self.name = name; self.usual = usual; self.days = days }
+    public init(name: String) { self.name = String(name.prefix(40)) }
 }
 
-public struct BoardMember: Codable, Hashable, Identifiable, Sendable {
-    public var id: String
-    public var name: String
-    public var usual: Int?
-    public var days: [BoardDay]
-    /// When they last posted (ms since 1970, the server's clock).
-    public var at: Double?
-    public init(id: String, name: String, usual: Int?, days: [BoardDay], at: Double? = nil) {
-        self.id = id; self.name = name; self.usual = usual; self.days = days; self.at = at
-    }
-}
-
-public struct Board: Codable, Hashable, Sendable {
-    public var members: [BoardMember]
-    public init(members: [BoardMember]) { self.members = members }
-}
-
-/// A group you're in, with your own member id and write key for it.
 public struct BoardGroup: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var name: String
@@ -72,26 +28,25 @@ public struct LeaderboardState: Codable, Hashable, Sendable {
     /// The name friends see.
     public var displayName = ""
     public var groups: [BoardGroup] = []
-    /// The last board fetched per group (shown offline).
-    public var boards: [String: Board] = [:]
-    /// What was last sent per group, so an unchanged day isn't sent again.
-    public var lastPost: [String: BoardPost] = [:]
-    public var lastPostAt: [String: Date] = [:]
+    /// v2.0 §5.10: members whose nudges you muted.
+    @SortedSet public var muted: Set<String> = []
+    /// The newest nudge already shown, per group (the server's `at`).
+    public var nudgesSeen: [String: Double] = [:]
+    /// Picks made for you, kept as real items (`GroupPicks`).
+    public var picks: [GroupTask] = []
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        displayName = c.lenient(.displayName, "")
+        groups = c.lenient(.groups, [])
+        muted = c.lenient(.muted, [])
+        nudgesSeen = c.lenient(.nudgesSeen, [:])
+        picks = c.lenient(.picks, [])
+    }
 }
 
 public enum Leaderboard {
-    /// Your own row is always your current numbers (the server's list can lag a write, and a post
-    /// can fail offline).
-    public static func withYou(_ board: Board, you: String, post: BoardPost?) -> Board {
-        guard let post else { return board }
-        var b = board
-        let at = b.members.first { $0.id == you }?.at
-        b.members.removeAll { $0.id == you }
-        b.members.append(BoardMember(id: you, name: post.name, usual: post.usual, days: post.days, at: at))
-        return b
-    }
-
     // MARK: Ids, keys and invites
 
     /// 128 random bits, URL-safe (the server accepts [A-Za-z0-9_-]{8,64}).
@@ -121,21 +76,5 @@ public enum Leaderboard {
               let group = c.queryItems?.first(where: { $0.name == "g" })?.value, isValidId(group) else { return nil }
         let name = c.queryItems?.first(where: { $0.name == "n" })?.value ?? "Friends"
         return (ProductiumServer.current(server), group, String(name.prefix(40)))
-    }
-
-    // MARK: What to send
-
-    /// Your last `days` days and your usual (the median score of the 4 weeks before them, when there are 7+ such days).
-    public static func post(name: String, today: Date, days: Int = 7, calendar cal: Calendar, score: (Date) -> DayScore?) -> BoardPost {
-        let start = cal.startOfDay(for: today)
-        let recent: [BoardDay] = (0..<days).reversed().compactMap { i in
-            guard let d = cal.date(byAdding: .day, value: -i, to: start), let s = score(d), s.wakingMinutes > 0 else { return nil }
-            return BoardDay(day: DayKeys.key(d, cal), s)
-        }
-        let before = (days..<(days + 28)).compactMap { i -> Int? in
-            guard let d = cal.date(byAdding: .day, value: -i, to: start), let s = score(d), s.wakingMinutes > 0 else { return nil }
-            return s.score
-        }
-        return BoardPost(name: String(name.prefix(40)), usual: before.count >= 7 ? before.median : nil, days: recent)
     }
 }

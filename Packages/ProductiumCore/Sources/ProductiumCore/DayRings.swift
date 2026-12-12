@@ -45,8 +45,8 @@ public struct DayRings: Codable, Hashable, Sendable {
 
     public static let defaultLimit = 60
 
-    /// The limit: a daily at-most goal on unproductive time or scrolling, else this week's taper limit, else an hour.
-    public static func limit(goals: [Goal], taper: ScreenTaper, tree: CategoryTree) -> Int {
+    /// The limit: a daily at-most goal on unproductive time or scrolling, else an hour.
+    public static func limit(goals: [Goal], tree: CategoryTree) -> Int {
         let g = goals.first { g in
             guard g.active, g.period == .day, g.direction == .atMost else { return false }
             switch g.measure {
@@ -55,14 +55,14 @@ public struct DayRings: Codable, Hashable, Sendable {
             default: return false
             }
         }
-        return g?.target ?? taper.targetMinutes ?? defaultLimit
+        return g?.target ?? defaultLimit
     }
 
     public static func make(_ day: Date, asked: [UUID: Int], entries: [Entry], items: [WorkItem], tree: CategoryTree, limit: Int,
-                            now: Date, book: DayRuleBook = DayRuleBook(), homeArrivals: [Date] = [], workTarget: Int = 60,
+                            now: Date, book: DayRuleBook = DayRuleBook(), workTarget: Int = 60,
                             calendar cal: Calendar) -> DayRings {
         let day = DayAccountFacts(day, asked: asked, entries: entries, items: items, tree: tree, now: now, book: book,
-                                  homeArrivals: homeArrivals, calendar: cal)
+                                  calendar: cal)
         let asked = day.account.asked
         return DayRings(workMinutes: day.workMinutes, workGoal: asked > 0 ? asked : max(1, workTarget), wakingMinutes: day.wakingMinutes,
                         trackedMinutes: max(0, day.wakingMinutes - day.untrackedMinutes), gaps: Goals.gaps(day.slices).count,
@@ -71,8 +71,7 @@ public struct DayRings: Codable, Hashable, Sendable {
 
     public static func make(_ day: Date, state: AppState, now: Date, calendar cal: Calendar) -> DayRings {
         make(day, asked: Accountability.asked(on: day, state: state, calendar: cal), entries: state.entries,
-             items: state.items, tree: state.categories, limit: limit(goals: state.goals, taper: state.taper, tree: state.categories),
-             now: now, book: state.dayRules, homeArrivals: state.homeArrivals(in: Days.dayInterval(day, cal)),
-             workTarget: state.prefs.dailyWorkTarget ?? 60, calendar: cal)
+             items: state.items, tree: state.categories, limit: limit(goals: state.goals, tree: state.categories),
+             now: now, book: state.dayRules, workTarget: state.prefs.dailyWorkTarget ?? 60, calendar: cal)
     }
 }

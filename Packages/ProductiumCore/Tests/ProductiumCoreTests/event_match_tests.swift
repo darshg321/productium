@@ -32,7 +32,7 @@ final class EventMatchTests: XCTestCase {
         XCTAssertEqual(entries.first { $0.title == "Dentist" }?.marks[DayKeys.key(dentist.start, cal)], .skipped)
         // Outside the window: left alone.
         let old = FixedEvent(id: "g0", title: "Old", start: Fx.mon(9, plusDays: -3), end: Fx.mon(10, plusDays: -3))
-        entries.append(Entry(id: Entry.calendarId(old.id), title: old.title, start: old.start, end: old.end, category: CategoryTree.other, source: .calendar))
+        entries.append(Entry(id: Entry.calendarId(old.id), title: old.title, start: old.start, end: old.end, category: CategoryTree.unlabelled, source: .calendar))
         CalendarEntries.merge([dentist], into: &entries, window: window, now: Fx.mon(8), calendar: cal)
         XCTAssertTrue(entries.contains { $0.title == "Old" })
     }

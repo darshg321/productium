@@ -25,7 +25,9 @@ final class AppModel {
     @ObservationIgnored var refreshingLeaderboards = false
     var leavingGroup: String?
     /// v1.8: today's task a group member picked for you, and each group's shared quest (by group id).
-    var groupPicks: [String: GroupPick] = [:]
+    /// Each group's last fetched live day, and when your name was last sent to it.
+    var groupBoards: [String: GroupActivityBoard] = [:]
+    @ObservationIgnored var groupPostedAt: [String: (post: BoardPost, at: Date)] = [:]
     var groupQuests: [String: GroupQuest] = [:]
     /// v1.8: tasks you said Not Now to on Today (cleared at midnight), and today's last material plan change.
     var skippedNext: (day: Date, ids: Set<UUID>) = (.distantPast, [])
@@ -65,6 +67,11 @@ final class AppModel {
     /// v1.8: where the last Box message is: saved, being read, waiting on a choice, done or failed.
     enum BoxPhase: Equatable { case saved, working, needsChoice, done(String), failed(String) }
     var boxPhase: BoxPhase?
+    /// v2.0 §5.5: the message just sent, shown at once, and the reply's words as they arrive.
+    /// v2.0: Close the Day is open (the evening card, or its notification).
+    var showCloseDay = false
+    var boxEcho: String?
+    var boxStream: String?
     @ObservationIgnored var providerMs: Int?
     /// Claude working in the background ("Sorting categories"), shown on Today and the Live Activity.
     var aiWorking: String? {
@@ -113,12 +120,14 @@ final class AppModel {
     @ObservationIgnored var draftImageCache: [String: (UIImage, AIImage)] = [:]
 
     /// The celebration being shown now (cleared by `RootView` after a few seconds).
-    var rewardMoment: RewardMoment?
-    var pendingReward: RewardMoment?
+    var rewardMoment: LevelMoment?
+    var pendingReward: LevelMoment?
 
     // MARK: The box (O6)
 
     var undoTurnId: UUID?
+    /// v2.0 §5.3: entries the last turn made that look like an open task ("Count toward …?").
+    var taskLinks: [TaskLinkSuggestion] = []
     @ObservationIgnored var undoReceipt: BoxReceipt?
     @ObservationIgnored var undoSide: SideSnapshot?
 

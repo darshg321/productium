@@ -62,9 +62,11 @@ public enum Sessions {
         return before - entries.count
     }
 
-    /// Study blocks that ended in the last 36 hours and weren't worked on.
+    /// Sessions you pinned to a time that ended in the last 36 hours and weren't worked on. v2.0 §5.4 #6: the
+    /// queue's forecast isn't a session to miss; what a day asked is judged in minutes (`Accountability`).
     public static func pending(plan: Plan, entries: [Entry], now: Date) -> [PlannedBlock] {
-        plan.blocks.filter { $0.isStudy && $0.end <= now && $0.end > now.addingTimeInterval(-36 * 3600) && !isWorked($0, entries: entries, now: now) }
+        plan.blocks.filter { $0.isStudy && ($0.sourceId?.hasPrefix("entry:") ?? false) && $0.end <= now
+            && $0.end > now.addingTimeInterval(-36 * 3600) && !isWorked($0, entries: entries, now: now) }
     }
 
     /// Blocks in the last two days that have time tracked on them (so no "how did it go?" nudge for them).

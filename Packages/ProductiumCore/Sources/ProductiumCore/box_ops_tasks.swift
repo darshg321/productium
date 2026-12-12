@@ -10,6 +10,7 @@ extension BoxApplier.Ctx {
                             due: due, estimateMinutes: f.minutes, importance: f.importance ?? 3,
                             difficulty: f.difficulty ?? 2, topics: f.topics ?? [], notes: f.note, source: .ai, createdAt: now)
         item.category = f.category.map { s.categories.purposeNode(for: category($0, fallback: CategoryTree.studying, &s), item: item) }
+            ?? s.categories.fileTask(item)
         item.maxMinutesPerDay = f.maxMinutesPerDay
         item.sessionMinutes = f.sessionMinutes.flatMap { $0 > 0 ? max(Planner.minChunk, $0) : nil }
         item.firstStep = f.firstStep

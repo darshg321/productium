@@ -77,7 +77,7 @@ final class TaxonomyTests: XCTestCase {
         XCTAssertTrue(TaxonomyPass.due(tree: tree, entries: es, log: log, now: Fx.mon(20)), "v1.7.6: one new title in a thin leaf")
         log.lastRun = Fx.mon(18)
         for i in 0..<3 {
-            es.append(Entry(title: "Thing \(i)", start: Fx.mon(18, 30), end: Fx.mon(18, 40), category: CategoryTree.other,
+            es.append(Entry(title: "Thing \(i)", start: Fx.mon(18, 30), end: Fx.mon(18, 40), category: CategoryTree.unlabelled,
                             source: .you, createdAt: Fx.mon(18, 40)))
         }
         XCTAssertFalse(TaxonomyPass.due(tree: tree, entries: es, log: log, now: Fx.mon(20)), "at most every 4 hours")
@@ -95,14 +95,14 @@ final class TaxonomyTests: XCTestCase {
 
     func testFileMovesOtherTitlesAndLearns() {
         var (tree, es, rules) = fixture()
-        es.append(Entry(title: "Data review", start: Fx.mon(15), end: Fx.mon(16), category: CategoryTree.other, source: .you))
+        es.append(Entry(title: "Data review", start: Fx.mon(15), end: Fx.mon(16), category: CategoryTree.unlabelled, source: .you))
         let (run, refused) = TaxonomyPass.apply([TaxonomyOp(op: "file", into: CategoryTree.studying, name: "data review", reason: "study")],
                                                 tree: &tree, entries: &es, rules: &rules, now: Fx.mon(20))
         XCTAssertTrue(refused.isEmpty, refused.description)
         XCTAssertEqual(es.last?.category, CategoryTree.studying)
         XCTAssertEqual(rules.category(for: "Data review", tree: tree), CategoryTree.studying)
         TaxonomyPass.revert(run!, tree: &tree, entries: &es, rules: &rules)
-        XCTAssertEqual(es.last?.category, CategoryTree.other)
+        XCTAssertEqual(es.last?.category, CategoryTree.unlabelled)
     }
 
     func testOnlyTheNewestRunRevertsAndKeepsWhatWasMadeSince() {

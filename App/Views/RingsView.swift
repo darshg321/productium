@@ -1,36 +1,13 @@
 import SwiftUI
 import ProductiumCore
 
-// Three rings drawn like Activity's: Work (red), Tracked (green), Limit (cyan; orange then red as it fills,
-// since it's good when it's not closed). Thick, nearly touching, each arc shaded along its length with a darker
-// second lap past 100%. Each ring has its word and number beside it (never colour alone).
+// v2.0: one ring, today's budget (the Tracked ring is gone). An arc drawn like Activity's: shaded along its length,
+// with a darker second lap past 100%. It always has its words and number beside it (never colour alone).
 
 enum RingStyle {
     static let work = Color(red: 0.98, green: 0.07, blue: 0.31)
     static let tracked = Color(red: 0.45, green: 0.85, blue: 0.0)
     static func limit(_ p: Double) -> Color { p >= 1 ? .red : p >= 0.8 ? .orange : Color(red: 0.0, green: 0.78, blue: 0.9) }
-}
-
-struct ActivityRings: View {
-    let rings: DayRings
-    var lineWidth: CGFloat = 16
-
-    var body: some View {
-        GeometryReader { g in
-            let w = min(g.size.width, g.size.height)
-            let step = lineWidth + max(1.5, lineWidth * 0.08)
-            ZStack {
-                RingArc(progress: rings.work, color: RingStyle.work, lineWidth: lineWidth).frame(width: w, height: w)
-                RingArc(progress: rings.tracked, color: RingStyle.tracked, lineWidth: lineWidth).frame(width: w - 2 * step, height: w - 2 * step)
-                RingArc(progress: rings.limit, color: RingStyle.limit(rings.limit), lineWidth: lineWidth)
-                    .frame(width: w - 4 * step, height: w - 4 * step)
-            }
-            .frame(width: g.size.width, height: g.size.height)
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Work \(rings.workLabel). Tracked \(rings.trackedLabel), \(rings.trackedSubtitle). Limit \(rings.limitLabel).")
-    }
 }
 
 struct RingArc: View {

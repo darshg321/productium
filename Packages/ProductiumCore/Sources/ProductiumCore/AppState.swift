@@ -69,7 +69,7 @@ public struct Feedback: Codable, Hashable, Identifiable, Sendable {
 
 public struct AppState: Codable, Sendable {
     /// 8 = v1.6, the first of the new line (`Migrations`); older stored data is refused with `BeforeBaseline`.
-    public static let schema = 17
+    public static let schema = 20
     public var schema = AppState.schema
     public var onboarded = false
     /// v1.2 Part 0: everything timed (classes, events, sessions, sleep, the log, the plan's blocks).
@@ -90,7 +90,6 @@ public struct AppState: Codable, Sendable {
     public var taskHistory = TaskHistory()
     /// v1.2 Part I: your goals and the AI's (the built-in tracking goal is `Goal.trackingGaps`, not stored).
     public var goals: [Goal] = []
-    public var lifeGoals: [LifeGoal] = []
     /// v1.2 D4 / A7: what the tracking prompts asked and when you answered.
     public var prompts = PromptLog()
     /// v1.2 D2: start buttons.
@@ -125,7 +124,6 @@ public struct AppState: Codable, Sendable {
     public var learned = LearnedModel()
     public var beliefs = Beliefs()
     public var policy = BehaviourPolicy()
-    public var taper = ScreenTaper()
     public var plan: Plan = .empty
     public var places: [SavedPlace] = []
     public var visits: [PlaceVisit] = []
@@ -133,7 +131,8 @@ public struct AppState: Codable, Sendable {
     public var placeBook = PlaceBook()
     public var trace = LocationTrace()
     public var integrations = Integrations()
-    public var review: WeeklyReview?
+    /// v2.0 §5.8: what the weekly review found (at most three), each with its evidence and one change to apply.
+    public var findings: [ReviewFinding] = []
     public var reviewAt: Date?
     public var conversation = Conversation(startedAt: Date())
     public var archive = ConversationArchive()
@@ -143,9 +142,6 @@ public struct AppState: Codable, Sendable {
     public var changes = ChangeLog()
     /// When the insight pass last ran.
     public var insightAt: Date?
-    /// Celebrations (v1.1 F): what was shown and how much the student wants.
-    public var rewards = RewardLog()
-    public var rewardSettings = RewardSettings()
     public var appOpens: [Date] = []
     public var usage = UsageLedger()
     public var snoozed: [UUID: Date] = [:]
@@ -155,8 +151,10 @@ public struct AppState: Codable, Sendable {
     public var feedback: [Feedback] = []
     /// v1.6 C1: a session on pause (nil: nothing paused).
     public var paused: PausedSession?
-    /// v1.8: the one optional change from Review you chose to try, followed up the next week.
-    public var experiment: ReviewExperiment?
+    /// v2.0: a running entry the app ended by itself, until you say when it really ended.
+    public var runaway: RunawayStop?
+    /// v2.0 §5.6: closed days, the streak's freezes, bonuses and each day's hours (what levels are made of).
+    public var ledger = DayLedger()
 
     public var dumpState: DumpState {
         get {
@@ -164,7 +162,6 @@ public struct AppState: Codable, Sendable {
                       progress: progress, beliefs: beliefs, scrollingApps: scrollingApps, screenAverages: screenAverages)
             ds.dayRules = dayRules
             ds.alarmsAllowed = integrations.alarms
-            ds.rewardSettings = rewardSettings
             ds.quickStarts = quickStarts
             ds.quickStartUse = quickStarts.lastUse(entries)
             ds.categories = categories
@@ -181,7 +178,6 @@ public struct AppState: Codable, Sendable {
             scrollingApps = newValue.scrollingApps
             screenAverages = newValue.screenAverages
             dayRules = newValue.dayRules
-            rewardSettings = newValue.rewardSettings
             quickStarts = newValue.quickStarts
         }
     }
@@ -218,7 +214,6 @@ public struct AppState: Codable, Sendable {
         outbox = v(.outbox, d.outbox)
         prompts = v(.prompts, d.prompts)
         goals = list(.goals, d.goals)
-        lifeGoals = list(.lifeGoals, d.lifeGoals)
         taskHistory = v(.taskHistory, d.taskHistory)
         inference = v(.inference, d.inference)
         taxonomy = v(.taxonomy, d.taxonomy)
@@ -243,14 +238,13 @@ public struct AppState: Codable, Sendable {
         learned = v(.learned, d.learned)
         beliefs = v(.beliefs, d.beliefs)
         policy = v(.policy, d.policy)
-        taper = v(.taper, d.taper)
         plan = v(.plan, d.plan)
         places = list(.places, d.places)
         visits = list(.visits, d.visits)
         placeBook = v(.placeBook, d.placeBook)
         trace = v(.trace, d.trace)
         integrations = v(.integrations, d.integrations)
-        review = v(.review, d.review)
+        findings = list(.findings, d.findings)
         reviewAt = v(.reviewAt, d.reviewAt)
         conversation = v(.conversation, d.conversation)
         archive = v(.archive, d.archive)
@@ -258,15 +252,14 @@ public struct AppState: Codable, Sendable {
         dismissed = v(.dismissed, d.dismissed)
         changes = v(.changes, d.changes)
         insightAt = v(.insightAt, d.insightAt)
-        rewards = v(.rewards, d.rewards)
-        rewardSettings = v(.rewardSettings, d.rewardSettings)
         appOpens = list(.appOpens, d.appOpens)
         usage = v(.usage, d.usage)
         snoozed = v(.snoozed, d.snoozed)
         backup = v(.backup, d.backup)
         feedback = list(.feedback, d.feedback)
         paused = v(.paused, d.paused)
-        experiment = v(.experiment, d.experiment)
+        runaway = v(.runaway, d.runaway)
+        ledger = v(.ledger, d.ledger)
         if stored < AppState.schema { Migrations.upgrade(&self, from: stored) }
     }
 

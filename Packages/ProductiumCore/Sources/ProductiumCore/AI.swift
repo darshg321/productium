@@ -169,10 +169,12 @@ public struct AIRequest: Encodable, Sendable {
     public var output_config: OutputConfig?
     public var tools: [AITool]?
     public var tool_choice: ToolChoice?
+    /// v2.0: ask for the reply as an event stream (`MessageStream` puts it back together).
+    public var stream: Bool?
     // Sent as the x-cache-ttl header, not in the body.
     public var cacheTTL: Int?
 
-    enum CodingKeys: String, CodingKey { case model, max_tokens, system, messages, output_config, tools, tool_choice }
+    enum CodingKeys: String, CodingKey { case model, max_tokens, system, messages, output_config, tools, tool_choice, stream }
 
     public init(model: String = AIModel.sonnet, system: String, messages: [AIMessage], schema: JSONValue? = nil,
                 maxTokens: Int = 600, cacheTTL: Int? = nil, effort: String? = nil) {
@@ -241,22 +243,6 @@ public struct Decomposition: Codable, Hashable, Sendable {
 }
 
 /// The insight pass's written Weekly Note; `WeekSummary` (built by `WeekReview`) is Review's computed week.
-public struct WeeklyReview: Codable, Hashable, Sendable {
-    public var headline: String
-    public var wins: [String]
-    public var suggestions: [String]
-
-    public init(headline: String, wins: [String], suggestions: [String]) {
-        self.headline = headline
-        self.wins = wins
-        self.suggestions = suggestions
-    }
-
-    public var cleaned: WeeklyReview {
-        WeeklyReview(headline: ModelText.clean(headline), wins: ModelText.bullets(wins), suggestions: ModelText.bullets(suggestions))
-    }
-}
-
 public enum Schemas {
     static func obj(_ props: [String: JSONValue], required: [String]) -> JSONValue {
         .object(["type": .string("object"), "properties": .object(props),
@@ -304,7 +290,7 @@ public enum Prompts {
     }
 
     public static func context(now: Date, items: [WorkItem], plan: Plan, summary: PeriodSummary?, moods: [MoodEntry],
-                               taper: ScreenTaper, learned: LearnedModel, calendar cal: Calendar,
+                               learned: LearnedModel, calendar cal: Calendar,
                                aboutMe: AboutMe = .empty, beliefs: String? = nil, changes: String? = nil, entries: [Entry] = []) -> String {
         let df = DateFormatter.local("EEE MMM d HH:mm", cal)
         var lines = ["Now: \(df.string(from: now))"]
@@ -328,7 +314,6 @@ public enum Prompts {
             if !s.bestHours.isEmpty { lines.append("Most reliable hours: \(s.bestHours.map { "\($0):00" }.joined(separator: ", "))") }
             if !s.patterns.isEmpty { lines.append("Patterns: " + s.patterns.joined(separator: " ")) }
         }
-        if let t = taper.targetMinutes { lines.append("Screen-time daily limit: \(minutesLabel(t)) (baseline \(minutesLabel(taper.baselineMinutes ?? t)))") }
         lines.append(String(format: "Adherence (EWMA): %.0f%%, focus block: %d min", learned.adherence * 100, Int(learned.focusMinutes)))
         if let m = moods.last { lines.append("Latest mood: \(m.mood)/5\(m.note.map { " – \($0)" } ?? "")") }
         return lines.joined(separator: "\n")

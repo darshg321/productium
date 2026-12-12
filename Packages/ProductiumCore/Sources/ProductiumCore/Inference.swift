@@ -312,16 +312,22 @@ public enum InferenceEngine {
             let cadence = steps / mins
             // Ends at school before the first class: the walk to school.
             let toSchool = schoolPlace.map { p in x.signals.contains { $0.kind == .visit && $0.placeId == p.id && abs($0.start.timeIntervalSince(end)) < 15 * 60 } } ?? false
+            // Starts at school: the walk home. Both ways are the one Commute.
+            let fromSchool = !toSchool && (schoolPlace.map { p in
+                x.signals.contains { $0.kind == .visit && $0.placeId == p.id && abs(($0.end ?? .distantFuture).timeIntervalSince(s.start)) < 15 * 60 }
+            } ?? false)
             let running = s.label == MotionKind.running.rawValue
-            let title = toSchool ? "Walk to school" : running ? "Run" : "Walk"
-            let path = toSchool ? "Travel › Walk to school" : running ? "Exercise › Run" : "Exercise › Walk"
+            let way: Commute.Direction? = toSchool ? .toSchool : fromSchool ? .home : nil
+            let title = way != nil ? Commute.title : running ? "Run" : "Walk"
+            let path = way != nil ? "Travel" : running ? "Free Time › Run" : "Travel › Walk"
             let conf = cadence >= 90 ? 0.85 : cadence >= 60 || steps == 0 ? 0.65 : 0.4
             out.append(Inference(id: "walk|\(Int(s.start.timeIntervalSince1970))", kind: .walk, interval: DateInterval(start: s.start, end: end),
                                  evidence: ["\(running ? "running" : "walking") \(TimeText.clock(s.start, cal))–\(TimeText.clock(end, cal))"]
                                     + (steps > 0 ? ["\(Int(steps)) steps (\(Int(cadence))/min)"] : []),
                                  confidence: conf,
-                                 proposal: [BoxOp(.entry, .add, BoxFields(title: title, start: stamp(s.start, cal), end: stamp(end, cal), category: path))],
-                                 question: "\(title) \(TimeText.clock12(s.start, cal, compact: true))–\(TimeText.clock12(end, cal, compact: true))?", answers: ["Yes", "Something else"]))
+                                 proposal: [BoxOp(.entry, .add, BoxFields(title: title, start: stamp(s.start, cal), end: stamp(end, cal), category: path,
+                                                                          note: way?.rawValue))],
+                                 question: "\(way.map { "\(title) (\($0.rawValue.lowercased()))" } ?? title) \(TimeText.clock12(s.start, cal, compact: true))–\(TimeText.clock12(end, cal, compact: true))?", answers: ["Yes", "Something else"]))
         }
         return out
     }
@@ -436,7 +442,7 @@ public enum InferenceAnswers {
             var ops = i.proposal
             if a.contains("sick") {
                 ops.append(BoxOp(.entry, .add, BoxFields(title: "Sick", start: QuickParse.stamp(i.interval.start, cal),
-                                                         end: QuickParse.stamp(i.interval.end, cal), category: CategoryTree.other,
+                                                         end: QuickParse.stamp(i.interval.end, cal), category: CategoryTree.unlabelled,
                                                          note: "Home sick")))
             }
             return ops

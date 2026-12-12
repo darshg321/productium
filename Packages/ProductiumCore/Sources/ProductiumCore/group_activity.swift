@@ -20,10 +20,11 @@ public struct GroupActivity: Codable, Hashable, Sendable {
     public let current: Block?
     public let last: Block?
     public let schedule: [Block]
-    public let rings: DayRings
     public var updatedAt: Int? = nil
-    /// The day's Planned column (1.7.3; older members send none).
-    public var planned: [Block]? = nil
+    /// The day's Planned column.
+    public let planned: [Block]
+    /// v2.0 §5.10: budget progress, level, hours and closed days.
+    public let progress: GroupProgress
 
     public static func make(state: AppState, now: Date, calendar cal: Calendar) -> Self {
         let day = Days.dayInterval(now, cal)
@@ -52,12 +53,12 @@ public struct GroupActivity: Codable, Hashable, Sendable {
         let current = TimeLog.running(state.entries).flatMap { e in
             e.start <= now ? block(e, start: max(day.start, e.start), end: nil) : nil
         }
-        let rings = DayRings.make(day.start, state: state, now: now, calendar: cal)
         let planned = Days.expand(state.entries, in: day, now: now, book: state.dayRules, calendar: cal, keepWorkedPlans: true)
             .filter(\.showsAsPlanned)
         return Self(dayStart: seconds(day.start), dayEnd: seconds(day.end), current: current, last: past.last,
-                    schedule: Array(past.suffix(120 - min(60, future.count))) + future.prefix(60), rings: rings,
-                    planned: Array(scheduled(TimeLog.resolve(planned, in: day)).prefix(120)))
+                    schedule: Array(past.suffix(120 - min(60, future.count))) + future.prefix(60),
+                    planned: Array(scheduled(TimeLog.resolve(planned, in: day)).prefix(120)),
+                    progress: GroupProgress.make(state: state, now: now, calendar: cal))
     }
 }
 
@@ -68,6 +69,15 @@ public struct GroupActivityBoard: Codable, Sendable {
         public let activity: GroupActivity?
         /// v1.8: tasks other members picked for this member, by day (the last two weeks).
         public let picks: [GroupPick]?
+
+        /// A day the server still holds in an earlier shape reads as nothing shared.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            name = try c.decode(String.self, forKey: .name)
+            activity = try? c.decode(GroupActivity.self, forKey: .activity)
+            picks = try? c.decode([GroupPick].self, forKey: .picks)
+        }
     }
 
     public let members: [Member]

@@ -14,6 +14,9 @@ final class ExportTests: XCTestCase {
         linked.deadline = TaskDeadline(date: task.due, timeZone: Fx.cal.timeZone, sourceKey: source.key, quote: "due Friday")
         s.items = [linked]
         s.taskApprovalReceipts = [source.key: TaskApprovalReceipt(task: linked)]
+        s.runaway = RunawayStop(entryId: UUID(uuidString: "00000000-0000-0000-0000-0000000000A1")!, title: "Shower", start: now,
+                                stoppedAt: now.addingTimeInterval(900), noticedAt: now.addingTimeInterval(7200),
+                                options: [.init(at: now.addingTimeInterval(900), why: "usual length")])
         s.entries = Fx.timetable
         s.moods = [MoodEntry(at: now, mood: 4)]
         s.progress = [ProgressEntry(at: now, itemId: task.id, minutes: 30, from: 0, to: 30, source: .task)]
@@ -23,7 +26,6 @@ final class ExportTests: XCTestCase {
         s.learned.adherenceSamples = 3
         s.policy.maxBlockMinutes = 45
         _ = s.beliefs.state("study.schoolDayCapacity", 120, now: now)
-        s.taper.baselineMinutes = 130
         // v1.2 (B6 / E5): the log, the tree, places, the location history and everything that learns.
         let math = s.categories.add("Math", under: CategoryTree.studying, yours: true)!
         s.entries.append(Entry(title: "Math homework", start: Fx.mon(16), end: Fx.mon(17), category: math.id, topics: ["math"],
@@ -35,7 +37,7 @@ final class ExportTests: XCTestCase {
         s.trace.add(TracePoint(at: now, latitude: 43.6, longitude: -79.4, accuracy: 30))
         s.trace.add(PlaceVisit(latitude: 43.6, longitude: -79.4, arrival: now, departure: now.addingTimeInterval(3600)))
         s.quickStarts.noteStart(Entry(title: "Shower", start: now, end: nil, category: "essentials.shower", source: .you), at: now)
-        s.categoryRules.correct("Shower", from: CategoryTree.other, to: "essentials.shower", at: now)
+        s.categoryRules.correct("Shower", from: CategoryTree.unlabelled, to: "essentials.shower", at: now)
         s.outbox.add("gym with sam", source: .notification, at: now)
         s.prompts.asked = [.init(at: now, stretchStart: now, past: false)]
         s.taskHistory.add(TaskHistory.record(task, why: "no time", entries: [], now: now, calendar: Fx.cal))
@@ -46,7 +48,8 @@ final class ExportTests: XCTestCase {
         s.plan = Planner.plan(Fx.input(now: Fx.mon(7), items: [task]))
         s.places = [SavedPlace(id: "home", name: "Home", latitude: 43.6, longitude: -79.4)]
         s.integrations.health = true
-        s.review = WeeklyReview(headline: "Good week", wins: ["Slept"], suggestions: [])
+        s.findings = [ReviewFinding(at: now, text: "Long sessions get dropped.", evidence: ["Tue 50 min: stopped at 20"],
+                                    change: .insight(.knob(key: "planner.maxBlockMinutes", to: 45)))]
         s.reviewAt = now
         var c = Conversation(startedAt: now)
         c.add(ConversationTurn(at: now, text: "hi", images: [AIImage(mediaType: "image/png", base64: "aGk=")],
@@ -57,10 +60,11 @@ final class ExportTests: XCTestCase {
         s.archive.archive(c, now: now)
         s.appOpens = [now]
         s.insightAt = now
-        s.rewardSettings = RewardSettings(level: .subtle, surpriseRate: 0.1)
-        var rlog = RewardLog()
-        _ = Rewards.respond(to: .goalClosed(title: "Studying", weekly: true, daysThisMonth: nil), log: &rlog, settings: s.rewardSettings, now: now, calendar: Fx.cal)
-        s.rewards = rlog
+        s.ledger.closed = [DayKeys.key(now, Fx.cal)]
+        s.ledger.freezes = 1
+        s.ledger.days[DayKeys.key(now, Fx.cal)] = DayXP(mark: 7, work: 95, goals: [UUID(): 60])
+        s.ledger.reflections[DayKeys.key(now, Fx.cal)] = DayReflection(mood: 4, energy: 3, note: "Soccer ran late")
+        Levels.award(.budgetMet, on: now, ledger: &s.ledger, calendar: Fx.cal)
         var ds = s.dumpState
         s.changes.apply(InsightRun(at: now, note: "n", model: "sonnet"),
                         [LoggedChange(runId: UUID(), change: .knob(key: "planner.maxBlockMinutes", to: 45),
@@ -77,7 +81,6 @@ final class ExportTests: XCTestCase {
         s.backup = BackupState(folderName: "Productium Backups", lastWrite: now, lastFile: "Productium-2026-11-16.json")
         s.feedback = [Feedback(at: now, text: "The grid could be brighter.", appVersion: "1.3.0")]
         s.paused = PausedSession(taskId: task.id, title: "Essay", category: CategoryTree.studying, pausedAt: now, left: 600)
-        s.experiment = ReviewExperiment(kind: .lastMinute, text: "Start three days early.", startedAt: now, baseline: 0.6)
         return s
     }
 
@@ -138,7 +141,7 @@ final class ExportTests: XCTestCase {
 
     func testNothingIsPrunedBeforeExport() {
         var s = Self.populated()
-        s.entries.append(Entry(title: "old", start: Fx.mon(0, plusDays: -400), end: Fx.mon(1, plusDays: -400), category: CategoryTree.other, source: .you))
+        s.entries.append(Entry(title: "old", start: Fx.mon(0, plusDays: -400), end: Fx.mon(1, plusDays: -400), category: CategoryTree.unlabelled, source: .you))
         let before = s.entries.count
         s.prune(now: Fx.mon(12))
         XCTAssertEqual(s.entries.count, before)

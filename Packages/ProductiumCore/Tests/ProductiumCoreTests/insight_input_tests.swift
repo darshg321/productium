@@ -4,7 +4,7 @@ import XCTest
 final class InsightInputTests: XCTestCase {
     func testTheStateFillsWhatTheAppDoesNotCompute() {
         var s = AppState()
-        s.goals = [Goal(title: "Read", measure: .tasksDone, period: .week, target: 3, origin: .ai, createdAt: Fx.mon(8)),
+        s.goals = [Goal(title: "Read", measure: .category(CategoryTree.free), period: .week, target: 180, origin: .ai, createdAt: Fx.mon(8)),
                    Goal(title: "Gym", measure: .tasksDone, period: .week, target: 2, createdAt: Fx.mon(8))]
         s.entries = Fx.timetable
         s.inference.answers = (0..<10).map { .init(id: "q\($0)", kind: .walk, answer: "Yes", at: Fx.mon(9)) }
@@ -14,7 +14,7 @@ final class InsightInputTests: XCTestCase {
         XCTAssertEqual(x.question, "Why?")
         XCTAssertEqual(x.metrics, "m")
         XCTAssertEqual(x.goals, ["Gym 1/2"])
-        XCTAssertEqual(x.aiGoals.map(\.title), ["Read"])
+        XCTAssertEqual(x.goalList.map(\.title), ["Read"])
         XCTAssertEqual(x.entries, s.entries)
         XCTAssertEqual(x.answers.count, 8)
         XCTAssertTrue(x.answers[0].hasPrefix("Yes (walk, "))

@@ -116,7 +116,7 @@ public enum TimeQueryEngine {
     public static let measures: Set<String> = ["minutes", "share", "count", "avgPerDay", "firstStart", "lastEnd"]
 
     public static func run(_ q: TimeQuery, entries: [Entry], items: [WorkItem] = [], tree: CategoryTree, now: Date,
-                           book: DayRuleBook = DayRuleBook(), homeArrivals: [Date] = [], calendar cal: Calendar) -> QueryResult {
+                           book: DayRuleBook = DayRuleBook(), calendar cal: Calendar) -> QueryResult {
         var problems: [String] = []
         let range = interval(q.range, now: now, cal: cal, problems: &problems)
         let measure = measures.contains(q.measure ?? "") ? q.measure! : "minutes"
@@ -124,7 +124,7 @@ public enum TimeQueryEngine {
         let group = groupings.contains(q.groupBy ?? "") ? q.groupBy! : "none"
         if let g = q.groupBy, !groupings.contains(g) { problems.append("Unknown grouping “\(g)”, used none") }
         let f = resolve(q.filter, items: items, tree: tree, problems: &problems)
-        let log = TimeLog.Input(entries: entries, book: book, homeArrivals: homeArrivals)
+        let log = TimeLog.Input(entries: entries, book: book)
 
         func compute(_ r: DateInterval) -> (rows: [String: (label: String, value: Double)], total: Double, minutes: Double,
                                             cov: QueryResult.Coverage) {

@@ -153,6 +153,8 @@ public struct BoxReceipt: Hashable, Sendable {
     public var warnings: [String] = []
     public var problems: [String] = []
     public var held: [HeldOp] = []
+    /// Entries this turn made that look like an open task: one chip each ("Count toward …?").
+    public var links: [TaskLinkSuggestion] = []
     /// Entries as they were before this turn (nil = didn't exist). Undo restores these.
     public var before: [UUID: Entry?] = [:]
     public var rulesBefore: [UUID: Rule?] = [:]
@@ -199,8 +201,6 @@ public struct BoxState: Sendable {
     /// The planner's future entries (shown in the context with refs). Editing or removing one makes it yours.
     public var planned: [Entry] = []
     public var categoryRules = CategoryRules()
-    /// Getting home (`AppState.homeArrivals`), for goal progress in the context.
-    public var homeArrivals: [Date] = []
 
     public init(entries: [Entry] = [], rules: [Rule] = [], items: [WorkItem] = [], categories: CategoryTree = CategoryTree(),
                 dayRules: DayRuleBook = DayRuleBook(), sleepFloorMinutes: Int = 420) {

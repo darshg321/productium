@@ -40,6 +40,15 @@ final class BoxTests: XCTestCase {
         XCTAssertEqual(r.queries.first?.id, "q1")
     }
 
+    func testAnOpWithANumberWrittenAsTextIsKept() {
+        let v: JSONValue = .object(["reply": "Added", "ops": .array([
+            .object(["noun": "task", "verb": "add", "fields": .object(["title": "Essay", "minutes": "90", "open": "yes"])]),
+        ])])
+        let r = BoxResult.read(v, timeZone: cal.timeZone)!
+        XCTAssertEqual(r.ops.first?.fields.minutes, 90)
+        XCTAssertTrue(r.unreadable.isEmpty)
+    }
+
     func testEveryRoutineSettingThePromptOffersIsAKnob() {
         for key in ["assumeRoutines", "planSleep"] {
             XCTAssertTrue(BoxPrompt.system().contains(key))

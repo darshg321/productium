@@ -37,7 +37,7 @@ struct CategoryDetail: View {
     @Environment(\.dismiss) private var dismiss
     let id: CategoryID
     @State private var name = ""
-    @State private var into: CategoryID = CategoryTree.other
+    @State private var into: CategoryID = CategoryTree.free
 
     static let colours = ["blue", "indigo", "purple", "pink", "red", "orange", "yellow", "green", "teal", "gray"]
 
@@ -69,7 +69,7 @@ struct CategoryDetail: View {
             }
         }
         .navigationTitle(tree.node(id)?.name ?? "Category")
-        .onAppear { name = tree.node(id)?.name ?? ""; into = tree.node(id)?.parentId ?? CategoryTree.other }
+        .onAppear { name = tree.node(id)?.name ?? ""; into = tree.node(id)?.parentId ?? CategoryTree.free }
     }
 }
 

@@ -141,8 +141,7 @@ public enum Days {
         func trackedOrSensed(_ a: DayEntry) -> Bool {
             let root = CategoryTree.rootId
             guard a.assumed, a.source == .plan || a.source == .you,
-                  a.taskId == nil, ["travel", "essentials"].contains(root(a.category)),
-                  a.category != CategoryTree.transition else { return false }
+                  a.taskId == nil, ["travel", "essentials"].contains(root(a.category)) else { return false }
             func same(_ a: CategoryID, _ b: CategoryID) -> Bool {
                 a == b || (root(a) == root(CategoryTree.travel) && root(b) == root(CategoryTree.travel))
             }

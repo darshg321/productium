@@ -37,7 +37,6 @@ extension AppModel {
                          screen: state.screen.first { cal.isDate($0.day, inSameDayAs: day) }, prefs: state.prefs,
                          motion: state.motion, scrollSessions: Friction.log.sessions,
                          scrollingApps: state.scrollingApps, progress: state.progress, dayRules: state.dayRules)
-        x.homeArrivals = state.homeArrivals(in: Days.dayInterval(day, cal))
         return x
     }
 
@@ -67,7 +66,7 @@ extension AppModel {
             guard let d = cal.date(byAdding: .day, value: -(i + (includeToday ? 0 : 1)), to: today) else { return nil }
             let planned = PlanHistory.plannedMinutes(on: d, history: state.planHistory, plan: state.plan, calendar: cal)
             return Insights.dayTotals(dayInputs(d), plannedStudy: planned, moods: state.moods,
-                                      screenTarget: state.taper.targetMinutes, calendar: cal, now: Date())
+                                      screenTarget: nil, calendar: cal, now: Date())
         }
     }
 

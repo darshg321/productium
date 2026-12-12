@@ -47,22 +47,16 @@ struct RootView: View {
         .overlay(alignment: .top) {
             if let m = model.rewardMoment {
                 RewardBanner(moment: m)
-                    .overlay(alignment: .top) {
-                        if m.intensity == .big && !reduceMotion { ConfettiView().frame(height: 420).offset(y: -40) }
-                    }
                     .padding(.top, 8)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     .onTapGesture { model.rewardMoment = nil }
                     .task(id: m.at) {
-                        do { try await Task.sleep(nanoseconds: UInt64(m.intensity == .big ? 5 : m.intensity == .medium ? 3 : 2) * 1_000_000_000) } catch { return }
+                        do { try await Task.sleep(nanoseconds: 4_000_000_000) } catch { return }
                         withAnimation { model.rewardMoment = nil }
                     }
             }
         }
-        .sensoryFeedback(.success, trigger: model.rewardMoment) { _, new in new != nil && new!.intensity >= .small }
-        .onChange(of: model.rewardMoment) { _, new in
-            if new != nil, model.state.rewardSettings.sound { AudioServicesPlaySystemSound(1057) }
-        }
+        .sensoryFeedback(.success, trigger: model.rewardMoment) { _, new in new != nil }
         .animation(.spring(duration: 0.35), value: model.toast)
         .animation(.spring(duration: 0.35), value: model.rewardMoment)
         .sheet(isPresented: $showPause) { PauseSheet() }
@@ -93,6 +87,7 @@ struct RootView: View {
         else if link.hasPrefix("productium://settings") { tab = 3; showSettings = true }
         else if link.hasPrefix("productium://group") { tab = 0 }
         else if link.hasPrefix("productium://gap") { tab = 0; showPause = true }
+        else if link.hasPrefix("productium://close") { tab = 0; model.showCloseDay = true }
         else if link.hasPrefix("productium://question") {
             tab = 0
             model.questionReplyID = model.state.inference.pending.first?.id

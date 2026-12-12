@@ -1,7 +1,7 @@
 import Foundation
 import ProductiumCore
 
-// Leaderboard: day scores shared with friends through the Productium server (`server/`).
+// The group: each other's day, picks and nudges through the Productium server (`server/`).
 
 enum LeaderboardClient {
     enum Failure: Error { case status(Int), url }
@@ -14,10 +14,6 @@ enum LeaderboardClient {
         let (data, code, _) = try await ServerHTTP.send(r)
         guard code == 200 else { throw Failure.status(code) }
         return data
-    }
-
-    static func board(_ g: BoardGroup) async throws -> Board {
-        try JSONDecoder().decode(Board.self, from: try await request(g, member: false, method: "GET"))
     }
 
     static func post(_ p: BoardPost, to g: BoardGroup) async throws {
@@ -47,6 +43,18 @@ enum LeaderboardClient {
     static func pickDone(day: String, done: Bool, in g: BoardGroup) async throws {
         struct Body: Encodable { let day: String; let done: Bool }
         _ = try await request(g, member: true, suffix: "/pick", method: "POST", body: try JSONEncoder().encode(Body(day: day, done: done)))
+    }
+
+    /// v2.0 §5.10: a line for another member.
+    static func nudge(_ text: String, to member: String, in g: BoardGroup) async throws {
+        struct Body: Encodable { let to: String; let text: String }
+        _ = try await request(g, member: true, suffix: "/nudge", method: "POST", body: try JSONEncoder().encode(Body(to: member, text: text)))
+    }
+
+    /// The lines sent to you after `after` (the server's seconds).
+    static func nudges(after: Double, in g: BoardGroup) async throws -> [GroupNudge] {
+        let data = try await request(g, member: true, suffix: "/nudges", method: "GET", query: "?after=\(after)")
+        return try JSONDecoder().decode(GroupNudgeList.self, from: data).nudges
     }
 
     static func leave(_ g: BoardGroup) async throws {

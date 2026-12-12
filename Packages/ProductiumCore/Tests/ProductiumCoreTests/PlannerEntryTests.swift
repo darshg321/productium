@@ -93,7 +93,9 @@ final class PlannerEntryTests: XCTestCase {
         let entries = PlanEntries.from(plan, items: [essay], now: Fx.mon(7))
         XCTAssertTrue(entries.allSatisfy { $0.source == .plan })
         XCTAssertFalse(entries.contains { $0.title == "School" }, "fixed entries aren't copied")
-        XCTAssertTrue(entries.contains { $0.taskId == essay.id && $0.category == CategoryTree.studying })
+        XCTAssertFalse(entries.contains { $0.taskId != nil }, "work has no clock time: its forecast never becomes entries")
+        XCTAssertEqual(plan.days?.reduce(0) { $0 + ($1.asks[essay.id] ?? 0) }, 120, "it is in the days' budgets")
+        XCTAssertEqual(CategoryTree().taskCategory(essay), CategoryTree.projects, "an essay is a project, not Studying")
         XCTAssertTrue(entries.contains { $0.category == CategoryTree.sleep && $0.alert == .wake })
         XCTAssertFalse(entries.contains { $0.title == "Free" })
     }

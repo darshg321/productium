@@ -40,7 +40,7 @@ struct NotificationsSettings: View {
             }
 
             Section {
-                ForEach(PromptKind.allCases, id: \.self) { k in
+                ForEach(PromptKind.shown, id: \.self) { k in
                     Picker(selection: Binding(get: { model.state.prefs.prompts[k] }, set: { m.state.prefs.prompts[k] = $0 })) {
                         ForEach(Severity.allCases, id: \.self) { sev in Text(sev.title).tag(sev) }
                     } label: {
@@ -66,10 +66,6 @@ struct NotificationsSettings: View {
                     }
                     .accessibilityAddTraits(model.state.prefs.nudges.level == level ? .isSelected : [])
                 }
-                Toggle(isOn: $m.state.prefs.nudges.arrivingHome) {
-                    SettingsLabel(title: "When You Get Home", symbol: "house.fill", color: .blue)
-                }
-                .disabled(!model.state.integrations.location)
             } header: { Text("How Much to Interrupt") }
 
             Section {

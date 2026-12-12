@@ -14,18 +14,72 @@ extension Planner.Context {
     }
 
     func remainingMinutes(_ item: WorkItem) -> Int {
-        let lockedMinutes = input.locked.filter { $0.itemId == item.id }
-            .reduce(0) { $0 + Int(max(0, $1.end.timeIntervalSince(max($1.start, input.now))) / 60) } + placedMinutes(item.id)
         let conservative = input.conservativeThrough.map { item.due > input.now && item.due < $0 } ?? false
-        return max(0, TaskProgress.remaining(item, entries: input.entries, now: input.now, conservative: conservative) - lockedMinutes)
+        return max(0, TaskProgress.remaining(item, entries: input.entries, now: input.now, conservative: conservative) - placedMinutes(item.id))
     }
 
-    mutating func buildDemands() -> [Planner.Demand] {
+    /// The picked task, or its first open step when it has steps.
+    var pickedFirst: UUID? {
+        guard let id = input.first else { return nil }
+        return input.items.filter { $0.parentId == id && $0.isOpen }.min(by: WorkItem.stepOrder)?.id ?? id
+    }
+
+    func loggedToday(_ item: WorkItem) -> Int {
+        TaskProgress.loggedToday(item.id, entries: input.entries, now: input.now, calendar: cal)
+    }
+
+    /// What an open-ended task takes a day: what you set, else its recent pace on the days you worked on it.
+    func dailyShare(_ item: WorkItem) -> Int {
+        if let m = item.dailyMinutes, m > 0 { return m }
+        let from = cal.date(byAdding: .day, value: -14, to: cal.startOfDay(for: input.now)) ?? input.now
+        let sessions = TaskProgress.sessions(item.id, entries: input.entries, now: cal.startOfDay(for: input.now)).filter { $0.start >= from }
+        let days = Set(sessions.map { cal.startOfDay(for: $0.start) }).count
+        guard days > 0 else { return 60 }
+        let pace = TaskProgress.minutes(in: sessions, now: input.now) / days
+        return max(Planner.minSession(item.kind), min(180, (pace + 2) / 5 * 5))
+    }
+
+    /// An open-ended task with a deadline: its daily share on each day up to it.
+    func dailyDemands(_ item: WorkItem, asOfDayStart: Bool) -> [Planner.Demand] {
+        let share = dailyShare(item)
+        let first = max(0, dayIndex(of: max(input.now, item.notBefore ?? input.now)))
+        let last = min(days.count - 1, dayIndex(of: item.due))
+        guard first <= last else { return [] }
+        return (first...last).compactMap { di in
+            let minutes = di == 0 && !asOfDayStart ? max(0, share - loggedToday(item)) : share
+            guard minutes > 0 else { return nil }
+            let day = Days.dayInterval(days[di].start, cal)
+            var d = Planner.Demand(item: item, minutes: minutes, earliest: max(day.start, input.now), latest: min(day.end.addingTimeInterval(-1), item.due),
+                                   preferredDay: di, isReview: false, title: item.title,
+                                   hint: "No finish line on this one: put in about \(minutesLabel(share, .long)) and stop.")
+            d.daily = true
+            return d
+        }
+    }
+
+    /// What every required task still needs. `asOfDayStart`: as today began (what's been done today added back, tasks
+    /// finished today included), which is what today's share is measured from.
+    mutating func buildDemands(asOfDayStart: Bool = false) -> [Planner.Demand] {
         let parents = Set(input.items.filter { $0.isOpen }.compactMap(\.parentId))
+        let today = cal.startOfDay(for: input.now)
         var out: [Planner.Demand] = []
-        for original in input.items where original.isOpen && !parents.contains(original.id) {
+        for original in input.items where original.isRequired && !parents.contains(original.id) {
             var item = original
-            let left = remainingMinutes(item)
+            let doneToday = asOfDayStart ? loggedToday(item) : 0
+            if !item.isOpen {
+                // Finished today: its minutes were part of today's share.
+                guard asOfDayStart, doneToday > 0, (item.doneAt ?? .distantPast) >= today else { continue }
+                var d = Planner.Demand(item: item, minutes: doneToday, earliest: input.now, latest: Days.dayInterval(today, cal).end.addingTimeInterval(-1),
+                                       preferredDay: 0, isReview: false, title: item.title, hint: "")
+                d.daily = true
+                out.append(d)
+                continue
+            }
+            if item.isOpenEnded {
+                if item.due > input.now { out += dailyDemands(item, asOfDayStart: asOfDayStart) }
+                continue
+            }
+            let left = remainingMinutes(item) + doneToday
             guard left > 0 else { continue }
             let overdue = item.due <= input.now
             if overdue {
@@ -36,7 +90,7 @@ extension Planner.Context {
             // "Not today" / "start Thursday" (A2): nothing before notBefore.
             if let nb = item.notBefore, nb > input.now {
                 if nb >= item.due {
-                    if dayIndex(of: item.due) < input.horizonDays { shortfalls[item.id, default: 0] += left }
+                    if dayIndex(of: item.due) < input.horizonDays, !asOfDayStart { shortfalls[item.id, default: 0] += left }
                     continue
                 }
                 for k in ds.indices {
@@ -61,6 +115,12 @@ extension Planner.Context {
             }
             let floor = max(input.now, item.notBefore ?? input.now)
             for k in ds.indices { ds[k].floor = floor }
+            // A pick for today: its first session is today's, whatever its deadline.
+            if item.id == pickedFirst, !ds.isEmpty, floor < Days.dayInterval(today, cal).end {
+                ds[0].latest = min(ds[0].latest, Days.dayInterval(today, cal).end.addingTimeInterval(-1))
+                ds[0].preferredDay = 0
+                ds[0].picked = true
+            }
             if overdue, let last = days.last {
                 for k in ds.indices {
                     ds[k].latest = Days.dayInterval(last.start, cal).end
@@ -123,14 +183,19 @@ extension Planner.Context {
     }
 
     func pacedChunks(_ item: WorkItem, minutes: Int) -> [Planner.Demand] {
-        let focus = Int(input.learned.focusMinutes.rounded())
-        let chunks = fixed(item, minutes) ?? split(minutes, focus: max(Planner.minSession(item.kind), min(60, input.policy.maxBlockMinutes, focus)),
-                                                  least: Planner.minSession(item.kind))
+        let focus = max(Planner.minSession(item.kind), min(60, input.policy.maxBlockMinutes, Int(input.learned.focusMinutes.rounded())))
+        var chunks = fixed(item, minutes) ?? split(minutes, focus: focus, least: Planner.minSession(item.kind))
         let bufferDays = minutes > 240 ? 2 : (minutes > 90 ? 1 : 0)
         var target = cal.date(byAdding: .day, value: -bufferDays, to: item.due) ?? item.due
         let ordered = orderedSteps.contains(item.id)
         if ordered || target.timeIntervalSince(input.now) < Double(minutes) * 60 * 3 { target = item.due }
-        let span = ordered ? 0 : max(0, dayIndex(of: target))
+        let from = max(input.now, item.notBefore ?? input.now)
+        let first = max(0, dayIndex(of: from))
+        let span = ordered ? 0 : max(0, dayIndex(of: target) - first)
+        // Remaining ÷ usable days: one session a day when that's a session's length.
+        if item.sessionMinutes == nil, !ordered, chunks.count > span + 1, (minutes + span) / (span + 1) <= focus + 15 {
+            chunks = distribute(minutes, over: span + 1)
+        }
         let hint: String
         switch item.kind {
         case .essay, .application:
@@ -141,16 +206,12 @@ extension Planner.Context {
             hint = "Phone in another room. Start with the easiest part to get going."
         }
         return chunks.enumerated().compactMap { i, len in
-            let releaseDay = span >= 2 && chunks.count >= 2 ? (i * span) / chunks.count : 0
-            guard releaseDay < input.horizonDays else { return nil }
-            let earliest = releaseDay == 0 ? input.now
-                : (cal.date(byAdding: .day, value: releaseDay, to: cal.startOfDay(for: input.now)) ?? input.now)
-            // v1.7.4: each chunk aims for its share of the days left, so the work is spread evenly up to the
-            // buffer, not piled into the first free evenings.
-            let preferred = ordered ? 0 : span >= 1 && chunks.count >= 2 ? min(span, (i * (span + 1)) / chunks.count) : nil
-            let title = item.title
-            return Planner.Demand(item: item, minutes: len, earliest: earliest, latest: target,
-                          preferredDay: preferred, isReview: false, title: title, hint: hint)
+            // Each session's own day among the days left (remaining ÷ usable days): where it goes when the days are
+            // equally loaded. One past the horizon isn't asked for yet.
+            let ideal = ordered || span < 1 || chunks.count < 2 ? nil : first + min(span, (i * (span + 1)) / chunks.count)
+            if let ideal, ideal >= input.horizonDays { return nil }
+            return Planner.Demand(item: item, minutes: len, earliest: from, latest: target,
+                                  preferredDay: ideal, isReview: false, title: item.title, hint: hint)
         }
     }
 

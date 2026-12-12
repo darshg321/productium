@@ -53,13 +53,14 @@ final class WorkDoneTests: XCTestCase {
 
     func testPendingSessionsAreBlocksNobodyWorkedOn() {
         let task = UUID()
-        let b1 = PlannedBlock(kind: .work, start: Fx.mon(16), end: Fx.mon(16, 45), title: "Essay", itemId: task)
-        let b2 = PlannedBlock(kind: .work, start: Fx.mon(18), end: Fx.mon(18, 45), title: "Essay", itemId: task)
-        let plan = Plan(generatedAt: Fx.mon(9), blocks: [b1, b2], warnings: [], shortfalls: [:], sleepTradeoffMinutes: 0, loadFactor: 1)
+        let b1 = PlannedBlock(kind: .work, start: Fx.mon(16), end: Fx.mon(16, 45), title: "Essay", itemId: task, sourceId: "entry:a")
+        let b2 = PlannedBlock(kind: .work, start: Fx.mon(18), end: Fx.mon(18, 45), title: "Essay", itemId: task, sourceId: "entry:b")
+        let forecast = PlannedBlock(kind: .work, start: Fx.mon(14), end: Fx.mon(14, 45), title: "Essay", itemId: task)
+        let plan = Plan(generatedAt: Fx.mon(9), blocks: [forecast, b1, b2], warnings: [], shortfalls: [:], sleepTradeoffMinutes: 0, loadFactor: 1)
         let did = Entry(title: "Essay", start: Fx.mon(16, 10), end: Fx.mon(16, 50), category: CategoryTree.studying, taskId: task,
                         source: .you, createdAt: Fx.mon(16, 50))
         XCTAssertEqual(Sessions.pending(plan: plan, entries: [did], now: Fx.mon(20)).map(\.id), [b2.id])
-        XCTAssertEqual(Sessions.worked(plan: plan, entries: [did], now: Fx.mon(20)), [b1.id])
+        XCTAssertEqual(Sessions.worked(plan: plan, entries: [did], now: Fx.mon(20)), [forecast.id, b1.id])
         // An hour you set aside for it ahead of time is a plan, not work.
         let pin = Entry(title: "Essay", start: Fx.mon(18), end: Fx.mon(19), category: CategoryTree.studying, taskId: task,
                         source: .you, createdAt: Fx.mon(8))

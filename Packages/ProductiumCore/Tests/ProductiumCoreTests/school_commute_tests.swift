@@ -18,6 +18,37 @@ final class CommuteTests: XCTestCase {
         XCTAssertEqual(es.first?.note, "From school")
     }
 
+    func testOneCommuteEachWayAndAnEstimateFromTheRealDeparture() {
+        var es: [Entry] = []
+        XCTAssertFalse(SchoolCommute.estimate(departure: Fx.mon(15, 12), towardSchool: false, usualMinutes: 18, now: Fx.mon(15, 40), entries: &es),
+                       "not until the usual trip is well over")
+        XCTAssertTrue(SchoolCommute.estimate(departure: Fx.mon(15, 12), towardSchool: false, usualMinutes: 18, now: Fx.mon(16), entries: &es))
+        XCTAssertEqual(es.map(\.start), [Fx.mon(15, 12)], "anchored on when you left, not on the timetable")
+        XCTAssertEqual(es.first?.end, Fx.mon(15, 30))
+        XCTAssertEqual(Commute.direction(es[0]), .home)
+        XCTAssertTrue(Commute.isEstimated(es[0]))
+        XCTAssertTrue(SchoolCommute.record(from: Fx.mon(15, 14), to: Fx.mon(15, 36), towardSchool: false, entries: &es), "a seen trip replaces it")
+        XCTAssertEqual(es.map(\.end), [Fx.mon(15, 36)])
+        XCTAssertFalse(SchoolCommute.record(from: Fx.mon(16, 30), to: Fx.mon(16, 50), towardSchool: false, entries: &es), "one each way a day")
+        XCTAssertTrue(SchoolCommute.record(from: Fx.mon(8), to: Fx.mon(8, 20), towardSchool: true, entries: &es))
+        var learned = Fx.timetable
+        learned.append(Entry(title: Commute.title, start: Fx.mon(15, 12), end: Fx.mon(15, 30), category: CategoryTree.travel,
+                             note: "From school · estimated", source: .sensor, createdAt: Fx.mon(16)))
+        XCTAssertEqual(Routine.fromLog(learned, tree: CategoryTree(), now: Fx.mon(12, plusDays: 1), calendar: cal).first { $0.id == "from_school" }?.samples, [],
+                       "an estimate teaches nothing")
+    }
+
+    func testThePlannedTripIsTheSameActivityAndASensedOneReplacesIt() {
+        let plan = Planner.plan(Fx.input(now: Fx.mon(7), items: [], entries: Fx.timetable, routines: Routine.defaults))
+        var es = Fx.timetable + PlanEntries.from(plan, items: [], now: Fx.mon(7), calendar: cal)
+        let planned = es.filter { $0.source == .plan && $0.title == Commute.title && cal.isDate($0.start, inSameDayAs: Fx.mon(12)) }
+        XCTAssertEqual(Set(planned.compactMap(Commute.direction)), [.toSchool, .home])
+        let to = planned.first { Commute.direction($0) == .toSchool }!
+        SchoolCommute.record(from: to.start.addingTimeInterval(-300), to: to.end!.addingTimeInterval(-240), towardSchool: true, entries: &es)
+        let day = Days.on(Fx.mon(12), es, now: Fx.mon(12), calendar: cal).filter { Commute.direction($0.entry) == .toSchool }
+        XCTAssertEqual(day.map(\.source), [.sensor], "replaced, not kept beside it")
+    }
+
     func testTheUsualTripPicksTheWalkHome() {
         let walk = { (h: Int, m: Int, mins: Int) in
             MotionSpan(start: Fx.mon(h, m), end: Fx.mon(h, m).addingTimeInterval(Double(mins) * 60), kind: .walking, confidence: 2)
@@ -40,6 +71,15 @@ final class CommuteTests: XCTestCase {
         let r = Routine.fromLog(es, tree: CategoryTree(), now: Fx.mon(12, plusDays: 6), calendar: cal)
         XCTAssertEqual(r.first { $0.id == "from_school" }?.samples, [18, 18])
         XCTAssertEqual(r.first { $0.id == "to_school" }?.samples, [])
+    }
+
+    func testLeavingNearThePlannedTripIsTheTripToSchool() {
+        let planned = Entry(title: "To school", start: Fx.mon(9, 10), end: Fx.mon(9, 30), category: CategoryTree.travel, source: .plan)
+        XCTAssertTrue(SchoolCommute.isLeaveTime(Fx.mon(9, 25), window: nil, entries: [planned], calendar: Fx.cal), "a late start")
+        XCTAssertFalse(SchoolCommute.isLeaveTime(Fx.mon(8, 0), window: nil, entries: [planned], calendar: Fx.cal))
+        XCTAssertTrue(SchoolCommute.isLeaveTime(Fx.mon(8, 0), window: nil, entries: [], calendar: Fx.cal), "no plan: the default window")
+        XCTAssertFalse(SchoolCommute.isLeaveTime(Fx.mon(8, 0), window: SchoolLeaveWindow(from: TimeOfDay(9), to: TimeOfDay(9, 40)),
+                                                 entries: [planned], calendar: Fx.cal))
     }
 
     func testAWalkOwnsItsTimeWhenAnAppIsOpen() {

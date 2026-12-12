@@ -189,7 +189,7 @@ final class EntryAlarmTests: XCTestCase {
     let cal = Fx.cal
 
     func medicine(approved: Bool) -> Entry {
-        Entry(title: "Take medicine", start: Fx.mon(21), end: Fx.mon(21), category: CategoryTree.other,
+        Entry(title: "Take medicine", start: Fx.mon(21), end: Fx.mon(21), category: CategoryTree.unlabelled,
               repeats: .weekly([1, 2, 3, 4, 5, 6, 7]), alert: Alert(.alarm, approved: approved), source: .you)
     }
 
@@ -225,17 +225,14 @@ final class EntryAlarmTests: XCTestCase {
 
     func testInsightPassProposesAlarmsInsteadOfAddingThem() {
         let essay = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(23, plusDays: 3), estimateMinutes: 240)
-        let out = InsightPass.Output(headline: "Week", wins: [], suggestions: [], changes: [
-            .init(type: "alarm", time: "16:55", alarm_kind: "clock", label: "Reading at 5", scope: #"{"weekdays":[2,3,4,5,6]}"#, reason: "Missed 4 of 5"),
-            .init(type: "alarm", task: Ref.task(essay.id), minutes: 60, alarm_kind: "before_due", reason: "Due tonight"),
-        ])
+        let out = InsightPass.Output(findings: [], alarm: .init(alarm_kind: "clock", label: "Reading at 5", scope: #"{"weekdays":[2,3,4,5,6]}"#,
+                                                               time: "16:55", reason: "Missed 4 of 5"))
         let p = InsightPass.proposals(out, items: [essay], now: Fx.mon(20), calendar: cal)
         XCTAssertEqual(p.count, 1, "one a run")
         XCTAssertEqual(p[0].source, .insight)
         XCTAssertTrue(p[0].addsAlarm)
         XCTAssertEqual(p[0].ops[0].fields.start, "2026-11-17 16:55", "16:55 has passed today, so tomorrow")
-        XCTAssertTrue(InsightPass.drafts(out, runId: UUID(), items: [essay], now: Fx.mon(20), model: "m", calendar: cal).isEmpty,
-                      "never applied as a change")
+        XCTAssertTrue(InsightPass.findings(out, items: [essay], goals: [], now: Fx.mon(20)).isEmpty, "never applied as a change")
         var s = BoxState()
         let r = BoxApplier.apply(p[0].ops, to: &s, now: Fx.mon(20), calendar: cal, approved: true)
         XCTAssertTrue(r.problems.isEmpty, "\(r.problems)")

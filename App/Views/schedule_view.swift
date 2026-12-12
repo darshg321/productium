@@ -206,6 +206,9 @@ struct DayEntryList: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if !due.isEmpty { dueCard(due).padding(.horizontal, 16).padding(.top, 12) }
+                        if let budget = model.state.plan.budget(on: day, calendar: cal), !budget.queue.isEmpty {
+                            queueCard(budget, today: cal.isDate(day, inSameDayAs: now), now: now).padding(.horizontal, 16).padding(.top, 12)
+                        }
                         grid(rows: planned, actual: actual, gaps: gaps, worked: worked, span: span, now: now)
                             .padding(.trailing, 12).padding(.top, 12).padding(.bottom, 24)
                     }
@@ -354,6 +357,34 @@ struct DayEntryList: View {
                     Text(t.due.hm).monospacedDigit().foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 14).frame(minHeight: 46)
+            }
+        }
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    /// v2.0 §5.4 #3: the day's work is a queue beside the grid, not blocks on it: minutes and an order, and for
+    /// today a forecast of when it would be done, labelled as one.
+    private func queueCard(_ budget: DayBudget, today: Bool, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Queue").font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(minutesLabel(today ? budget.left : budget.share, .long) + (today ? " left" : "")).monospacedDigit().foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14).frame(minHeight: 40)
+            ForEach(budget.queue) { q in
+                Divider().padding(.leading, 14)
+                HStack(spacing: 12) {
+                    Text(q.title).lineLimit(1)
+                    Spacer()
+                    Text(minutesLabel(q.minutes, .long)).monospacedDigit().foregroundStyle(.secondary)
+                }
+                .font(.subheadline).padding(.horizontal, 14).frame(minHeight: 38)
+            }
+            if today, let forecast = model.standing(now: now).forecast(model.cal) {
+                Divider().padding(.leading, 14)
+                Text("\(forecast) (a forecast, in any order)").font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 14).frame(minHeight: 34)
             }
         }
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))

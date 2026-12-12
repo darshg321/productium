@@ -29,6 +29,21 @@ final class CategoriesTests: XCTestCase {
         XCTAssertEqual(es[3].category, CategoryTree.essentials, "v1.8: asking a teacher is an errand")
     }
 
+    func testATaskWithNoCategoryIsFiledByItsPurposeNotAsStudying() {
+        var tree = CategoryTree()
+        var project = WorkItem(title: "asic", kind: .project, due: Fx.mon(20, plusDays: 9))
+        var items = [project, WorkItem.step(of: project, title: "Floorplan", minutes: 60, after: nil, createdAt: Fx.mon(9)),
+                     WorkItem(title: "Chem quiz", kind: .quiz, due: Fx.mon(9, plusDays: 2))]
+        XCTAssertEqual(tree.fileTasks(&items), 3)
+        let projects = tree.find("Projects", under: CategoryTree.work)?.id
+        XCTAssertNotNil(projects)
+        XCTAssertEqual(items.map(\.category), [projects, projects, CategoryTree.studying])
+        project.category = projects
+        var entries = [Entry(title: "asic", start: Fx.mon(16), end: Fx.mon(17), category: projects ?? "", taskId: project.id, source: .plan)]
+        XCTAssertEqual(tree.refileStudy(entries: &entries, items: &items), 0, "nothing moves back and forth on the next refresh")
+        XCTAssertEqual(tree.taskCategory(items[1]), projects)
+    }
+
     func testOrderedListsParentsBeforeChildrenAndSiblingsByName() {
         var tree = CategoryTree()
         let english = tree.add("English", under: CategoryTree.school)!.id

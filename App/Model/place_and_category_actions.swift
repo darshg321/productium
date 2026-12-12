@@ -10,8 +10,7 @@ extension AppModel {
     func noteVisit(_ v: PlaceVisit) {
         state.trace.add(v)
         state.visits = Array(state.trace.visits.suffix(200))
-        if LocationService.shared.status == .authorizedAlways,
-           let place = state.places.first(where: { p in
+        if let place = state.places.first(where: { p in
                (p.id == "home" || p.id == "school")
                    && PlaceTime.distance(p.latitude, p.longitude, v.latitude, v.longitude) <= p.radius
            }) {
@@ -76,8 +75,10 @@ extension AppModel {
         commit(.save)
     }
 
+    /// v2.0 §5.1: one commute detector. An arrival at school or home (a geofence, a visit, a stay) makes the trip from
+    /// when you really left; the walks (`recordSchoolWalks`) and then the usual length fill in when nothing saw it.
     func recordSchoolArrival(_ place: String, at arrival: Date) {
-        guard state.integrations.location, LocationService.shared.status == .authorizedAlways, isSchoolDay(arrival) else { return }
+        guard state.integrations.location, isSchoolDay(arrival) else { return }
         let towardSchool = place == "school"
         let origin = towardSchool ? "home" : "school"
         let geofence = LocalStore.defaults.double(forKey: LocalStore.Key.commuteDeparture(origin))
@@ -88,20 +89,15 @@ extension AppModel {
     }
 
     func isSchoolLeaveTime(_ at: Date) -> Bool {
-        if let window = state.prefs.schoolLeaveWindow { return window.contains(at, calendar: cal) }
-        if let planned = state.entries.first(where: { $0.source == .plan && $0.title.plainKey == "walktoschool"
-            && cal.isDate($0.start, inSameDayAs: at) }) {
-            return abs(at.timeIntervalSince(planned.start)) <= 30 * 60
-        }
-        return SchoolLeaveWindow().contains(at, calendar: cal)
+        SchoolCommute.isLeaveTime(at, window: state.prefs.schoolLeaveWindow, entries: state.entries, calendar: cal)
     }
 
     func recordSchoolWalks(now: Date) {
-        guard state.integrations.location, LocationService.shared.status == .authorizedWhenInUse else { return }
         let today = Days.dayInterval(now, cal)
         guard isSchoolDay(now) else { return }
-        let schoolEnd = Days.expand(state.entries, in: today, now: now, book: state.dayRules, calendar: cal)
-            .filter { $0.entry.source != .plan && state.categories.isUnder($0.category, CategoryTree.school) }.map(\.end).max()
+        let classes = Days.expand(state.entries, in: today, now: now, book: state.dayRules, calendar: cal)
+            .filter { $0.entry.source != .plan && state.categories.isUnder($0.category, CategoryTree.school) }
+        let schoolEnd = classes.map(\.end).max()
         let rs = routines
         let walks = SchoolCommute.walks(state.motion, day: today, now: now, schoolEnd: schoolEnd, leaving: isSchoolLeaveTime,
                                         usual: (rs.first { $0.id == "to_school" }?.range, rs.first { $0.id == "from_school" }?.range))
@@ -110,6 +106,20 @@ extension AppModel {
         }
         if let walk = walks.home {
             SchoolCommute.record(from: walk.start, to: walk.end, towardSchool: false, entries: &state.entries)
+        }
+        // The last fallback: nothing saw the trip, so it is the usual length from when you really left (the
+        // geofence's exit that day, else the first class or the last one's end). `record` keeps one each way.
+        func exit(_ place: String) -> Date? {
+            let at = LocalStore.defaults.double(forKey: LocalStore.Key.commuteDeparture(place))
+            return at > 0 && cal.isDate(Date(timeIntervalSince1970: at), inSameDayAs: now) ? Date(timeIntervalSince1970: at) : nil
+        }
+        if let first = classes.map(\.start).min(), first <= now, let usual = rs.first(where: { $0.id == "to_school" && $0.enabled })?.minutes {
+            let left = exit("home").flatMap { isSchoolLeaveTime($0) && $0 < first ? $0 : nil } ?? first.addingTimeInterval(-Double(usual) * 60)
+            SchoolCommute.estimate(departure: left, towardSchool: true, usualMinutes: usual, now: now, entries: &state.entries)
+        }
+        if let end = schoolEnd, end <= now, let usual = rs.first(where: { $0.id == "from_school" && $0.enabled })?.minutes {
+            let left = exit("school").flatMap { $0 >= end.addingTimeInterval(-30 * 60) ? $0 : nil } ?? end
+            SchoolCommute.estimate(departure: left, towardSchool: false, usualMinutes: usual, now: now, entries: &state.entries)
         }
     }
 
@@ -147,7 +157,9 @@ extension AppModel {
     /// The taxonomy pass (C5): at most daily, when new leaves filled up or weekly.
     func taxonomyPass() async {
         let now = Date()
-        guard TaxonomyPass.due(tree: state.categories, entries: state.entries, log: state.taxonomy, now: now), aiAllowed(.taxonomy) else { return }
+        // v2.0 §5.5: background passes wait while the Box is busy (they share the server's few slots).
+        guard !busy.contains(.dump), TaxonomyPass.due(tree: state.categories, entries: state.entries, log: state.taxonomy, now: now),
+              aiAllowed(.taxonomy) else { return }
         state.taxonomy.lastRun = now
         aiWorking = "Sorting categories"
         defer { aiWorking = nil }

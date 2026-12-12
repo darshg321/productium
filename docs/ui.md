@@ -2,6 +2,23 @@
 
 Views only render and call `AppModel`; logic is in core.
 
+## v2.0 screens (plan_v2.0.md §5.11)
+
+- Today (`today_view.swift`, `today_budget.swift`): the running row, the Box, one alert at most (the runaway
+  question, a setup problem or a deadline's decision, an approval, a question), `BudgetCard` (the one ring with the
+  queue: the top item large with Start, then "When You're Ahead"), `GapStrip` (gaps to label: a guess, Choose, In
+  Pieces, Not Sure), `CloseDayCard` in the evening (`CloseDaySheet`), then Start / Switch To. `SessionFeelCard`
+  follows a stopped task session.
+- Review (`ReviewView.swift`, `review_page.swift`) is one page: Am I on Pace (14 days of load, each deadline's
+  runway), Where Did the Time Go (this week beside last, a row per course, required against open work, tracked /
+  unlabelled / still open, trends by week), What Did We Learn (at most three findings, each with its evidence and one
+  Apply), then Goals and Partner.
+- Goals (`goals_view.swift`): the overall level and each goal's level and hours; limits apart.
+- The Box (`BoxViews.swift`) echoes the message at once and shows the reply as it streams; a local command shows a
+  chip with Undo; "Count toward …?" asks before an entry is linked to a look-alike task.
+- Group (`group_view.swift`): budget progress, level, closed days and the shared streak; Nudge (a line) and a mute
+  per person. Settings lost Goals' second screen and Celebrations.
+
 ## 11. UI structure (iOS design language, no custom chrome)
 
 Four tabs (`RootView`): Today · Schedule · Tasks · Review; Settings is behind Review's gear. Day titles say Today,

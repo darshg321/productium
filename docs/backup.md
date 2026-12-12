@@ -15,7 +15,9 @@ when to grant background execution; the next launch or foreground catches a miss
 - **Folder:** with none picked, the app's own Documents/Backups (Files → On My iPhone, `UIFileSharingEnabled`; kept
   out of the export's `files`; lost if the app is deleted); or a folder you pick (iCloud Drive; `BackupService`,
   security-scoped bookmark in the Keychain so a reinstall can find it). Files are named by `BackupFiles.name`
-  (`Productium-<yyyy-MM-dd>-<epoch>.json`), the newest `BackupFiles.keep` kept. Onboarding offers "Restore from
+  (`Productium-<yyyy-MM-dd>-<epoch>.json`; `ProductiumDev-…` from a dev build, so the two never prune or offer each
+  other's), the newest `BackupFiles.keep` kept. A failed write is retried after `BackupFiles.retryAfter`, lands in the
+  app's own Backups folder meanwhile, and a failing folder no longer counts as a copy (`Recovery.problem`). Onboarding offers "Restore from
   Friday's backup" when the remembered folder has one, else a file picker. Restores go through the migrations (a
   bad element of an array is dropped, the rest restored; a newer backup is refused).
 - **Server:** each backup is also sent to the server (`ServerBackup`): zlib-compressed, sealed with AES-GCM under

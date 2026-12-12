@@ -25,13 +25,10 @@ final class ChangeLogTests: XCTestCase {
         XCTAssertEqual(problems.count, 2, "\(problems)")
         XCTAssertEqual(s.policy.maxBlockMinutes, 45, "at most -10 a change")
         XCTAssertEqual(s.policy.capacityMultiplier, 0.9, "at most -0.1 a change")
-        XCTAssertEqual(s.policy.intentions.count, 1)
+        XCTAssertTrue(problems.contains("If-then reminders were removed in 2.0"), "a stored kind that 2.0 no longer makes")
         XCTAssertEqual(s.prefs.sleepNeedMinutes, 540)
         XCTAssertEqual(log.applied[0].from, "55")
         XCTAssertEqual(log.applied[0].to, "45")
-        let nudges = NudgePlanner.plan(Fx.nudgeInput(now: Fx.mon(18), calendar: cal, plan: .empty, items: [], settings: NudgeSettings(),
-                                                  policy: s.policy))
-        XCTAssertTrue(nudges.contains { $0.kind == .intention && $0.at == Fx.mon(15, 30, plusDays: 1) })
     }
 
     func testOncePerWeekRevertNoRetryAndPins() {

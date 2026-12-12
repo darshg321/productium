@@ -17,8 +17,8 @@ from conftest import GOOD, upstream  # noqa: E402
 
 
 G, M, K = "group-abcdefgh", "member-abcdefgh", "memberkey-abcdefgh"
-POST = {"name": " Sam ", "usual": 70, "days": [{"d": "2026-11-27", "score": 140, "tracked": 88, "work": 200,
-                                                 "met": 1, "missed": 0, "scroll": 30}]}
+POST = {"name": " Sam "}
+PROGRESS = {"share": 135, "done": 60, "level": 7, "minutes": 2480, "streak": 4, "closed": ["2026-12-09", "2026-12-10"]}
 
 
 def test_backup_proposal_is_separate_from_automatic_uploads(client, tmp_path):
@@ -41,12 +41,12 @@ def test_leaderboard_rows(client):
     auth = {"Authorization": f"Bearer {K}"}
     assert client.put(f"/v1/g/{G}/m/{M}", json=POST, headers=auth).json() == {"ok": True}
     [m] = client.get(f"/v1/g/{G}").json()["members"]
-    assert m["id"] == M and m["name"] == "Sam" and m["days"][0]["score"] == 100 and m["at"] > 0
+    assert m == {"id": M, "name": "Sam", "at": m["at"]} and m["at"] > 0
     assert "key_hash" not in m and "keyHash" not in m
     other = {"Authorization": "Bearer someone-elses-key"}
     assert client.put(f"/v1/g/{G}/m/{M}", json=POST, headers=other).status_code == 403
     assert client.delete(f"/v1/g/{G}/m/{M}", headers=other).status_code == 403
-    assert client.put(f"/v1/g/{G}/m/{M}", json={"name": "x", "days": [{"d": "bad"}]}, headers=auth).status_code == 400
+    assert client.put(f"/v1/g/{G}/m/{M}", json={"name": "   "}, headers=auth).status_code == 400
     assert client.put(f"/v1/g/{G}/m/{M}", content=b"{", headers=auth).status_code == 400
     assert client.put(f"/v1/g/{G}/m/{M}", content=b"x" * 5000, headers=auth).status_code == 413
     assert client.get("/v1/g/short").status_code == 404
@@ -64,10 +64,8 @@ def test_group_activity_is_members_only_and_expires(client, monkeypatch):
     viewer_auth = {"Authorization": "Bearer viewer-key"}
     now = int(time.time())
     block = {"title": "Editing", "category": "Work", "start": now - 180, "end": now - 60, "note": "private"}
-    rings = {"workMinutes": 2, "workGoal": 60, "wakingMinutes": 4, "trackedMinutes": 3, "gaps": 0,
-             "limitMinutes": 0, "limitGoal": 30}
-    activity = {"dayStart": now - 240, "dayEnd": now - 240 + 86400, "schedule": [block], "last": block,
-                "current": {"title": "Drawing", "category": "Work", "start": now - 60}, "rings": rings}
+    activity = {"dayStart": now - 240, "dayEnd": now - 240 + 86400, "schedule": [block], "last": block, "planned": [],
+                "current": {"title": "Drawing", "category": "Work", "start": now - 60}, "progress": PROGRESS}
     assert client.get(live).status_code == 401
     assert client.put(live, json=activity, headers=auth).status_code == 403
     assert client.put(member, json=POST, headers=auth).status_code == 200
@@ -81,7 +79,7 @@ def test_group_activity_is_members_only_and_expires(client, monkeypatch):
     assert client.put(live, json=activity, headers=auth).status_code == 429
     members = client.get(viewer + "/activity", headers=viewer_auth).json()["members"]
     saved = next(row["activity"] for row in members if row["id"] == M)
-    assert saved["rings"] == rings and saved["current"]["title"] == "Drawing"
+    assert saved["progress"] == PROGRESS and saved["current"]["title"] == "Drawing"
     assert "note" not in saved["schedule"][0] and "note" not in saved["last"]
     assert saved["planned"] == [{"title": "Essay", "category": "Work", "start": block["start"], "end": block["end"]}]
     assert all("activity" not in row for row in client.get(f"/v1/g/{G}").json()["members"])
@@ -108,13 +106,10 @@ def test_group_activity_keeps_past_days(client, monkeypatch):
     auth = {"Authorization": f"Bearer {K}"}
     assert client.put(member, json=POST, headers=auth).status_code == 200
     now = int(time.time())
-    rings = {"workMinutes": 2, "workGoal": 60, "wakingMinutes": 4, "trackedMinutes": 3, "gaps": 0,
-             "limitMinutes": 0, "limitGoal": 30}
-
     def day(start: int, title: str) -> dict:
         block = {"title": title, "category": "Work", "start": start + 60, "end": start + 120}
-        return {"dayStart": start, "dayEnd": start + 86400, "schedule": [block], "last": block,
-                "current": {"title": "Drawing", "category": "Work", "start": start + 130}, "rings": rings}
+        return {"dayStart": start, "dayEnd": start + 86400, "schedule": [block], "last": block, "planned": [],
+                "current": {"title": "Drawing", "category": "Work", "start": start + 130}, "progress": PROGRESS}
 
     yesterday = now - 86400 - 300
     from productium_server import app as server_app
@@ -187,6 +182,48 @@ def test_group_picks_are_binding_and_one_a_day(client):
     assert client.delete(friend, headers=friend_auth).status_code == 200
     rows = client.get(me + "/activity", headers=auth).json()["members"]
     assert next(r for r in rows if r["id"] == M)["picks"] == []
+
+
+def test_a_nudge_carries_a_message_and_is_limited_per_sender(client):
+    from productium_server import board
+
+    me, friend = f"/v1/g/{G}/m/{M}", f"/v1/g/{G}/m/member-friend"
+    auth, friend_auth = {"Authorization": f"Bearer {K}"}, {"Authorization": "Bearer friend-key"}
+    assert client.put(me, json={"name": "Darsh"}, headers=auth).status_code == 200
+    assert client.put(friend, json={**POST, "name": "Fish"}, headers=friend_auth).status_code == 200
+    send = {"to": M, "text": "  you   said 7pm for the essay  "}
+    assert client.post(friend + "/nudge", json=send, headers=auth).status_code == 403
+    assert client.post(friend + "/nudge", json={**send, "to": "member-friend"}, headers=friend_auth).status_code == 400, "not yourself"
+    assert client.post(friend + "/nudge", json={**send, "to": "member-nobody"}, headers=friend_auth).status_code == 400
+    assert client.post(friend + "/nudge", json={**send, "text": "   "}, headers=friend_auth).status_code == 400
+    assert client.post(friend + "/nudge", json=send, headers=friend_auth).json() == {"ok": True}
+    assert client.get(me + "/nudges", headers=friend_auth).status_code == 403
+    [n] = client.get(me + "/nudges", headers=auth).json()["nudges"]
+    assert (n["from"], n["fromName"], n["text"]) == ("member-friend", "Fish", "you said 7pm for the essay")
+    assert client.get(me + "/nudges", params={"after": n["at"]}, headers=auth).json() == {"nudges": []}
+    assert client.get(me + "/nudges", params={"after": "soon"}, headers=auth).status_code == 400
+    long = {"to": M, "text": "x" * 500}
+    for _ in range(board.Board.NUDGES_PER_DAY - 1):
+        assert client.post(friend + "/nudge", json=long, headers=friend_auth).status_code == 200
+    assert client.post(friend + "/nudge", json=send, headers=friend_auth).status_code == 429, "a few a day per sender"
+    assert client.post(me + "/nudge", json={"to": "member-friend", "text": "back at you"}, headers=auth).status_code == 200
+    assert len(client.get(me + "/nudges", headers=auth).json()["nudges"][-1]["text"]) == board.Board.MAX_NUDGE_CHARS
+    assert client.delete(friend, headers=friend_auth).status_code == 200
+    assert client.get(me + "/nudges", headers=auth).json() == {"nudges": []}
+
+
+def test_the_live_day_carries_budget_progress_and_closed_days(client):
+    me = f"/v1/g/{G}/m/{M}"
+    auth = {"Authorization": f"Bearer {K}"}
+    assert client.put(me, json=POST, headers=auth).status_code == 200
+    now = int(time.time())
+    day = {"dayStart": now - 240, "dayEnd": now - 240 + 86400, "schedule": [], "planned": []}
+    assert client.put(me + "/activity", json=day, headers=auth).status_code == 400, "progress is part of the day"
+    assert client.put(me + "/activity", json={**day, "progress": {**PROGRESS, "closed": ["tuesday"]}}, headers=auth).status_code == 400
+    sent = {**PROGRESS, "closed": ["2026-12-10", "2026-12-09", "2026-12-10"]}
+    assert client.put(me + "/activity", json={**day, "progress": sent}, headers=auth).status_code == 200
+    [row] = client.get(me + "/activity", headers=auth).json()["members"]
+    assert row["activity"]["progress"] == PROGRESS
 
 
 def test_a_failed_write_leaves_nothing_behind(tmp_path):

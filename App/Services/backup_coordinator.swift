@@ -11,7 +11,8 @@ extension AppModel {
         // v1.6 G2: one write at a time; taps while it writes are the same backup.
         guard !backingUp, state.onboarded else { return }
         let now = Date()
-        let localDue = force || BackupFiles.isDue(last: state.backup.lastWrite, now: now)
+        let localDue = force || BackupFiles.isDue(last: state.backup.lastWrite,
+                                                  failedAt: state.backup.failing ? state.backup.lastErrorAt : nil, now: now)
         let serverDue = ClaudeClient.shared.serverConfigured
             && (force || (BackupFiles.isDue(last: ServerBackup.lastAt, now: now)
                           && now.timeIntervalSince(ServerBackup.lastTry ?? .distantPast) > 3600))
@@ -28,7 +29,7 @@ extension AppModel {
         }
         if localDue {
             do {
-                let name = try BackupService.write(data, now: Date(), calendar: cal)
+                let name = try await BackupService.write(data, now: Date(), calendar: cal)
                 lastBackupBytes = data.count
                 state.backup.lastWrite = Date()
                 state.backup.lastFile = name
@@ -36,6 +37,12 @@ extension AppModel {
                 log(.storage, "backup_written", ["file": name, "bytes": "\(data.count)"])
             } catch {
                 recordBackupError(error)
+                // The picked folder failed: the file still lands in the app's own folder, and the error stays shown.
+                if BackupService.hasFolder, let name = try? await BackupService.writeDefault(data, now: Date(), calendar: cal) {
+                    lastBackupBytes = data.count
+                    state.backup.lastFile = name
+                    log(.storage, "backup_written_locally", ["file": name])
+                }
             }
         }
         if serverDue { await uploadServerBackup(data) }
@@ -63,8 +70,8 @@ extension AppModel {
     }
 
     /// H2: a fresh install that can still reach the old backup folder.
-    func backupToOffer() -> RestorePreview? {
-        guard !state.onboarded, BackupService.hasFolder, let b = BackupService.newest() else { return nil }
+    func backupToOffer() async -> RestorePreview? {
+        guard !state.onboarded, BackupService.hasFolder, let b = await BackupService.newest() else { return nil }
         return RestorePreview(exportedAt: b.exportedAt, summary: BackupFiles.offer(b, now: Date(), calendar: cal), bundle: b)
     }
 
@@ -167,21 +174,8 @@ extension AppModel {
         "Productium Export \(Date().formatted(.iso8601.year().month().day()))"
     }
 
-    func readBackup(from url: URL) throws -> RestorePreview {
-        let access = url.startAccessingSecurityScopedResource()
-        defer { if access { url.stopAccessingSecurityScopedResource() } }
-        // Coordinated so a file in iCloud Drive that isn't on the phone yet is downloaded first.
-        var coordinated: NSError?
-        var read: Result<Data, Error> = .failure(ExportBundle.ReadError.unreadable("the file couldn't be opened"))
-        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinated) { u in
-            read = Result { try Data(contentsOf: u, options: .mappedIfSafe) }
-        }
-        if let coordinated { throw ExportBundle.ReadError.unreadable(coordinated.localizedDescription) }
-        let data: Data
-        do { data = try read.get() } catch let e as ExportBundle.ReadError { throw e } catch {
-            throw ExportBundle.ReadError.unreadable(error.localizedDescription)
-        }
-        let b = try ExportBundle.read(data)
+    func readBackup(from url: URL) async throws -> RestorePreview {
+        let b = try await BackupService.read(url)
         return RestorePreview(exportedAt: b.exportedAt, summary: b.summary, bundle: b)
     }
 

@@ -29,8 +29,15 @@ extension Planner.Context {
                                 bedtime: bedtime, nextWake: nextWake, free: free, fixed: fixed,
                                 studyCap: cap, freeFloor: floor, freeTotal: free.reduce(0) { $0 + $1.minutes })
             d.maxBlock = lim.maxBlockMinutes ?? Int.max
+            if i == 0 { d.studyUsed = workDone(on: day) }
             days.append(d)
         }
+    }
+
+    /// Work already tracked that day: it counts toward the day's cap.
+    func workDone(on day: Date) -> Int {
+        AdherenceLearner.work(input.entries, day: Days.dayInterval(day, cal), tree: input.categories, now: input.now)
+            .reduce(0) { $0 + Int($1.end.timeIntervalSince($1.start) / 60) }
     }
 
     /// The day's classes and events (not task sessions), as anchors for routines.
@@ -74,10 +81,6 @@ extension Planner.Context {
                                       start: de.start, end: de.end, title: de.title, itemId: de.taskId,
                                       hint: de.taskId != nil ? "You chose this time" : nil, sourceId: "entry:\(de.id)"))
         }
-        for b in input.locked where b.end > day && b.start < tomorrow {
-            busy.append(Interval(start: b.start, end: b.end))
-            fixed.append(b)
-        }
         return (busy, fixed)
     }
 
@@ -87,10 +90,8 @@ extension Planner.Context {
         let beliefs = input.beliefs
         let meals = entries(on: day).filter { $0.source != .plan && input.categories.isUnder($0.category, CategoryTree.meals) }
             + openEntries(on: day).filter { $0.title.plainKey.contains("lunch") }
-        let mealCap = input.items.filter { $0.isOpen && $0.due > day }.compactMap(\.mealMinutes).min()
         for (meal, title) in [("lunch", "Lunch"), ("dinner", "Dinner")] where prefs.assumeRoutines != false {
-            let learned = beliefs.minutes("routines.\(meal)Minutes")
-            let minutes = mealCap.map { min(learned, max(10, $0)) } ?? learned
+            let minutes = beliefs.minutes("routines.\(meal)Minutes")
             let s = at(day, TimeOfDay(minutes: beliefs.minutes("routines.\(meal)Time")))
             let e = s.addingTimeInterval(Double(minutes) * 60)
             guard minutes > 0, !meals.contains(where: { $0.start < e.addingTimeInterval(5400) && s.addingTimeInterval(-5400) < $0.end }),

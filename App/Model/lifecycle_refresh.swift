@@ -184,11 +184,8 @@ extension AppModel {
         await refreshLog(forceSensors: force)
         learnCapacities()
         learnAdherence()
-        // v1.8: the weekly scrolling taper only runs for a scrolling limit you set; it's never on by default.
-        let scrollingGoal = state.goals.contains { $0.limitsScrolling(tree: state.categories) }
-        if scrollingGoal, let note = state.taper.update(days: state.screen, now: Date(), calendar: cal) {
-            toast = note
-        }
+        // v2.0 §5.1: an entry left running far past any plausible length is ended; the real end is asked once.
+        stopRunaway()
         state.prune(now: Date())
         recordMissedBlocks()
         followTimeZone()

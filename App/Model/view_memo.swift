@@ -24,7 +24,7 @@ extension AppModel {
     func ring(in range: DateInterval, now: Date) -> RingModel {
         memo("whereRing", now: now, extra: "\(range.start.timeIntervalSince1970)|\(range.end.timeIntervalSince1970)") {
             RingModel.make(entries: state.entries, tree: state.categories, range: range, now: now, forecast: [:],
-                           book: state.dayRules, homeArrivals: state.homeArrivals(in: range), calendar: cal)
+                           book: state.dayRules, calendar: cal)
         }
     }
 
@@ -101,12 +101,11 @@ struct MemoInputs: Equatable {
     let planHistory: [DayKey: [PlannedBlock]]
     let quickStarts: QuickStarts
     let goals: [Goal]
-    let taper: ScreenTaper
     let prefs: Preferences
 
     init(_ state: AppState) {
         entries = state.entries; items = state.items; categories = state.categories; dayRules = state.dayRules
-        dayPlans = state.dayPlans; planHistory = state.planHistory; quickStarts = state.quickStarts; goals = state.goals; taper = state.taper
+        dayPlans = state.dayPlans; planHistory = state.planHistory; quickStarts = state.quickStarts; goals = state.goals
         prefs = state.prefs
     }
 }

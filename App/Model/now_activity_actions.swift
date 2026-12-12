@@ -11,7 +11,6 @@ extension AppModel {
                              paused: state.paused, resumedEnds: resumedEnds,
                              schoolDay: isSchoolDay(now), lastMood: state.moods.map(\.at).max())
         input.startRow = buttons.row
-        input.homeArrivals = state.homeArrivals(in: Days.dayInterval(now, cal))
         return NowActivity.make(input)
     }
 
@@ -21,7 +20,6 @@ extension AppModel {
         let foreground = UIApplication.shared.applicationState == .active
         RunningActivity.sync(nowState(), rings: rings(Date()), busy: aiWorking, foreground: foreground,
                             retryVisibility: retryVisibility)
-        checkRings()
     }
 
     /// A Now activity button (`NowActionIntent`), run in the app's process.

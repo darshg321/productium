@@ -21,6 +21,10 @@ extension AppModel {
 
     func choose(_ option: FitDecisions.Option, for d: FitDecision) {
         if option == .askExtension { return askForExtension(d) }
+        if option == .drop {
+            log(.planner, "fit_decision", ["option": option.rawValue, "minutes": "\(d.minutes)", "items": "\(d.items.count)"])
+            return clear(d.id, why: "Doesn't fit")
+        }
         let before = state.items
         let shortfalls = state.plan.shortfalls
         let entries = state.entries

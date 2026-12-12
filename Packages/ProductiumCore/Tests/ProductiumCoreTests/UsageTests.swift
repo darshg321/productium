@@ -63,7 +63,7 @@ final class UsageTests: XCTestCase {
 final class RoutingTests: XCTestCase {
     func testInteractiveIsSonnetOpusOnlyInTheBackgroundAndOldReflectionRecordsStillLoad() throws {
         for f in AIFeature.allCases {
-            let opus = f == .refine || f == .review
+            let opus = f == .refine || f == .review || f == .breakdown
             XCTAssertEqual(f.route, opus ? AIRoute(model: "opus", effort: "medium") : AIRoute(model: "sonnet", effort: "low"), "\(f)")
             if opus { XCTAssertTrue(f.isBackground) }
         }

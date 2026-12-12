@@ -245,7 +245,7 @@ struct ButtonEditor: View {
     @Environment(\.dismiss) private var dismiss
     let button: QuickStart
     @State private var title = ""
-    @State private var category: CategoryID = CategoryTree.other
+    @State private var category: CategoryID = CategoryTree.free
 
     var body: some View {
         NavigationStack {
@@ -376,44 +376,6 @@ struct QuestionCard: View {
 
 // MARK: - Catch Up's two parts: what were you doing, and assumed time to confirm
 
-struct GapsCard: View {
-    @Environment(AppModel.self) private var model
-    let now: Date
-
-    var body: some View {
-        let gaps = Goals.closedGaps(model.todaySlices(now), now: now, calendar: model.cal)
-        if !gaps.isEmpty {
-            let tiles = model.startButtons(now: now).row.prefix(5)
-            VStack(alignment: .leading, spacing: 8) {
-                SectionHeader("What Were You Doing?")
-                Card {
-                    ForEach(Array(gaps.enumerated()), id: \.element.start) { i, g in
-                        if i > 0 { Divider() }
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("\(g.start.hm) – \(g.end.hm)").font(.subheadline.weight(.semibold))
-                                Spacer()
-                                Text(minutesLabel(g.minutes, .long)).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(Array(tiles)) { b in
-                                        let c = Theme.color(category: b.category, tree: model.state.categories)
-                                        Button { model.logStretch(b.title, DateInterval(start: g.start, end: g.end)) } label: {
-                                            Label(b.title, systemImage: b.symbol ?? Theme.symbol(category: b.category, tree: model.state.categories))
-                                        }
-                                        .buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 8)).tint(c).font(.caption.weight(.medium))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 struct AssumedCard: View {
     @Environment(AppModel.self) private var model
     let now: Date
@@ -531,30 +493,6 @@ struct AlertCard: View {
                 FitDecisionView(decision: d, now: now)
                     .id(d.acknowledgeKey)
                     .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
-            }
-        }
-    }
-}
-
-/// From tonight's wind-down on: tomorrow's morning and first class, what's due (tests first) and the work planned.
-struct TomorrowCard: View {
-    let brief: TomorrowBrief
-
-    var body: some View {
-        Card {
-            CardHeader(title: "Tomorrow", symbol: "moon.stars", color: .indigo, detail: brief.workLine)
-            if !brief.morningLine.isEmpty {
-                Text(brief.morningLine).font(.subheadline)
-            }
-            ForEach(brief.due) { d in
-                HStack(spacing: 8) {
-                    Image(systemName: d.isTest ? "graduationcap.fill" : "calendar")
-                        .foregroundStyle(d.isTest ? Theme.focus : Color.secondary)
-                    Text(d.title).font(d.isTest ? Font.subheadline.weight(.semibold) : Font.subheadline).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(d.when).font(.footnote).foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
             }
         }
     }

@@ -101,13 +101,14 @@ extension Routine {
             for o in told where tree.isUnder(o.category, CategoryTree.gettingReady) { out[idx("get_ready")].observe(o.minutes) }
             let school = occ.filter { tree.isUnder($0.category, CategoryTree.school) }
             guard let first = school.map(\.start).min(), let last = school.map(\.end).max() else { continue }
-            let travel = told.filter { tree.isUnder($0.category, CategoryTree.travel) }
+            // An estimated trip was made from these numbers: it teaches nothing.
+            let travel = told.filter { tree.isUnder($0.category, CategoryTree.travel) && !Commute.isEstimated($0.entry) }
             // v1.8: a trip the phone recorded with its direction counts that way even outside the usual window.
-            if let t = travel.last(where: { $0.entry.note == "To school" && $0.end <= first.addingTimeInterval(10 * 60) })
+            if let t = travel.last(where: { Commute.direction($0.entry) == .toSchool && $0.end <= first.addingTimeInterval(10 * 60) })
                 ?? travel.last(where: { $0.end >= first.addingTimeInterval(-45 * 60) && $0.end <= first.addingTimeInterval(10 * 60) }) {
                 out[idx("to_school")].observe(t.minutes)
             }
-            if let t = travel.first(where: { $0.entry.note == "From school" && $0.start >= last.addingTimeInterval(-5 * 60) })
+            if let t = travel.first(where: { Commute.direction($0.entry) == .home && $0.start >= last.addingTimeInterval(-5 * 60) })
                 ?? travel.first(where: { $0.start >= last.addingTimeInterval(-5 * 60) && $0.start <= last.addingTimeInterval(30 * 60) }) {
                 out[idx("from_school")].observe(t.minutes)
             }

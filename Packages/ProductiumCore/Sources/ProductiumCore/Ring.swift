@@ -41,9 +41,8 @@ public struct RingModel: Hashable, Sendable {
 
     /// `forecast`: minutes per level-2 category for the part of the range after `now` (nil: what's planned).
     public static func make(entries: [Entry], tree: CategoryTree, range: DateInterval, now: Date, forecast: [CategoryID: Int]? = nil,
-                            previous: DateInterval? = nil, book: DayRuleBook = DayRuleBook(), homeArrivals: [Date] = [],
-                            calendar cal: Calendar) -> RingModel {
-        let log = TimeLog.Input(entries: entries, book: book, homeArrivals: homeArrivals)
+                            previous: DateInterval? = nil, book: DayRuleBook = DayRuleBook(), calendar cal: Calendar) -> RingModel {
+        let log = TimeLog.Input(entries: entries, book: book)
         let past = TimeLog.past(log, in: range, now: now, calendar: cal)
         var leaves = TimeLog.totals(past)
         var cats: [CategoryID: Int] = [:]

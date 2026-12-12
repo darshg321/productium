@@ -44,7 +44,7 @@ struct DrillSheet: View {
                                 Text(minutesLabel(s.minutes, .long)).font(.caption.monospacedDigit())
                             }
                         }
-                        .disabled(s.entry == nil || s.category == CategoryTree.transition)
+                        .disabled(s.entry == nil)
                     }
                 }
             }

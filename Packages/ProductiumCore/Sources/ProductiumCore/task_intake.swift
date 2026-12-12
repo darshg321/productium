@@ -186,7 +186,7 @@ public enum TaskApproval {
         return receipt
     }
 
-    private static func addingSteps(_ drafts: [TaskApprovalStep], to parent: WorkItem, items: inout [WorkItem],
+    static func addingSteps(_ drafts: [TaskApprovalStep], to parent: WorkItem, items: inout [WorkItem],
                                    source: TaskSourceLink?, now: Date) {
         guard parent.parentId == nil, parent.isOpen else { return }
         let existing = items.filter { $0.parentId == parent.id }

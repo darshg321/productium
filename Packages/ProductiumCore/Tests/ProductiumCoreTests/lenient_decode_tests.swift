@@ -59,9 +59,9 @@ final class LenientDecodeTests: XCTestCase {
     }
 
     func testStoredTypesUseIt() throws {
-        let r = try JSONDecoder().decode(RewardSettings.self, from: Data(#"{"level":"loud","sound":true}"#.utf8))
-        XCTAssertEqual(r.level, .full)
-        XCTAssertTrue(r.sound)
+        let l = try JSONDecoder().decode(DayLedger.self, from: Data(#"{"closed":"yes","freezes":2}"#.utf8))
+        XCTAssertTrue(l.closed.isEmpty)
+        XCTAssertEqual(l.freezes, 2)
         let b = try JSONDecoder().decode(BackupState.self, from: Data(#"{"folderName":4,"lastFile":"a.json"}"#.utf8))
         XCTAssertNil(b.folderName)
         XCTAssertEqual(b.lastFile, "a.json")

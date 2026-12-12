@@ -18,18 +18,6 @@ struct ThinksView: View {
             } footer: {
                 Text("What Productium adjusted about how it plans and reminds you, from how your weeks went. Each one can be undone.")
             }
-            let reminders = model.state.policy.intentions.filter { $0.byStudent == true }
-            if !reminders.isEmpty {
-                Section("Your Reminders") {
-                    ForEach(reminders) { r in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(r.text)
-                            Text(r.trigger == IntentionNudge.Trigger.arriveHome ? "When you get home" : (r.time?.label ?? "")).font(.caption).foregroundStyle(.secondary)
-                        }
-                        .swipeActions { Button("Remove", role: .destructive) { model.removeReminder(r.id) } }
-                    }
-                }
-            }
             let gaps = model.state.telemetry.events.filter { $0.area == .gap && $0.name == "cant_do" }.suffix(30).reversed()
             if !gaps.isEmpty {
                 Section {

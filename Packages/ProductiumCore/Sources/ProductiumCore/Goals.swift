@@ -4,7 +4,8 @@ import Foundation
 // `TrackPrompts.goalMinutes` (it's what makes every other number trustworthy). Others are time in a category or group, per day or
 // week, at least or at most, or a count of tasks finished. Progress is counted, never a streak.
 
-/// A target in the UI ("2 h reading a week"), counted from the log; a `LifeGoal` is what it can work toward.
+/// A target in the UI ("2 h reading a week"), counted from the log. v2.0: each one that is time to put in is a
+/// skill with a level made of its hours (`Levels`).
 public struct Goal: Codable, Hashable, Identifiable, Sendable {
     public enum Measure: Codable, Hashable, Sendable {
         case category(CategoryID)
@@ -27,8 +28,6 @@ public struct Goal: Codable, Hashable, Identifiable, Sendable {
     public var origin: Origin
     public var createdAt: Date
     public var active: Bool
-    /// The life goal this target works toward (nil: an everyday target).
-    public var lifeGoalId: UUID?
 
     public init(id: UUID = UUID(), title: String, measure: Measure, period: Period, target: Int, direction: Direction = .atLeast,
                 origin: Origin = .you, createdAt: Date, active: Bool = true) {
@@ -122,13 +121,18 @@ public enum Goals {
     }
 
     public static func progress(_ g: Goal, entries: [Entry], tree: CategoryTree, items: [WorkItem], now: Date,
-                                book: DayRuleBook, homeArrivals: [Date], calendar cal: Calendar,
+                                book: DayRuleBook, calendar cal: Calendar,
                                 at day: Date? = nil) -> GoalProgress {
         let r = range(g.period, now: day ?? now, calendar: cal)
         let over = now >= r.end
-        let log = TimeLog.Input(entries: entries, book: book, homeArrivals: homeArrivals)
+        let log = TimeLog.Input(entries: entries, book: book)
         let slices = g.measure == .tasksDone ? [] : TimeLog.past(log, in: r, now: now, calendar: cal)
-        let value = g.value(slices, items: items, tree: tree, in: r)
+        var value = g.value(slices, items: items, tree: tree, in: r)
+        // v2.0: scrolling inside a class or a trip is a stripe on it, and still counts against the limit.
+        if g.counts(CategoryTree.scrolling, tree: tree) {
+            value += TimeLog.overlays(log, in: r, now: now, calendar: cal)
+                .filter { g.counts($0.entry.category, tree: tree) && !g.counts($0.over.category, tree: tree) }.reduce(0) { $0 + $1.minutes }
+        }
         let met = g.direction == .atLeast ? value >= g.target : value <= g.target
         let fraction = g.target == 0 ? (met ? 1 : 0) : min(1, Double(value) / Double(g.target))
         return GoalProgress(goal: g, value: value, range: r, met: met, periodOver: over, fraction: fraction)
@@ -136,20 +140,19 @@ public enum Goals {
 
     /// Days in `days` the goal was met (a count that can't break, I.1: "hit Study 2h on 18 days this month").
     public static func daysMet(_ g: Goal, days: [Date], entries: [Entry], tree: CategoryTree, items: [WorkItem], now: Date,
-                               book: DayRuleBook, homeArrivals: [Date], calendar cal: Calendar) -> Int {
+                               book: DayRuleBook, calendar cal: Calendar) -> Int {
         guard g.period == .day else { return 0 }
         return days.filter { d in
             let r = Days.dayInterval(d, cal)
             guard r.end <= now || cal.isDate(d, inSameDayAs: now) else { return false }
-            let p = progress(g, entries: entries, tree: tree, items: items, now: min(now, r.end), book: book, homeArrivals: homeArrivals,
-                             calendar: cal, at: d)
+            let p = progress(g, entries: entries, tree: tree, items: items, now: min(now, r.end), book: book, calendar: cal, at: d)
             return p.met && (g.direction == .atLeast || r.end <= now)
         }.count
     }
 
     /// For the running entry's notification and the Live Activity: the goal its category counts toward.
     public static func line(for e: Entry, goals: [Goal], entries: [Entry], tree: CategoryTree, items: [WorkItem], now: Date,
-                            book: DayRuleBook, homeArrivals: [Date], calendar cal: Calendar) -> String? {
+                            book: DayRuleBook, calendar cal: Calendar) -> String? {
         let hit = goals.filter { $0.active }.first { g in
             switch g.measure {
             case .category(let c): return tree.isUnder(e.category, c)
@@ -157,19 +160,18 @@ public enum Goals {
             default: return false
             }
         }
-        return hit.map { progress($0, entries: entries, tree: tree, items: items, now: now, book: book, homeArrivals: homeArrivals,
-                                calendar: cal).line }
+        return hit.map { progress($0, entries: entries, tree: tree, items: items, now: now, book: book, calendar: cal).line }
     }
 
     /// I2: after 14 days of entries, starting goals just above what you already do (achievable beats a stretch):
     /// the median day of Work › Studying plus 10%, and Scrolling capped at its median (rounded to 15 minutes).
     public static func suggest(entries: [Entry], tree: CategoryTree, existing: [Goal], now: Date, book: DayRuleBook,
-                               homeArrivals: [Date], calendar cal: Calendar) -> [Goal] {
+                               calendar cal: Calendar) -> [Goal] {
         let today = cal.startOfDay(for: now)
         let days = (1...14).compactMap { cal.date(byAdding: .day, value: -$0, to: today) }
         let firstEntry = entries.filter { $0.source == .you || $0.source == .sensor || $0.source == .health }.map(\.start).min()
         guard let first = firstEntry, first <= days.last! else { return [] }
-        let log = TimeLog.Input(entries: entries, book: book, homeArrivals: homeArrivals)
+        let log = TimeLog.Input(entries: entries, book: book)
         func perDay(_ c: CategoryID) -> [Int] {
             days.map { d in
                 TimeLog.past(log, in: Days.dayInterval(d, cal), now: now, calendar: cal)

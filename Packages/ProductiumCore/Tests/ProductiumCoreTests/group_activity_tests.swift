@@ -20,7 +20,7 @@ final class GroupActivityTests: XCTestCase {
         XCTAssertNil(activity.current?.end)
         XCTAssertEqual(activity.last?.title, state.categories.node(CategoryTree.work)?.name)
         XCTAssertEqual(activity.schedule.map(\.title), [try XCTUnwrap(activity.last?.title), "Dinner"])
-        XCTAssertEqual(activity.planned?.map(\.title), [try XCTUnwrap(activity.last?.title), "Dinner"], "the calendar event and the plan")
+        XCTAssertEqual(activity.planned.map(\.title), [try XCTUnwrap(activity.last?.title), "Dinner"], "the calendar event and the plan")
         let payload = try JSONEncoder().encode(activity)
         let json = try XCTUnwrap(String(data: payload, encoding: .utf8))
         for value in ["Private", "Yesterday", "placeId", "taskId", "topics", "note"] { XCTAssertFalse(json.contains(value)) }

@@ -12,6 +12,7 @@ extension AppModel {
         x.serverConnected = ClaudeClient.shared.serverConfigured
         x.serverBackupAt = ServerBackup.lastAt
         x.hasFolder = BackupService.hasFolder
+        x.folderFailing = state.backup.failing
         x.locationWanted = state.integrations.location
         switch LocationService.shared.status {
         case .authorizedAlways: x.location = "always"

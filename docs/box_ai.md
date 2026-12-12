@@ -2,6 +2,24 @@
 
 Language in, ops out; all scheduling stays deterministic code.
 
+## v2.0: three lanes (plan_v2.0.md §5.5)
+
+- On the phone, no model (`local_command.swift`): start / switch / stop, "8:57-9:30 asic", "asic 10 min ago", "past 30
+  min shower", "done X", "mood 4". Only when the name is exactly one existing tile (name or alias) or one open task;
+  it never creates anything and never acts on a typo. `Conversation.addLocal` records it outside the model's
+  history; the receipt has Undo.
+- Sonnet, low: plain Box turns. The reply is streamed (`AIRequest.stream`, `MessageStream`; the prompt asks for
+  `reply` first) and the message is echoed at once.
+- Opus, medium (`BoxRouting`): screenshots, timetables and long messages; one retry when Sonnet's ops all failed or
+  couldn't be read (`shouldEscalate`); task intake with its split (`task_split.swift`); the weekly review.
+- Context (`BoxContext`): each series is sent once (a day lists a repeating entry only when it differs), planned
+  routines only through tomorrow, plus the plan as budgets and queues, what's short, today's mood, why Next is
+  next, the track record and About You. A conversation whose cache has expired is archived, not replayed
+  (`Conversation.startFreshIfCold`). Insight, refine and taxonomy passes wait while the Box is busy.
+- The weekly pass (`InsightPass`) writes no note: at most three findings, each with evidence and one change applied
+  only on Apply (`ReviewFindings.apply`, listed in What Productium Thinks), and the About You lines, applied at once.
+- A name that only looks like an open task is asked about ("Count toward …?", `task_link.swift`), never linked.
+
 ## 4. The box
 
 `Box.swift` (prompt, context, schema), `BoxOps.swift` (`BoxOp`, `BoxApplier`, risk) with one `box_ops_*.swift` file per

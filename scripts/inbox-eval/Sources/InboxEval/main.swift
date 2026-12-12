@@ -52,7 +52,7 @@ func send(_ req: AIRequest) async throws -> AIResponse {
 if CommandLine.arguments.dropFirst().first == "--insight" {
     // v1.1 D6: the insight pass (`AIFeature.review.route`) on a fixture week: a task put off often, repeated late
     // starts, three weak days. Prints the note, what the model asked for, and what the code applied or refused; fails
-    // on more than 3 changes, any refused, a headline of 10+ words, or a pattern whose numbers aren't the code's.
+    // on more than 3 findings, a finding without evidence, or one whose change the app can't make.
     var essay = s.items[2]
     essay.deferralLog = (0..<4).map { DeferralEvent(at: now.addingTimeInterval(-Double($0) * 86400), kind: .snoozed, reason: $0 == 0 ? "too tired after soccer" : nil) }
     s.items[2] = essay
@@ -66,25 +66,18 @@ if CommandLine.arguments.dropFirst().first == "--insight" {
                         schema: InsightPass.schema, maxTokens: 1500, effort: AIFeature.review.route.effort)
     let res = try await send(req)
     print("tokens out \(res.tokens.output), in \(res.tokens.input)+\(res.tokens.cacheRead)c, system chars \(InsightPass.system().count)")
-    guard let out = res.decoded(InsightPass.Output.self, schema: InsightPass.schema, accept: { !$0.headline.isEmpty }) else { print("UNREADABLE:", res.text); exit(1) }
-    print("NOTE:", out.headline, "|", out.wins, "|", out.suggestions)
-    let run = InsightRun(at: now, note: out.headline, model: "sonnet")
-    let drafts = InsightPass.drafts(out, runId: run.id, items: s.items, now: now, model: "sonnet", calendar: cal)
+    guard let out = res.decoded(InsightPass.Output.self, schema: InsightPass.schema) else { print("UNREADABLE:", res.text); exit(1) }
+    let findings = InsightPass.findings(out, items: s.items, goals: [], now: now)
+    for f in findings { print("FINDING:", f.text, "|", f.evidence, "|", ReviewFindings.applyTitle(f, goals: [], items: s.items)) }
+    let run = InsightRun(at: now, note: findings.first?.text ?? "", model: "opus")
     var log = ChangeLog()
-    let problems = log.apply(run, drafts, to: &s, now: now)
-    print("asked for \(out.changes.count) changes, model said:", out.changes.map { "\($0.type): \($0.reason)" })
-    print("APPLIED:", log.applied.map(\.title))
+    let problems = log.apply(run, InsightPass.aboutMe(out, runId: run.id, now: now, model: "opus"), to: &s, now: now)
+    print("ABOUT YOU:", log.applied.map(\.title))
     print("REFUSED:", problems)
-    let nums = { (s: String) in Set(s.split(whereSeparator: { !$0.isNumber }).map(String.init)) }
-    let badPatterns = (out.patterns ?? []).filter { line in
-        guard let p = input.patterns.first(where: { $0.id == line.id }) else { return true }
-        return !nums(line.text).isSubset(of: nums(p.text + " " + p.evidence.joined(separator: " ")))
-    }
     var fails: [String] = []
-    if out.changes.count > 3 { fails.append("\(out.changes.count) changes") }
-    if !problems.isEmpty { fails.append("refused \(problems.count)") }
-    if out.headline.split(separator: " ").count >= 10 { fails.append("headline of 10+ words") }
-    if !badPatterns.isEmpty { fails.append("patterns with other numbers: \(badPatterns.map(\.text))") }
+    if out.findings.count > 3 { fails.append("\(out.findings.count) findings") }
+    if findings.count < out.findings.count { fails.append("\(out.findings.count - findings.count) findings without a change the app can make") }
+    if findings.contains(where: { $0.evidence.isEmpty }) { fails.append("a finding without evidence") }
     print(fails.isEmpty ? "PASS" : "FAIL " + fails.joined(separator: "; "))
     exit(fails.isEmpty ? 0 : 1)
 }

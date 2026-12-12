@@ -59,34 +59,67 @@ enum BackupService {
     }
 
     /// Writes today's file and deletes all but the newest `BackupFiles.keep`. Returns the file's name.
-    static func write(_ data: Data, now: Date, calendar: Calendar) throws -> String {
+    static func write(_ data: Data, now: Date, calendar: Calendar) async throws -> String {
         let dir = try open()
         defer { dir.stopAccessingSecurityScopedResource() }
-        let name = BackupFiles.name(for: now, calendar: calendar)
-        var coordinated: NSError?
-        var failed: Error?
-        NSFileCoordinator().coordinate(writingItemAt: dir.appendingPathComponent(name), options: .forReplacing, error: &coordinated) { url in
-            do { try data.write(to: url, options: .atomic) } catch { failed = error }
-        }
-        if let e = coordinated ?? failed { throw e }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        for old in BackupFiles.toDelete(names) { try? FileManager.default.removeItem(at: dir.appendingPathComponent(old)) }
-        return name
+        return try await store(data, in: dir, name: BackupFiles.name(for: now, calendar: calendar, dev: AppInfo.isDev), dev: AppInfo.isDev)
     }
 
-    /// The newest backup in the folder (H2: offered before onboarding on a fresh install).
-    static func newest() -> ExportBundle? {
+    /// The app's own Backups folder, for when the picked folder can't be written.
+    static func writeDefault(_ data: Data, now: Date, calendar: Calendar) async throws -> String {
+        try await store(data, in: defaultFolder, name: BackupFiles.name(for: now, calendar: calendar, dev: AppInfo.isDev), dev: AppInfo.isDev)
+    }
+
+    /// Off the main actor: a folder in iCloud Drive can wait on a download.
+    nonisolated private static func store(_ data: Data, in dir: URL, name: String, dev: Bool) async throws -> String {
+        try await Task.detached(priority: .utility) {
+            var coordinated: NSError?
+            var failed: Error?
+            NSFileCoordinator().coordinate(writingItemAt: dir.appendingPathComponent(name), options: .forReplacing, error: &coordinated) { url in
+                do { try data.write(to: url, options: .atomic) } catch { failed = error }
+            }
+            if let e = coordinated ?? failed { throw e }
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            for old in BackupFiles.toDelete(names, dev: dev) { try? FileManager.default.removeItem(at: dir.appendingPathComponent(old)) }
+            return name
+        }.value
+    }
+
+    /// The newest backup of this build in the folder (H2: offered before onboarding on a fresh install).
+    static func newest() async -> ExportBundle? {
         guard let dir = try? open() else { return nil }
         defer { dir.stopAccessingSecurityScopedResource() }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        for name in BackupFiles.ours(names) {
-            var coordinated: NSError?
-            var data: Data?
-            NSFileCoordinator().coordinate(readingItemAt: dir.appendingPathComponent(name), options: [], error: &coordinated) { url in
-                data = try? Data(contentsOf: url)
+        let dev = AppInfo.isDev, appId = Bundle.main.bundleIdentifier
+        return await Task.detached(priority: .userInitiated) { () -> ExportBundle? in
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            for name in BackupFiles.ours(names, dev: dev) {
+                var coordinated: NSError?
+                var data: Data?
+                NSFileCoordinator().coordinate(readingItemAt: dir.appendingPathComponent(name), options: [], error: &coordinated) { url in
+                    data = try? Data(contentsOf: url)
+                }
+                if let data, let b = try? ExportBundle.read(data), BackupFiles.isOurs(b, appId: appId) { return b }
             }
-            if let data, let b = try? ExportBundle.read(data) { return b }
-        }
-        return nil
+            return nil
+        }.value
+    }
+
+    /// A picked file, read off the main actor (coordinated, so one in iCloud Drive is downloaded first).
+    nonisolated static func read(_ url: URL) async throws -> ExportBundle {
+        try await Task.detached(priority: .userInitiated) {
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            var coordinated: NSError?
+            var read: Result<Data, Error> = .failure(ExportBundle.ReadError.unreadable("the file couldn't be opened"))
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinated) { u in
+                read = Result { try Data(contentsOf: u, options: .mappedIfSafe) }
+            }
+            if let coordinated { throw ExportBundle.ReadError.unreadable(coordinated.localizedDescription) }
+            let data: Data
+            do { data = try read.get() } catch let e as ExportBundle.ReadError { throw e } catch {
+                throw ExportBundle.ReadError.unreadable(error.localizedDescription)
+            }
+            return try ExportBundle.read(data)
+        }.value
     }
 }

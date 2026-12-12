@@ -439,10 +439,10 @@ struct ConfettiView: View {
 /// A celebration that says what happened (from data). A symbol and words, so it reads the same in grayscale;
 /// no motion beyond the slide-in, so Reduce Motion needs nothing special.
 struct RewardBanner: View {
-    let moment: RewardMoment
+    let moment: LevelMoment
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: moment.kind == .milestone || moment.kind == .personalBest ? "trophy.fill" : "checkmark.seal.fill")
+            Image(systemName: "trophy.fill")
                 .font(.title2)
             VStack(alignment: .leading, spacing: 2) {
                 Text(moment.title).font(.headline)

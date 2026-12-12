@@ -12,11 +12,14 @@ struct ReviewView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
-                    // The week's finding, the Weekly Note, progress, the time breakdown with how it's known, goals,
-                    // mood, and Partner.
+                    // v2.0 §5.8: one page, three questions: am I on pace, where did the time go (and is it improving),
+                    // and what did we learn. Then Goals and Partner.
+                    let page = model.reviewPage(now: Date())
                     VStack(alignment: .leading, spacing: 22) {
-                        WeekReviewCard().id("week")
-                        WeeklyNoteCard().id("note")
+                        PaceCard(page: page).id("week")
+                        TimeWentCard(page: page).id("where")
+                        TrendsCard(page: page).id("mood")
+                        FindingsCard(page: page).id("note")
                         ProgressRow().id("progress")
                         VStack(alignment: .leading, spacing: 12) {
                             SectionHeader("Over Time")
@@ -29,8 +32,6 @@ struct ReviewView: View {
                         }
                         .id("time")
                         WhereTimeWentCard(period: period)
-                        GoalsCard().id("goals")
-                        MoodTrendCard().id("mood")
                         GroupRow().id("group")
                     }
                     .padding(.horizontal, 16)
@@ -40,7 +41,7 @@ struct ReviewView: View {
             }
             .background(Theme.background)
             .refreshable {
-                // The data first (Health, calendar, the log, screen time), then the Weekly Note.
+                // The data first (Health, calendar, the log, screen time), then the weekly review's findings.
                 await model.pullToRefresh()
             }
             .navigationTitle("Review")
@@ -60,9 +61,10 @@ struct ProgressRow: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        NavCardRow("Progress", subtitle: "\(model.stepProgress.thisWeek) done this week · \(model.stepProgress.toNext) to the next milestone",
-                   symbol: "chart.bar.xaxis", color: .blue) {
-            SkillsProgressView().navigationTitle("Progress")
+        let overall = model.overallLevel
+        NavCardRow("Goals", subtitle: "Level \(overall.level) · \(Levels.hours(overall.minutes)) worked · \(model.skills.count) goal\(model.skills.count == 1 ? "" : "s")",
+                   symbol: "flag.fill", color: .blue) {
+            SkillsProgressView().navigationTitle("Goals")
         }
     }
 }
@@ -157,103 +159,5 @@ struct WhereTimeWentCard: View {
         // Before you used Productium there's no log: those days aren't Untracked, they're not counted.
         let start = max(r.start, model.trackingStart)
         return DateInterval(start: min(start, r.end), end: r.end)
-    }
-}
-
-// MARK: - The Weekly Note (only once there is one)
-
-struct WeeklyNoteCard: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let approvals = model.approvals.filter { $0.source == .insight }
-        if model.state.review != nil || model.busy.contains(.review) || !approvals.isEmpty {
-            TitledCard("Weekly Note", detail: model.state.reviewAt.map { $0.formatted(.dateTime.month(.abbreviated).day()) }) {
-                if let r = model.state.review?.cleaned {
-                    Text(r.headline).font(.headline).fixedSize(horizontal: false, vertical: true)
-                    ForEach(r.wins + r.suggestions, id: \.self) { line in
-                        Text(line).fixedSize(horizontal: false, vertical: true)
-                    }
-                    ForEach(model.state.patterns) { p in
-                        Label(p.text, systemImage: "lightbulb").fixedSize(horizontal: false, vertical: true)
-                    }
-                } else if model.busy.contains(.review) {
-                    HStack(spacing: 10) { ProgressView(); Text("Reading your week…") }
-                }
-                // Alarms the insight pass proposed wait here for Allow.
-                ForEach(approvals) { a in ApprovalRow(approval: a) }
-            }
-        }
-    }
-}
-
-// MARK: - Goals
-
-struct GoalsCard: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let now = Date()
-        TitledCard("Goals") {
-            ForEach(model.goalSummaries(now: now), id: \.goal.id) { summary in
-                let g = summary.goal
-                let p = summary.progress
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(p.line)
-                        Spacer()
-                        if let n = summary.daysMet {
-                            Text("\(n) of \(summary.days) days this week").font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                    if let goal = g.lifeGoalId.flatMap({ id in model.state.lifeGoals.first { $0.id == id } }) {
-                        Label(goal.title, systemImage: "flag").font(.caption).foregroundStyle(.secondary)
-                    }
-                    if g.measure != .trackingGaps {
-                        ProgressView(value: p.fraction).tint(g.direction == .atMost ? (p.met ? .green : .orange) : (p.met ? .green : .blue))
-                    }
-                }
-            }
-            let suggestions = model.goalSuggestions(now: now)
-            if !suggestions.isEmpty {
-                Divider()
-                Text("Suggested").font(.subheadline.weight(.semibold))
-                ForEach(suggestions) { s in
-                    HStack {
-                        Text("\(s.title) \(s.direction == .atMost ? "under" : "at least") \(minutesLabel(s.target, .long)) a \(s.period.rawValue)")
-                            .font(.subheadline)
-                        Spacer()
-                        Button("Add") { model.addGoal(s) }.buttonStyle(.bordered)
-                    }
-                }
-            }
-        }
-    }
-}
-
-struct MoodTrendCard: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let cal = model.cal
-        let today = cal.startOfDay(for: Date())
-        let from = cal.date(byAdding: .day, value: -29, to: today) ?? today
-        let grouped = Dictionary(grouping: model.state.moods.filter { $0.at >= from }) { cal.startOfDay(for: $0.at) }
-        let days = grouped.sorted { $0.key < $1.key }
-        if !days.isEmpty {
-            TitledCard("Mood", detail: "Daily average · last 30 days") {
-                Chart(days, id: \.key) { day, ratings in
-                    let average = Double(ratings.reduce(0) { $0 + $1.mood }) / Double(ratings.count)
-                    LineMark(x: .value("Day", day), y: .value("Mood", average))
-                    PointMark(x: .value("Day", day), y: .value("Mood", average))
-                }
-                .foregroundStyle(Color.purple)
-                .chartYScale(domain: 1.0...5.0)
-                .chartXScale(domain: from...(cal.date(byAdding: .day, value: 1, to: today) ?? today))
-                .chartYAxis { AxisMarks(position: .leading, values: [1, 2, 3, 4, 5]) }
-                .frame(height: 150)
-                Text("1 = low mood · 5 = high mood").font(.caption).foregroundStyle(.secondary)
-            }
-        }
     }
 }

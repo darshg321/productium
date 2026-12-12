@@ -24,11 +24,15 @@ public struct QuickStart: Codable, Hashable, Identifiable, Sendable {
     public var pin: Int?
     /// You renamed or recategorised it: the AI leaves it alone.
     public var edited: Bool
+    /// v2.0 §5.3: the goal this activity's time counts toward (its weekly target and its level).
+    public var goalId: UUID?
     /// Other titles that start it (kept when the AI merges "Lunch" into "Eating").
     public var aliases: [String]
 
     public init(id: UUID = UUID(), title: String, category: CategoryID, topics: [String] = [], createdAt: Date, removed: Bool = false,
-                origin: QuickStartOrigin = .you, symbol: String? = nil, pin: Int? = nil, edited: Bool = false, aliases: [String] = []) {
+                origin: QuickStartOrigin = .you, symbol: String? = nil, pin: Int? = nil, edited: Bool = false, aliases: [String] = [],
+                goalId: UUID? = nil) {
+        self.goalId = goalId
         self.id = id
         self.title = title
         self.category = category
@@ -46,7 +50,7 @@ public struct QuickStart: Codable, Hashable, Identifiable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         title = try c.decode(String.self, forKey: .title)
-        category = c.lenient(.category, CategoryTree.other)
+        category = c.lenient(.category, CategoryTree.unlabelled)
         topics = c.lenient(.topics, [])
         createdAt = c.lenient(.createdAt, Date(timeIntervalSince1970: 0))
         removed = c.lenient(.removed, false)
@@ -55,9 +59,10 @@ public struct QuickStart: Codable, Hashable, Identifiable, Sendable {
         pin = c.lenient(.pin, nil)
         edited = c.lenient(.edited, false)
         aliases = c.lenient(.aliases, [])
+        goalId = c.lenient(.goalId, nil)
     }
 
-    enum CodingKeys: String, CodingKey { case id, title, category, topics, createdAt, removed, origin, symbol, pin, edited, aliases }
+    enum CodingKeys: String, CodingKey { case id, title, category, topics, createdAt, removed, origin, symbol, pin, edited, aliases, goalId }
 
     public var key: String { CategoryRules.key(title) }
     /// Every title key that counts as this tile.
@@ -218,12 +223,17 @@ public struct QuickStarts: Codable, Hashable, Sendable {
         if let i = buttons.firstIndex(where: { $0.id == id }) { buttons[i].removed = false }
     }
 
-    public mutating func rename(_ id: UUID, to title: String) {
+    /// v2.0: renaming a tile to what another live one is called (in any wording) merges the two instead of making a twin.
+    public mutating func rename(_ id: UUID, to title: String, at: Date = Date()) {
         let t = title.trimmingCharacters(in: .whitespaces)
-        if !t.isEmpty, let i = buttons.firstIndex(where: { $0.id == id }), buttons[i].title != t {
-            buttons[i].title = t
-            buttons[i].edited = true
+        guard !t.isEmpty, let i = buttons.firstIndex(where: { $0.id == id }), buttons[i].title != t else { return }
+        let identity = ActivityIdentity.key(t)
+        if let twin = buttons.first(where: { !$0.removed && $0.id != id && $0.identities.contains(identity) }) {
+            _ = ActivityIdentity.merge(id, into: twin.id, in: &self, at: at)
+            return
         }
+        buttons[i].title = t
+        buttons[i].edited = true
     }
 
     public mutating func recategorise(_ id: UUID, to category: CategoryID) {

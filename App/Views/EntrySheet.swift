@@ -12,7 +12,7 @@ struct EntrySheet: View {
     @State private var title = ""
     @State private var start = Date()
     @State private var end = Date()
-    @State private var category: CategoryID = CategoryTree.other
+    @State private var category: CategoryID = CategoryTree.free
     @State private var topics = ""
     @State private var note = ""
     @State private var askSimilar = false

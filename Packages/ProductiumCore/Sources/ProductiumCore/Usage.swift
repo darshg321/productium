@@ -40,14 +40,15 @@ public enum AIFeature: String, Codable, CaseIterable, Sendable {
 
     public var isBackground: Bool { self != .box }
 
-    /// v1.8: interactive work is Sonnet at low effort; Opus at medium effort only runs in the background.
+    /// v2.0 §5.5: plain Box turns and filing are Sonnet at low effort; Opus at medium effort takes task intake with
+    /// its split, the weekly review and About You (and the Box's hard messages: `BoxRouting`).
     public var route: AIRoute { route(hackClub: false) }
 
-    /// On Hack Club AI (paid in dollars) refine, run once per approved task, is Sonnet; the weekly note stays Opus.
+    /// On Hack Club AI (paid in dollars) the split and refine, run once per task, are Sonnet; the weekly review stays Opus.
     public func route(hackClub: Bool) -> AIRoute {
         switch self {
-        case .refine where hackClub: return AIRoute(model: AIModel.sonnet, effort: "medium")
-        case .refine, .review: return AIRoute(model: AIModel.opus, effort: "medium")
+        case .refine where hackClub, .breakdown where hackClub: return AIRoute(model: AIModel.sonnet, effort: "medium")
+        case .refine, .review, .breakdown: return AIRoute(model: AIModel.opus, effort: "medium")
         default: return AIRoute(model: AIModel.sonnet, effort: "low")
         }
     }

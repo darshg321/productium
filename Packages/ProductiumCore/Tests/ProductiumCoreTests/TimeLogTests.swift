@@ -2,13 +2,48 @@ import XCTest
 @testable import ProductiumCore
 
 extension TimeLog.Input {
-    /// Entries alone: no day rules, no home arrivals.
-    static func plain(_ entries: [Entry]) -> Self { .init(entries: entries, book: DayRuleBook(), homeArrivals: []) }
+    /// Entries alone: no day rules.
+    static func plain(_ entries: [Entry]) -> Self { .init(entries: entries, book: DayRuleBook()) }
 }
 
 // The time log, and what a day asked for vs what got done.
 final class TimeLogTests: XCTestCase {
     let cal = Fx.cal
+
+    func testPhoneUseInsideAClassIsAStripeThatStillCountsAgainstTheLimit() {
+        let entries = [
+            Entry(title: "Math", start: Fx.mon(13), end: Fx.mon(14), category: CategoryTree.school, source: .calendar),
+            Entry(title: "Instagram", start: Fx.mon(13, 40), end: Fx.mon(14, 20), category: CategoryTree.scrolling, source: .sensor),
+            Entry(title: "Messages", start: Fx.mon(15), end: Fx.mon(15, 6), category: CategoryTree.messaging, source: .sensor),
+        ]
+        let day = Days.dayInterval(Fx.mon(12), cal), now = Fx.mon(18)
+        let slices = TimeLog.past(.plain(entries), in: day, now: now, calendar: cal)
+        XCTAssertEqual(slices.first { $0.entry?.title == "Math" }?.minutes, 60, "the class keeps its time")
+        XCTAssertEqual(slices.first { $0.entry?.title == "Instagram" }?.minutes, 20, "in the gap after it, scrolling is the activity")
+        XCTAssertFalse(slices.contains { $0.entry?.title == "Messages" }, "six minutes of messages isn't logged")
+        let over = TimeLog.overlays(.plain(entries), in: day, now: now, calendar: cal)
+        XCTAssertEqual(over.map(\.minutes), [20])
+        XCTAssertEqual(over.first?.over.title, "Math")
+        let limit = Goal(title: "Scrolling", measure: .category(CategoryTree.scrolling), period: .day, target: 30, direction: .atMost,
+                         createdAt: Fx.mon(8))
+        XCTAssertEqual(Goals.progress(limit, entries: entries, tree: CategoryTree(), items: [], now: now, book: DayRuleBook(), calendar: cal).value, 40)
+        XCTAssertTrue(TimeLog.confirmationQueue(slices, now: now, tree: CategoryTree(), schoolDay: true).isEmpty, "nothing to confirm")
+    }
+
+    func testAGapStaysAGapAndNotSureMakesItUnlabelled() {
+        var entries = [Fx.told("Homework", CategoryTree.studying, 16, 0, minutes: 60), Fx.told("Dinner", CategoryTree.meals, 17, 4, minutes: 26),
+                       Fx.told("Gaming", CategoryTree.free, 18, 30, minutes: 30)]
+        let range = DateInterval(start: Fx.mon(16), end: Fx.mon(19)), now = Fx.mon(19)
+        var slices = TimeLog.past(.plain(entries), in: range, now: now, calendar: cal)
+        XCTAssertNil(slices.first { $0.start == Fx.mon(17) }?.entry, "4 minutes between two things: no filler entry")
+        XCTAssertEqual(TimeLog.tally(slices), TimeLog.Tally(tracked: 116, unlabelled: 0, open: 60), "the short gap is in none of the three")
+        TimeLog.leaveUnlabelled(DateInterval(start: Fx.mon(17, 30), end: Fx.mon(18, 30)), now: now, entries: &entries, calendar: cal)
+        slices = TimeLog.past(.plain(entries), in: range, now: now, calendar: cal)
+        XCTAssertEqual(TimeLog.tally(slices), TimeLog.Tally(tracked: 116, unlabelled: 60, open: 0))
+        XCTAssertTrue(TimeLog.untracked(slices, atLeast: 20).isEmpty, "never asked about again")
+        XCTAssertTrue(TimeLog.assumed(slices).isEmpty)
+        XCTAssertNil(CategoryTree().dayGroup(CategoryTree.unlabelled), "not free time")
+    }
 
     func testConfirmationQueueSkipsShortSpansAndScrollingClippedByClass() {
         let now = Fx.mon(19)
@@ -20,6 +55,18 @@ final class TimeLogTests: XCTestCase {
         ]
         let slices = TimeLog.past(.plain(entries), in: Days.dayInterval(now, cal), now: now, calendar: cal)
         XCTAssertEqual(TimeLog.confirmationQueue(slices, now: now, tree: CategoryTree(), schoolDay: true).map(\.title), ["Rest"])
+    }
+
+    func testThePlannedWalkHomeKeepsItsTimeFromPhoneUse() {
+        let now = Fx.mon(19)
+        let walk = Entry(title: "Home from school", start: Fx.mon(15), end: Fx.mon(15, 20), category: CategoryTree.travel, source: .plan)
+        let phone = Entry(title: "Scrolling", start: Fx.mon(15, 5), end: Fx.mon(15, 30), category: CategoryTree.scrolling, source: .sensor)
+        let slices = TimeLog.past(.plain([walk, phone]), in: DateInterval(start: Fx.mon(15), end: Fx.mon(15, 30)), now: now, calendar: cal)
+        XCTAssertEqual(slices.map { $0.entry?.title }, ["Home from school", "Scrolling"])
+        XCTAssertEqual(slices.first?.minutes, 20)
+        let planned = Days.on(Fx.mon(12), [walk], now: now, calendar: cal)[0]
+        XCTAssertTrue(TimeLog.isFixed(planned, tree: CategoryTree(), schoolDay: true), "the planned commute isn't asked about")
+        XCTAssertFalse(TimeLog.isFixed(planned, tree: CategoryTree(), schoolDay: false))
     }
 
     func testStartClosesTheRunningEntry() {
@@ -78,13 +125,13 @@ final class TimeLogTests: XCTestCase {
     func testPastResolvesByRankWithUntrackedGaps() {
         let math = Entry(title: "Math", start: Fx.mon(9), end: Fx.mon(10, 15), category: CategoryTree.school,
                          repeats: .weekly([2, 4, 6]), source: .you, createdAt: Fx.mon(7))
-        let doctor = Fx.told("Doctor", Fx.mon(9, 30), Fx.mon(11), CategoryTree.other)
+        let doctor = Fx.told("Doctor", Fx.mon(9, 30), Fx.mon(11), CategoryTree.unlabelled)
         let walk = Entry(title: "Walk", start: Fx.mon(10, 45), end: Fx.mon(11, 30), category: CategoryTree.travel, source: .sensor)
         let session = Entry(title: "Essay", start: Fx.mon(12), end: Fx.mon(13), category: CategoryTree.studying,
                             taskId: UUID(), source: .plan)
         let s = TimeLog.past(.plain([math, doctor, walk, session]), in: DateInterval(start: Fx.mon(9), end: Fx.mon(14)), now: Fx.mon(23),
                              calendar: cal)
-        XCTAssertEqual(s.map(\.category), [CategoryTree.school, CategoryTree.other, CategoryTree.travel, CategoryTree.untracked])
+        XCTAssertEqual(s.map(\.category), [CategoryTree.school, CategoryTree.unlabelled, CategoryTree.travel, CategoryTree.untracked])
         XCTAssertEqual(s.map(\.minutes), [30, 90, 30, 150], "the planned essay that wasn't tracked is Untracked")
         XCTAssertEqual(s.map(\.assumed), [true, false, true, false])
         XCTAssertEqual(TimeLog.untracked(s, atLeast: 30).count, 1)
@@ -201,7 +248,7 @@ final class TimeLogTests: XCTestCase {
         TimeLog.insert(sleep, now: now, entries: &entries, calendar: cal)
         XCTAssertEqual(entries.first { $0.id == sleep.id }?.end, trip.start)
         let logged = entries
-        let future = Entry(title: "Future", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.other, source: .plan)
+        let future = Entry(title: "Future", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.unlabelled, source: .plan)
         entries.append(future)
         PlanEntries.replace(in: &entries, with: [], now: now)
         XCTAssertEqual(entries, logged)
@@ -251,61 +298,6 @@ final class AutomaticLogTests: XCTestCase {
     }
 }
 
-final class MixedHomeTests: XCTestCase {
-    func entry(_ title: String, _ h: Int, _ m: Int, _ minutes: Int, _ category: CategoryID, source: EntrySource = .you, note: String? = nil) -> Entry {
-        Entry(title: title, start: Fx.mon(h, m), end: Fx.mon(h, m).addingTimeInterval(Double(minutes) * 60), category: category,
-              note: note, source: source, createdAt: Fx.mon(h, m))
-    }
-
-    func slices(_ es: [Entry]) -> [LogSlice] {
-        TimeLog.past(.plain(es), in: DateInterval(start: Fx.mon(15), end: Fx.mon(19)), now: Fx.mon(19), calendar: Fx.cal)
-    }
-
-    func testShortThingsAfterGettingHomeAreOneStretchButALongOneStaysSeparate() {
-        let home = entry("Commute", 15, 0, 20, CategoryTree.travel, source: .sensor, note: "From school")
-        let es = [home, entry("Snack", 15, 20, 10, CategoryTree.meals), entry("Texting", 15, 30, 8, CategoryTree.messaging),
-                  entry("Shower", 15, 40, 20, "essentials.shower"), entry("Math", 16, 0, 60, CategoryTree.studying)]
-        let s = slices(es)
-        XCTAssertEqual(s.filter { $0.category == CategoryTree.homeTime }.map(\.minutes), [18])
-        XCTAssertTrue(s.contains { $0.entry?.title == "Shower" && $0.minutes == 20 }, "15+ minutes stays its own")
-    }
-
-    func testOnlyAnArrivalLeavesTheTimeUnknown() {
-        let s = slices([entry("Commute", 15, 0, 20, CategoryTree.travel, source: .sensor, note: "From school"),
-                        entry("Math", 17, 0, 60, CategoryTree.studying)])
-        XCTAssertFalse(s.contains { $0.category == CategoryTree.homeTime })
-        XCTAssertTrue(s.contains { $0.entry == nil && $0.minutes >= 90 })
-    }
-
-    func testGettingHomeFromALocationVisitCounts() {
-        var state = AppState()
-        state.places = [SavedPlace(id: "home", name: "Home", latitude: 43.7, longitude: -79.4)]
-        state.trace.add(PlaceVisit(latitude: 43.75, longitude: -79.3, arrival: Fx.mon(8), departure: Fx.mon(14, 50)))
-        state.trace.add(PlaceVisit(latitude: 43.7, longitude: -79.4, arrival: Fx.mon(15, 15)))
-        state.entries = [entry("Snack", 15, 20, 10, CategoryTree.meals), entry("Texting", 15, 30, 8, CategoryTree.messaging),
-                         entry("Math", 16, 0, 60, CategoryTree.studying)]
-        let range = DateInterval(start: Fx.mon(15), end: Fx.mon(19))
-        let s = state.past(in: range, now: Fx.mon(19), calendar: Fx.cal)
-        XCTAssertEqual(s.filter { $0.category == CategoryTree.homeTime }.map(\.minutes), [18])
-        XCTAssertFalse(slices(state.entries).contains { $0.category == CategoryTree.homeTime }, "no arrival, no stretch")
-        // The score, the rings and goals read the same day the same way.
-        let day = Days.dayInterval(Fx.mon(12), Fx.cal)
-        let logUntracked = state.past(in: day, now: Fx.mon(19), calendar: Fx.cal).filter(TimeLog.countsAsUntracked).reduce(0) { $0 + $1.minutes }
-        XCTAssertEqual(DayScore.make(Fx.mon(12), state: state, now: Fx.mon(19), calendar: Fx.cal).untrackedMinutes, logUntracked)
-        let rings = DayRings.make(Fx.mon(12), state: state, now: Fx.mon(19), calendar: Fx.cal)
-        XCTAssertEqual(rings.wakingMinutes - rings.trackedMinutes, logUntracked)
-    }
-
-    func testOneStaySplitInTwoIsOneArrival() {
-        var trace = LocationTrace()
-        let home = SavedPlace(id: "home", name: "Home", latitude: 43.7, longitude: -79.4)
-        trace.add(PlaceVisit(latitude: 43.7, longitude: -79.4, arrival: Fx.mon(15), departure: Fx.mon(16)))
-        trace.add(PlaceVisit(latitude: 43.7, longitude: -79.4, arrival: Fx.mon(16, 5)))
-        let arrivals = trace.homeArrivals(home: home, book: PlaceBook(), in: DateInterval(start: Fx.mon(0), end: Fx.mon(23)))
-        XCTAssertEqual(arrivals, [Fx.mon(15)])
-    }
-}
-
 final class LogRegressionTests: XCTestCase {
     let cal = Fx.cal
 
@@ -345,15 +337,6 @@ final class LogRegressionTests: XCTestCase {
     }
 
     // MARK: D. Transitions only between productive or essential things
-
-    func testNoTransitionNextToScrolling() {
-        let work = Entry(title: "Homework", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.studying, source: .you)
-        let scroll = Entry(title: "Instagram", start: Fx.mon(17, 5), end: Fx.mon(17, 30), category: CategoryTree.scrolling, source: .you)
-        let dinner = Entry(title: "Dinner", start: Fx.mon(17, 40), end: Fx.mon(18), category: CategoryTree.meals, source: .you)
-        let slices = TimeLog.past(.plain([work, scroll, dinner]), in: DateInterval(start: Fx.mon(16), end: Fx.mon(19)), now: Fx.mon(19), calendar: cal)
-        XCTAssertNil(slices.first { $0.start == Fx.mon(17) }?.entry, "homework → scrolling isn't a transition")
-        XCTAssertNil(slices.first { $0.start == Fx.mon(17, 30) }?.entry, "scrolling → dinner isn't either")
-    }
 
     // MARK: E. The Live Activity doesn't ask in class
 
@@ -426,32 +409,27 @@ final class LogRegressionTests: XCTestCase {
 }
 
 final class LogReadersAgreeTests: XCTestCase {
-    func testLogGoalsScoreAndReviewReadAHomeArrivalTheSame() {
+    func testLogGoalsScoreAndReviewReadADayTheSame() {
         var state = AppState()
-        state.places = [SavedPlace(id: "home", name: "Home", latitude: 43.7, longitude: -79.4)]
-        state.trace.add(PlaceVisit(latitude: 43.75, longitude: -79.3, arrival: Fx.mon(8), departure: Fx.mon(14, 50)))
-        state.trace.add(PlaceVisit(latitude: 43.7, longitude: -79.4, arrival: Fx.mon(15, 15)))
         state.entries = [Fx.told("Snack", CategoryTree.meals, 15, 20, minutes: 10), Fx.told("Texting", CategoryTree.messaging, 15, 30, minutes: 8),
                          Fx.told("Math", CategoryTree.studying, 16, 0, minutes: 60)]
         let day = Days.dayInterval(Fx.mon(12), Fx.cal), now = Fx.mon(19)
         let log = TimeLog.past(state.logInput(in: day), in: day, now: now, calendar: Fx.cal)
         XCTAssertEqual(log, state.past(in: day, now: now, calendar: Fx.cal))
-        let home = TimeLog.totals(log)[CategoryTree.homeTime]
-        XCTAssertEqual(home, 18)
+        let food = TimeLog.totals(log)[CategoryTree.meals]
+        XCTAssertEqual(food, 10, "short things after getting home stay what they were")
         let untracked = log.filter(TimeLog.countsAsUntracked).reduce(0) { $0 + $1.minutes }
-        let arrivals = state.homeArrivals(in: day)
-
-        let goal = Goal(title: "Home", measure: .category(CategoryTree.homeTime), period: .day, target: 10, createdAt: Fx.mon(8))
+        let goal = Goal(title: "Food", measure: .category(CategoryTree.meals), period: .day, target: 10, createdAt: Fx.mon(8))
         let p = Goals.progress(goal, entries: state.entries, tree: state.categories, items: [], now: now, book: state.dayRules,
-                               homeArrivals: arrivals, calendar: Fx.cal)
-        XCTAssertEqual(p.value, home)
+                               calendar: Fx.cal)
+        XCTAssertEqual(p.value, food)
         XCTAssertEqual(DayScore.make(Fx.mon(12), state: state, now: now, calendar: Fx.cal).untrackedMinutes, untracked)
         let ring = RingModel.make(entries: state.entries, tree: state.categories, range: day, now: now, forecast: [:],
-                                  book: state.dayRules, homeArrivals: arrivals, calendar: Fx.cal)
-        XCTAssertEqual(ring.leaves[CategoryTree.homeTime], home, "Review's ring")
-        let q = TimeQueryEngine.run(TimeQuery(id: "q", range: .init(last: "1d"), filter: .init(categories: [CategoryTree.homeTime])),
+                                  book: state.dayRules, calendar: Fx.cal)
+        XCTAssertEqual(ring.leaves[CategoryTree.meals], food, "Review's ring")
+        let q = TimeQueryEngine.run(TimeQuery(id: "q", range: .init(last: "1d"), filter: .init(categories: [CategoryTree.meals])),
                                     entries: state.entries, tree: state.categories, now: now, book: state.dayRules,
-                                    homeArrivals: arrivals, calendar: Fx.cal)
-        XCTAssertEqual(q.minutes, Double(home ?? 0), "the box's answers")
+                                    calendar: Fx.cal)
+        XCTAssertEqual(q.minutes, Double(food ?? 0), "the box's answers")
     }
 }

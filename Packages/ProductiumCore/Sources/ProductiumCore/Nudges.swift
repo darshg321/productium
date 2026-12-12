@@ -16,7 +16,7 @@ public enum NudgeLevel: String, Codable, CaseIterable, Sendable {
         case .gentle:
             return "Block starts, “how did it go?”, wind-down, and the evening before something is due."
         case .standard:
-            return "Adds a 10-minute heads-up before work, one follow-up if you haven't started, a leave-soon warning, bedtime, and a note when you get home."
+            return "Adds a 10-minute heads-up before work, one follow-up if you haven't started, a leave-soon warning and bedtime."
         case .persistent:
             return "Adds more follow-ups, a “still up?” after bedtime, a same-day deadline reminder, and more scrolling check-ins."
         }
@@ -39,21 +39,17 @@ public enum NudgeLevel: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// How many follow-ups to send and whether getting home gets a note; each kind's on/off is in `PromptSettings`.
+/// How many follow-ups to send; each kind's on/off is in `PromptSettings`.
 public struct NudgeSettings: Codable, Hashable, Sendable {
     public var level: NudgeLevel
-    public var arrivingHome: Bool
 
-    public init(level: NudgeLevel = .standard, arrivingHome: Bool = true) {
+    public init(level: NudgeLevel = .standard) {
         self.level = level
-        self.arrivingHome = arrivingHome
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let d = NudgeSettings()
-        level = c.lenient(.level, d.level)
-        arrivingHome = c.lenient(.arrivingHome, d.arrivingHome)
+        level = c.lenient(.level, NudgeSettings().level)
     }
 }
 
@@ -101,6 +97,8 @@ public enum NudgeKind: String, Codable, CaseIterable, Sendable {
     case sessionEnd
     /// v1.8: Sunday's weekly review.
     case weeklyReview
+    /// v2.0 §5.9: at wind-down, "Close the day".
+    case closeDay
 
     /// v1.2 A8: the notification category each kind uses. Only these have actions; the text-input ones say so.
     public var category: NotificationCategory? {
@@ -155,6 +153,8 @@ public struct PlannedNudge: Hashable, Sendable {
     public var itemId: UUID?
     public var deeplink: String?
     public var urgent: Bool
+    /// Delivered without a sound (the morning brief).
+    public var silent = false
     /// One-tap answers shown as actions (start buttons for "What are you up to?").
     public var actions: [String]
     /// The stretch a question is about (an untracked stretch, a night).
@@ -225,6 +225,12 @@ public struct NudgeInput {
     public var weekWorkMinutes: Int?
     /// The log, for what's left of each task (`TaskProgress`).
     public var entries: [Entry] = []
+    /// v2.0: when today's Free Now was set to fire (it fires once a day).
+    public var freeNowAt: Date?
+    /// v2.0: until when the Live Activity shows; a prompt it carries is pushed once iOS has ended it.
+    public var liveUntil: Date?
+    /// Decisions already acknowledged or snoozed (`FitDecisions.showing`).
+    public var dismissed: Set<String> = []
 
     public init(now: Date, calendar: Calendar, plan: Plan, items: [WorkItem], settings: NudgeSettings,
                 startedBlockId: UUID? = nil, answeredBlockIds: Set<UUID> = [], snoozedBlockIds: Set<UUID> = [],
@@ -252,35 +258,6 @@ public struct NudgeInput {
     }
 }
 
-/// v1.2 H4: what every task notification says: the first concrete step, how long, what it leads to, how far along.
-public struct TaskCopy: Hashable, Sendable {
-    /// "Chapter 3's first 5 pages · 20 min"
-    public var first: String
-    /// The first line plus progress and what it leads to.
-    public var body: String
-
-    public static func make(_ b: PlannedBlock, item: WorkItem?, plan: Plan, calendar cal: Calendar, time: (Date) -> String) -> TaskCopy {
-        let step = item?.firstStep.flatMap { $0.isEmpty ? nil : $0 } ?? b.hint ?? "Open it and do the first small part"
-        let first = "\(step.trimmingCharacters(in: CharacterSet(charactersIn: ". "))) · \(minutesLabel(b.minutes))"
-        var parts = [first + "."]
-        let day = plan.blocks(on: b.start, calendar: cal)
-        let studyToday = day.filter(\.isStudy)
-        let total = studyToday.reduce(0) { $0 + $1.minutes }
-        let through = studyToday.filter { $0.start <= b.start }.reduce(0) { $0 + $1.minutes }
-        let next = day.filter { $0.start >= b.end && $0.kind != .free && $0.kind != .gap && $0.kind != .breakTime }.min { $0.start < $1.start }
-        if let n = next, n.start.timeIntervalSince(b.end) >= 20 * 60 {
-            parts.append("Then you're free until \(time(n.start)).")
-        } else if next == nil || next?.kind == .windDown || next?.kind == .sleep {
-            parts.append(studyToday.last == b ? "Then you're done for today." : "Then you're free.")
-        } else if total > b.minutes {
-            parts.append("That's \(minutesLabel(through)) of today's \(minutesLabel(total)).")
-        } else {
-            parts.append("Next: \(next!.title) at \(time(next!.start)).")
-        }
-        return TaskCopy(first: first, body: parts.joined(separator: " "))
-    }
-}
-
 public enum NudgePlanner {
     public static let horizon: TimeInterval = 86400
 
@@ -294,202 +271,100 @@ public enum NudgePlanner {
         return running.taskId != nil || tree.isUnder(running.category, CategoryTree.work) || tree.isUnder(running.category, CategoryTree.school)
     }
 
+    /// v2.0 §5.9: three notifications a day by default: Morning at wake (silent), Free Now (once), and Close the Day
+    /// at wind-down. A deadline is only announced when it needs a decision. What's happening now is on the Live
+    /// Activity; bedtime and leaving are pushed only if you set them to, or once iOS has ended the activity.
     public static func plan(_ input: NudgeInput) -> [PlannedNudge] {
         let now = input.now
         let end = now.addingTimeInterval(horizon)
         func time(_ d: Date) -> String { input.timeLabel?(d) ?? TimeText.clock12(d, input.calendar) }
-        var all = sessionEnd(input) + sessions(input, end: end, time: time) + errands(input, end: end)
-            + evening(input, end: end, time: time)
-        // v1.8: before you wake, only what today needs to keep pace; nothing when there's none.
-        if let w = input.plan.wakePlans.first(where: { $0.wake > now && $0.wake < end }), let brief = paceBrief(w, input: input, time: time) {
+        var all: [PlannedNudge] = []
+        if let w = input.plan.wakePlans.first(where: { $0.wake > now && $0.wake < end }), let brief = morning(w, input: input) {
             all.append(brief)
         }
+        if let free = freeNow(input) { all.append(free) }
+        all += closeDay(input, end: end) + decision(input) + evening(input, end: end) + leaving(input, end: end, time: time)
         if let review = weeklyReview(input) { all.append(review) }
-        all += leaving(input, end: end, time: time) + deadlines(input, time: time) + daylight(input, end: end)
-            + intentions(input)
         let out = all.filter { $0.at > now.addingTimeInterval(30) && $0.at < end }
-        let kept = input.prompts.filter(out).filter { !input.plan.isMuted($0.kind, at: $0.at, calendar: input.calendar) }
-        let quiet = quietWhileWorking(kept, running: input.running, tree: input.tree)
-        return Array(dedupe(quiet).sorted { $0.at < $1.at }.prefix(input.limit))
+        let kept = input.prompts.filter(out, liveUntil: input.liveUntil)
+            .filter { !input.plan.isMuted($0.kind, at: $0.at, calendar: input.calendar) }
+        return Array(dedupe(kept).sorted { $0.at < $1.at }.prefix(input.limit))
     }
 
-    /// "Time's up" for the session you started.
-    static func sessionEnd(_ input: NudgeInput) -> [PlannedNudge] {
-        let plan = input.plan
-        guard let b = plan.blocks.first(where: { $0.id == input.startedBlockId && $0.isStudy && $0.itemId != nil && $0.end > input.now })
-        else { return [] }
-        return [PlannedNudge(id: "plan.end.\(b.id)", kind: .sessionEnd, at: b.end, title: "Time's up: \(b.title)",
-                             body: sessionEndBody(b, study: plan.blocks.filter(\.isStudy).sorted { $0.start < $1.start },
-                                                  standUp: input.prompts.notifies(.movement) && input.settings.level != .gentle),
-                             blockId: b.id, itemId: b.itemId)]
-    }
-
-    /// Lead-up, start and follow-ups for each study session ahead.
-    static func sessions(_ input: NudgeInput, end: Date, time: (Date) -> String) -> [PlannedNudge] {
-        let level = input.settings.level
-        let study = input.plan.blocks.filter { $0.isStudy && $0.end > input.now && $0.start < end && !input.answeredBlockIds.contains($0.id) }
-        var out: [PlannedNudge] = []
-        for (i, b) in study.enumerated() {
-            let started = b.id == input.startedBlockId
-            let snoozed = input.snoozedBlockIds.contains(b.id)
-            // H4: no "hasn't started" while you're tracking something else; you're busy, not avoiding it.
-            let elsewhere = input.running != nil && !started
-            let backToBack = i > 0 && study[i - 1].end >= b.start.addingTimeInterval(-15 * 60)
-            let item = b.itemId.flatMap { id in input.items.first { $0.id == id } }
-            let copy = TaskCopy.make(b, item: item, plan: input.plan, calendar: input.calendar, time: time)
-            // D1: the Live Activity shows what's next and counts down, so no lead-up or "min left" on top of it.
-            guard !started && !snoozed else { continue }
-            if level != .gentle && !backToBack && b.minutes >= 20 && !elsewhere && !input.liveActivity {
-                out.append(PlannedNudge(id: "plan.lead.\(b.id)", kind: .leadUp, at: b.start.addingTimeInterval(-10 * 60),
-                                        title: "In 10 minutes: \(b.title)", body: copy.first,
-                                        blockId: b.id, itemId: b.itemId))
-            }
-            out.append(PlannedNudge(id: "plan.start.\(b.id)", kind: .start, at: b.start, title: b.title,
-                                    body: copy.body, blockId: b.id, itemId: b.itemId, deeplink: "productium://now", urgent: true))
-            let followUps = Array(level.followUps.map { max(2, $0 + input.policy.followUpShiftMinutes) }.prefix(level == .persistent ? 2 : 1))
-            for (k, m) in followUps.enumerated() where !elsewhere && !input.liveActivity
-                && Double(m) * 60 < b.end.timeIntervalSince(b.start) - 5 * 60 {
-                let left = b.minutes - m
-                out.append(PlannedNudge(id: "plan.follow.\(b.id).\(k)", kind: .followUp, at: b.start.addingTimeInterval(Double(m) * 60),
-                                        title: "\(b.title): \(left) min left",
-                                        body: "Even 10 minutes counts. \(copy.first)",
-                                        blockId: b.id, itemId: b.itemId, deeplink: "productium://now", urgent: level == .persistent))
-            }
-        }
-        return out
-    }
-
-    /// Tasks to do at school.
-    static func errands(_ input: NudgeInput, end: Date) -> [PlannedNudge] {
-        input.plan.blocks.filter { $0.kind == .event && $0.itemId != nil && $0.end > input.now && $0.start < end }.map { b in
-            PlannedNudge(id: "plan.errand.\(b.id)", kind: .start, at: b.start, title: "At school: \(b.title)",
-                         body: b.hint ?? "Do this between classes.", blockId: b.id, itemId: b.itemId)
-        }
-    }
-
-    /// The check-in before wind-down, wind-down itself, bedtime and "still up?".
-    static func evening(_ input: NudgeInput, end: Date, time: (Date) -> String) -> [PlannedNudge] {
-        let now = input.now, level = input.settings.level, plan = input.plan
-        var out: [PlannedNudge] = []
-        if let wind = plan.blocks.first(where: { $0.kind == .windDown && $0.start > now.addingTimeInterval(30 * 60) && $0.start < end }) {
-            out.append(PlannedNudge(id: "plan.checkin", kind: .checkIn, at: wind.start.addingTimeInterval(-30 * 60),
-                                    title: "20-second check-in",
-                                    body: "How was today? Anything new due? Press and hold to reply, no need to open the app."))
-        }
-        for w in plan.blocks where w.kind == .windDown && w.end > now && w.start < end {
-            out.append(PlannedNudge(id: "plan.wind.\(w.id)", kind: .windDown, at: w.start, title: "Wind-down",
-                                    body: "Bed at \(time(w.end)). Screens off, lights low, phone on the charger outside the bedroom."))
-        }
-        for s in plan.blocks where s.kind == .sleep && s.start > now && s.start < end {
-            if level != .gentle {
-                out.append(PlannedNudge(id: "plan.bed.\(s.id)", kind: .bedtime, at: s.start, title: "Bedtime",
-                                        body: s.hint.map { "Lights out now for \($0)." } ?? "Lights out now.", urgent: true))
-            }
-            if level == .persistent {
-                out.append(PlannedNudge(id: "plan.stillup.\(s.id)", kind: .stillUp, at: s.start.addingTimeInterval(20 * 60),
-                                        title: "Still up?", body: "Every 20 minutes now is 20 minutes less sleep. Put the phone down. Tomorrow's plan is ready."))
-            }
-        }
-        return out
-    }
-
-    /// "Leave in 10 minutes" and "Time to go" before the first commitment.
-    static func leaving(_ input: NudgeInput, end: Date, time: (Date) -> String) -> [PlannedNudge] {
-        var out: [PlannedNudge] = []
-        for w in input.plan.wakePlans where (w.leaveBy ?? .distantPast) > input.now {
-            guard let leave = w.leaveBy, leave < end else { continue }
-            if input.settings.level != .gentle {
-                out.append(PlannedNudge(id: "plan.leave.soon.\(Int(leave.timeIntervalSince1970))", kind: .leaveSoon,
-                                        at: leave.addingTimeInterval(-10 * 60), title: "Leave in 10 minutes",
-                                        body: "Out the door at \(time(leave)). Shoes, bag, keys.", urgent: true))
-            }
-            out.append(PlannedNudge(id: "plan.leave.now.\(Int(leave.timeIntervalSince1970))", kind: .leaveNow, at: leave,
-                                    title: "Time to go", body: w.firstCommitment.map { "Leave now to be there by \(time($0))." } ?? "Leave now.",
-                                    urgent: true))
-        }
-        return out
-    }
-
-    /// The evening before a task is due, and (persistent) three hours before.
-    static func deadlines(_ input: NudgeInput, time: (Date) -> String) -> [PlannedNudge] {
-        guard input.prompts.notifies(.deadline) else { return [] }
-        let now = input.now, cal = input.calendar
-        var out: [PlannedNudge] = []
-        for item in input.items where item.isOpen && item.parentId == nil && item.due > now {
-            let left = TaskProgress.remaining(item, entries: input.entries, now: now)
-            guard left > 0 || item.kind.isMemoryBased else { continue }
-            let next = input.plan.blocks.first { $0.isStudy && $0.itemId == item.id && $0.start > now }
-            let nextText = next.map { " Next session \(dayWord($0.start, now: now, cal))\(time($0.start))." } ?? ""
-            if let dayBefore = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: item.due)),
-               let six = cal.date(bySettingHour: 18, minute: 0, second: 0, of: dayBefore) {
-                let what = item.kind.isMemoryBased ? "One more round of self-testing tonight beats rereading." :
-                    "About \(minutesLabel(left)) of it left."
-                out.append(PlannedNudge(id: "plan.due.\(item.id)", kind: .deadline, at: six,
-                                        title: "Due tomorrow at \(time(item.due)): \(item.title)", body: what + nextText,
-                                        itemId: item.id, deeplink: "productium://tasks"))
-            }
-            if input.settings.level == .persistent, cal.component(.hour, from: item.due) >= 11 {
-                out.append(PlannedNudge(id: "plan.dueday.\(item.id)", kind: .deadline, at: item.due.addingTimeInterval(-3 * 3600),
-                                        title: "Due at \(time(item.due)): \(item.title)",
-                                        body: "Three hours left. If it's not done, a finished good-enough version beats a perfect late one.",
-                                        itemId: item.id, deeplink: "productium://tasks", urgent: true))
-            }
-        }
-        return out
-    }
-
-    /// Morning light on days with nothing fixed.
-    static func daylight(_ input: NudgeInput, end: Date) -> [PlannedNudge] {
-        guard input.prompts.notifies(.daylight) && input.settings.level != .gentle else { return [] }
-        let plan = input.plan
-        var out: [PlannedNudge] = []
-        for w in plan.wakePlans where w.wake > input.now && w.wake < end {
-            let day = input.calendar.startOfDay(for: w.day)
-            guard w.firstCommitment == nil, plan.blocks.allSatisfy({ !($0.kind == .commitment && input.calendar.isDate($0.start, inSameDayAs: day)) }) else { continue }
-            out.append(PlannedNudge(id: "plan.daylight.\(Int(day.timeIntervalSince1970))", kind: .daylight, at: w.wake.addingTimeInterval(45 * 60),
-                                    title: "Get some morning light",
-                                    body: "Ten minutes outside in the first couple of hours helps your body clock, and tonight's sleep.",
-                                    deeplink: "productium://today"))
-        }
-        return out
-    }
-
-    /// Your timed intentions, today and tomorrow.
-    static func intentions(_ input: NudgeInput) -> [PlannedNudge] {
-        var out: [PlannedNudge] = []
-        for intent in input.policy.intentions where intent.trigger == .time {
-            guard let t = intent.time else { continue }
-            for d in 0...1 {
-                guard let day = input.calendar.date(byAdding: .day, value: d, to: input.calendar.startOfDay(for: input.now)),
-                      intent.weekdays.isEmpty || intent.weekdays.contains(input.calendar.component(.weekday, from: day)),
-                      let at = input.calendar.date(bySettingHour: t.hour, minute: t.minute, second: 0, of: day) else { continue }
-                out.append(PlannedNudge(id: "intent.\(intent.id).\(d)", kind: .intention, at: at, title: "Your plan", body: intent.text,
-                                        itemId: intent.itemId, deeplink: "productium://now"))
-            }
-        }
-        return out
-    }
-
-    public static let briefLead: TimeInterval = 10 * 60
-
-    /// The tasks with sessions today, in order, with today's minutes for each.
-    static func paceBrief(_ w: WakePlan, input: NudgeInput, time: (Date) -> String) -> PlannedNudge? {
-        let day = input.plan.blocks(on: w.wake, calendar: input.calendar).filter { $0.isStudy && $0.itemId != nil }
-            .sorted { $0.start < $1.start }
-        guard !day.isEmpty else { return nil }
-        var order: [UUID] = [], minutes: [UUID: Int] = [:], titles: [UUID: String] = [:]
-        for b in day {
-            let id = b.itemId!
-            if minutes[id] == nil { order.append(id) }
-            minutes[id, default: 0] += b.minutes
-            titles[id] = input.items.first { $0.id == id }?.title ?? b.title
-        }
-        let total = minutes.values.reduce(0, +)
-        let list = order.map { "\(titles[$0]!) · \(minutesLabel(minutes[$0]!))" }.joined(separator: "\n")
+    /// Morning, at wake, silent: today's budget and the first item. Nothing when nothing is asked.
+    static func morning(_ w: WakePlan, input: NudgeInput) -> PlannedNudge? {
+        guard let day = input.plan.budget(on: w.wake, calendar: input.calendar), day.left > 0, let first = day.queue.first else { return nil }
         let key = Int(input.calendar.startOfDay(for: w.wake).timeIntervalSince1970)
-        return PlannedNudge(id: "plan.morning.\(key)", kind: .morning, at: w.wake.addingTimeInterval(-briefLead),
-                            title: "To keep pace today: \(minutesLabel(total))",
-                            body: list + "\nFirst at \(time(day[0].start)).", deeplink: "productium://today")
+        let more = day.queue.count - 1
+        var brief = PlannedNudge(id: "plan.morning.\(key)", kind: .morning, at: w.wake, title: "Today: \(minutesLabel(day.left, .long))",
+                                 body: "First: \(first.title) (\(minutesLabel(first.minutes, .long)))" + (more > 0 ? ", then \(more) more." : "."),
+                                 itemId: first.itemId, deeplink: "productium://today")
+        brief.silent = true
+        return brief
+    }
+
+    /// Free Now, once a day: when a free window opens with budget left and nothing running, the top of the queue
+    /// with a Start button. The queue's forecast is where the next free window is.
+    static func freeNow(_ input: NudgeInput) -> PlannedNudge? {
+        let now = input.now, cal = input.calendar
+        guard let today = input.plan.budget(on: now, calendar: cal), today.left > 0, let top = today.queue.first else { return nil }
+        if let sent = input.freeNowAt, cal.isDate(sent, inSameDayAs: now), sent <= now { return nil }
+        let dayEnd = Days.dayInterval(now, cal).end
+        let ahead = input.plan.blocks.filter { $0.isStudy && $0.itemId != nil && !($0.sourceId?.hasPrefix("entry:") ?? false)
+            && $0.end > now && $0.start < dayEnd }.sorted { $0.start < $1.start }
+        guard let window = ahead.first else { return nil }
+        if window.start <= now, input.running != nil { return nil }
+        let block = ahead.first { $0.itemId == top.itemId } ?? window
+        let session = min(top.minutes, max(block.minutes, 5))
+        return PlannedNudge(id: "plan.free.\(DayKeys.key(now, cal))", kind: .start, at: max(window.start, now.addingTimeInterval(60)),
+                            title: "Free now: \(top.title)",
+                            body: "\(minutesLabel(session, .long)) of today's \(minutesLabel(today.left, .long)).",
+                            blockId: block.id, itemId: top.itemId, deeplink: "productium://now")
+    }
+
+    /// Close the Day, at wind-down (before bed when no wind-down is planned).
+    static func closeDay(_ input: NudgeInput, end: Date) -> [PlannedNudge] {
+        let now = input.now, cal = input.calendar, plan = input.plan
+        let starts = plan.blocks.filter { $0.kind == .windDown && $0.start > now && $0.start < end }.map(\.start)
+        let fallback = plan.blocks.filter { $0.kind == .sleep && $0.start > now && $0.start < end }.map { $0.start.addingTimeInterval(-30 * 60) }
+        return (starts.isEmpty ? fallback : starts).prefix(1).map { at in
+            let day = plan.budget(on: at.addingTimeInterval(-3 * 3600), calendar: cal)
+            let body = day.map { $0.share == 0 ? "Label what's still open and close today."
+                : $0.isMet ? "Today's budget is met. Label what's still open and close today."
+                : "Label what's still open and close today. What's left of the budget is already spread over the days ahead." }
+                ?? "Label what's still open and close today."
+            return PlannedNudge(id: "plan.close.\(DayKeys.key(at.addingTimeInterval(-3 * 3600), cal))", kind: .closeDay, at: at,
+                                title: "Close the day", body: body, deeplink: "productium://close")
+        }
+    }
+
+    /// A deadline is announced only when it needs a decision (§5.4 #5): at 6 pm, with the numbers.
+    static func decision(_ input: NudgeInput) -> [PlannedNudge] {
+        let now = input.now, cal = input.calendar
+        guard let at = cal.date(bySettingHour: 18, minute: 0, second: 0, of: now), at > now,
+              let d = FitDecisions.showing(FitDecisions.make(plan: input.plan, items: input.items, now: now), dismissed: input.dismissed,
+                                           today: DayKeys.key(now, cal)).first else { return [] }
+        return [PlannedNudge(id: "plan.fit.\(d.id).\(d.band)", kind: .deadline, at: at, title: "\(d.title) needs a decision",
+                             body: d.message(now: now, calendar: cal) + " Trim it, get more time, or drop it.",
+                             itemId: d.id, deeplink: "productium://today")]
+    }
+
+    /// Bedtime (off by default: the Live Activity carries it).
+    static func evening(_ input: NudgeInput, end: Date) -> [PlannedNudge] {
+        input.plan.blocks.filter { $0.kind == .sleep && $0.start > input.now && $0.start < end }.map { s in
+            PlannedNudge(id: "plan.bed.\(s.id)", kind: .bedtime, at: s.start, title: "Bedtime",
+                         body: s.hint.map { "Lights out now for \($0)." } ?? "Lights out now.", urgent: true)
+        }
+    }
+
+    /// "Time to go" before the first commitment (off by default: the Live Activity carries it).
+    static func leaving(_ input: NudgeInput, end: Date, time: (Date) -> String) -> [PlannedNudge] {
+        input.plan.wakePlans.compactMap { w in
+            guard let leave = w.leaveBy, leave > input.now, leave < end else { return nil }
+            return PlannedNudge(id: "plan.leave.now.\(Int(leave.timeIntervalSince1970))", kind: .leaveNow, at: leave,
+                                title: "Time to go", body: w.firstCommitment.map { "Leave now to be there by \(time($0))." } ?? "Leave now.",
+                                urgent: true)
+        }
     }
 
     /// Sunday at 10:00, once the week (Monday to Saturday… the 7 days before Sunday) is complete.
@@ -508,35 +383,24 @@ public enum NudgePlanner {
                             body: "You spent \(amount) being productive this week.", deeplink: "productium://review")
     }
 
-    /// D4: the stand-up break rides on the session-end notification (after about 85 minutes of work with short breaks).
-    static func sessionEndBody(_ b: PlannedBlock, study: [PlannedBlock], standUp: Bool) -> String {
-        var run = 0
-        var last: PlannedBlock?
-        for x in study where x.end <= b.end {
-            if let l = last, x.start.timeIntervalSince(l.end) > 25 * 60 { run = 0 }
-            run += x.minutes
-            last = x
-        }
-        let more = "Need more time? +15 or +30 min, or finish it tomorrow."
-        return standUp && run >= 85 ? "You've worked about \(minutesLabel(run)): stand up for three minutes. \(more)" : more
-    }
-
     public static let dailyCap = 8
 
     /// D2: at most `cap` notifications a day (alarms aren't counted). The least important go first. v1.6 C4: sleep
     /// (wind-down, bedtime, the sleep question) and the morning summary outrank leaving and session starts; with the Live
     /// Activity showing, session starts (which it already shows) go first, but only while it lasts (`liveUntil`: iOS
-    /// ends it after 8 hours and can't start one from the background).
-    public static func capped(_ xs: [PlannedNudge], cap: Int, liveActivity: Bool = false, liveUntil: Date? = nil,
+    /// ends it after 8 hours and can't start one from the background). What was already delivered today counts.
+    public static func capped(_ xs: [PlannedNudge], cap: Int, delivered: (today: Date, count: Int)? = nil,
+                              liveActivity: Bool = false, liveUntil: Date? = nil,
                               calendar cal: Calendar) -> (kept: [PlannedNudge], dropped: [PlannedNudge]) {
         guard cap > 0 else { return (xs, []) }
         var kept: [PlannedNudge] = [], dropped: [PlannedNudge] = []
         let priority = { (n: PlannedNudge) in
             liveActivity && n.kind == .start && (liveUntil.map { n.at < $0 } ?? true) ? 99 : capRank(n.kind)
         }
-        for (_, day) in Dictionary(grouping: xs, by: { cal.startOfDay(for: $0.at) }) {
+        for (start, day) in Dictionary(grouping: xs, by: { cal.startOfDay(for: $0.at) }) {
             let order = day.sorted { (priority($0), $0.at) < (priority($1), $1.at) }
-            let keep = Set(order.prefix(cap).map(\.id))
+            let used = delivered.map { cal.isDate($0.today, inSameDayAs: start) ? $0.count : 0 } ?? 0
+            let keep = Set(order.prefix(max(0, cap - used)).map(\.id))
             for n in day { if keep.contains(n.id) { kept.append(n) } else { dropped.append(n) } }
         }
         return (kept.sorted { $0.at < $1.at }, dropped.sorted { $0.at < $1.at })
@@ -555,14 +419,13 @@ public enum NudgePlanner {
     /// What the daily cap keeps first.
     static func capRank(_ k: NudgeKind) -> Int {
         switch k {
-        case .bedtime: return 0
-        case .windDown: return 1
-        case .sleepConfirm: return 2
-        case .morning: return 3
-        case .leaveNow: return 4
-        case .start: return 5
-        case .sessionEnd: return 6
-        case .leaveSoon: return 7
+        case .closeDay: return 0
+        case .morning: return 1
+        case .start: return 2
+        case .deadline: return 3
+        case .bedtime: return 4
+        case .sleepConfirm: return 5
+        case .leaveNow: return 6
         default: return 8 + rank(k)
         }
     }
@@ -585,6 +448,7 @@ public enum NudgePlanner {
         case .intention: return 6
         case .daylight: return 10
         case .weeklyReview: return 10
+        case .closeDay: return 3
         }
     }
 
@@ -600,23 +464,11 @@ public enum NudgePlanner {
                 out.append(PlannedAlarm(key: "leave.\(DayKeys.key(leave, input.calendar))", kind: .leave, at: leave, title: "Time to leave"))
             }
         }
-        for b in input.plan.blocks where rings(.missedStart) && b.isStudy && b.minutes >= 25 && b.id != input.startedBlockId
-            && !input.answeredBlockIds.contains(b.id) && !input.snoozedBlockIds.contains(b.id) {
-            let at = b.start.addingTimeInterval(10 * 60)
-            guard at > now, at < end else { continue }
-            out.append(PlannedAlarm(key: "miss.\(b.id)", kind: .missedStart, at: at, title: "Start \(b.title)", blockId: b.id))
-        }
         let kept = out.filter { a in
             let kind: NudgeKind = a.kind == .bedtime ? .bedtime : a.kind == .leave ? .leaveNow : .start
             return !input.plan.isMuted(kind, at: a.at, calendar: input.calendar)
         }
         return Array(kept.sorted { $0.at < $1.at }.prefix(max))
-    }
-
-    static func dayWord(_ d: Date, now: Date, _ cal: Calendar) -> String {
-        if cal.isDate(d, inSameDayAs: now) { return "today at " }
-        if let t = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(d, inSameDayAs: t) { return "tomorrow at " }
-        return ""
     }
 }
 

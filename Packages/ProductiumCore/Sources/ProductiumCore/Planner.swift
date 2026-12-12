@@ -8,7 +8,6 @@ public struct PlannerInput: Sendable {
     public var learned: LearnedModel
     public var health: [HealthDay]
     public var moods: [MoodEntry]
-    public var locked: [PlannedBlock]
     public var routines: [Routine]
     public var horizonDays: Int
     public var policy: BehaviourPolicy
@@ -24,17 +23,17 @@ public struct PlannerInput: Sendable {
     public var habits: [Habit] = []
     /// v1.2 H3: tasks like ones you usually drop (`TaskHistory.atRisk`): a starter session first, early, and weighted up.
     public var atRisk: Set<UUID> = []
-    public var pullForwardMinutes = 0
-    /// v1.8: the last plan's future work sessions; ones that still fit stay where they were.
-    public var previous: [PlannedBlock] = []
+    /// v2.0: goals the queue is balanced across (each by its weekly target).
+    public var goals: [Goal] = []
+    /// v2.0 §5.10: the task a group member picked for today: it leads today's queue.
+    public var first: UUID?
     var conservativeThrough: Date?
     var lightenToday = true
-    var margin: [UUID: Int] = [:]
 
     public init(now: Date, calendar: Calendar = .current, items: [WorkItem],
                 preferences: Preferences = Preferences(),
                 learned: LearnedModel = LearnedModel(), health: [HealthDay] = [], moods: [MoodEntry] = [],
-                locked: [PlannedBlock] = [], routines: [Routine] = Routine.defaults,
+                routines: [Routine] = Routine.defaults,
                 horizonDays: Int = 14, policy: BehaviourPolicy = BehaviourPolicy(),
                 beliefs: Beliefs = Beliefs(), dayRules: DayRuleBook = DayRuleBook(),
                 entries: [Entry] = [], rules: [Rule] = [], categories: CategoryTree = CategoryTree()) {
@@ -51,7 +50,6 @@ public struct PlannerInput: Sendable {
         self.learned = learned
         self.health = health
         self.moods = moods
-        self.locked = locked
         self.routines = routines
         self.horizonDays = max(1, min(42, horizonDays))
     }
@@ -69,48 +67,19 @@ public enum Planner {
     /// The plan and what `forecastEstimates(input, likely:)` gives for it, reusing the plan's conservative run.
     public static func planWithForecast(_ input: PlannerInput) -> (plan: Plan, forecast: EstimateForecast?) {
         let run = planned(input)
-        let high = run.widened ? conservative(input) : run.conservative
-        return (run.plan, high.map { forecast(likely: run.plan, high: $0) })
+        return (run.plan, run.conservative.map { forecast(likely: run.plan, high: $0) })
     }
 
-    /// The plan, the conservative plan it was checked against, and whether it dropped the last plan's sessions.
-    static func planned(_ input: PlannerInput) -> (plan: Plan, conservative: (plan: Plan, ids: Set<UUID>)?, widened: Bool) {
-        var input = input
-        var widened = false
+    /// The plan and the conservative plan it can be checked against.
+    static func planned(_ input: PlannerInput) -> (plan: Plan, conservative: (plan: Plan, ids: Set<UUID>)?) {
         var plan = lightened(input)
-        // v1.8: keep the last plan where it still works; widen to a fresh plan only if that fits better.
-        if !input.previous.isEmpty, squeeze(plan) > 0 {
-            var fresh = input
-            fresh.previous = []
-            let fresher = lightened(fresh)
-            if squeeze(fresher) < squeeze(plan) {
-                plan = fresher
-                input = fresh
-                widened = true
-            }
-        }
-        // v1.8: when the week is short at the high estimates, today's spare capacity takes that work early.
-        let conservativePlan = conservative(input)
-        if let (high, ids) = conservativePlan {
-            var short: [UUID: Int] = [:]
-            for b in high.blocks where b.usesFreeTime || b.borrowsSleep {
-                if let id = b.itemId, ids.contains(id) { short[id, default: 0] += b.minutes }
-            }
-            for (id, m) in high.shortfalls where ids.contains(id) { short[id, default: 0] += m }
-            if !short.isEmpty {
-                var pulled = input
-                pulled.margin = short
-                let early = lightened(pulled)
-                if squeeze(early) <= squeeze(plan) { plan = early }
-            }
-        }
-        plan.blocks = Palette.paint(plan.blocks, items: input.items,
-                                    colors: input.preferences.colors)
-        return (plan, conservativePlan, widened)
+        plan.blocks = Palette.paint(plan.blocks, items: input.items, colors: input.preferences.colors)
+        return (plan, conservative(input))
     }
 
+    /// How far a plan is from fitting: what's short, and what its days ask past their caps.
     static func squeeze(_ p: Plan) -> Int {
-        p.shortfalls.values.reduce(0, +) + p.sleepTradeoffMinutes + p.blocks.filter(\.usesFreeTime).reduce(0) { $0 + $1.minutes }
+        p.shortfalls.values.reduce(0, +) + (p.days ?? []).reduce(0) { $0 + max(0, $1.share - $1.cap) }
     }
 
     /// A lighter hard day only when the week has room to take the work.
@@ -126,7 +95,7 @@ public enum Planner {
     static func allocated(_ input: PlannerInput) -> Plan {
         var ctx = Context(input: input)
         ctx.buildDays()
-        ctx.allocate(ctx.buildDemands())
+        ctx.level()
         return ctx.finish()
     }
 
@@ -153,7 +122,6 @@ public enum Planner {
         let ids = Set(due.map(\.id))
         var trial = input
         trial.conservativeThrough = end
-        trial.margin = [:]
         return (allocated(trial), ids)
     }
 
@@ -162,8 +130,13 @@ public enum Planner {
         return Context(input: input, range: range).wakePlan(on: range.start)
     }
 
-    public static func merge(previous: Plan, new: Plan, now: Date, calendar: Calendar) -> Plan {
-        let keep = previous.blocks.filter { $0.end <= now && calendar.isDate($0.start, inSameDayAs: now) }
+    /// Today's past blocks stay, except forecast work nobody did: the queue is asked in minutes, so a session that
+    /// didn't happen at its forecast time hasn't been missed (v2.0 §5.4 #6).
+    public static func merge(previous: Plan, new: Plan, entries: [Entry] = [], now: Date, calendar: Calendar) -> Plan {
+        let keep = previous.blocks.filter { b in
+            guard b.end <= now, calendar.isDate(b.start, inSameDayAs: now) else { return false }
+            return !b.isStudy || Sessions.isWorked(b, entries: entries, now: now)
+        }
         let keptIds = Set(keep.map(\.id))
         var merged = new
         merged.blocks = (keep + new.blocks.filter { !keptIds.contains($0.id) && $0.end > now })
@@ -211,6 +184,10 @@ public enum Planner {
         var hint: String
         /// The earliest it can really start; `earliest` may be later to spread the work out.
         var floor: Date?
+        /// An open-ended task's share of one day: it stays on its day or isn't asked.
+        var daily = false
+        /// A group member picked this for today.
+        var picked = false
         var value: Double { Double(item.importance) * (1 + 0.15 * Double(item.difficulty)) }
     }
 
@@ -240,9 +217,8 @@ public enum Planner {
         let overnightEntries: [DayEntry]
         let orderedSteps: Set<UUID>
         let timetableInEntries: Bool
-        let kept: [UUID: [PlannedBlock]]
-        var keptUsed: [UUID: Int] = [:]
-        var marginLeft: [UUID: Int]
+        var budgets: [DayBudget] = []
+        var openWork: [QueueItem] = []
 
         init(input: PlannerInput, range: DateInterval? = nil) {
             self.input = input
@@ -256,9 +232,6 @@ public enum Planner {
             self.overnightEntries = occ.filter { !input.calendar.isDate($0.start, inSameDayAs: $0.end) }
             self.orderedSteps = Set(input.items.flatMap { item in item.prerequisiteStep.map { [$0, item.id] } ?? [] })
             self.timetableInEntries = Days.hasTimetable(input.entries, tree: input.categories)
-            self.kept = Dictionary(grouping: input.previous.filter { $0.isStudy && $0.itemId != nil && !$0.usesFreeTime && !$0.borrowsSleep },
-                                   by: { $0.itemId! }).mapValues { $0.sorted { $0.start > $1.start } }
-            self.marginLeft = input.margin
             self.cal = input.calendar
             self.prefs = input.preferences
             self.chronotype = input.learned.inferredChronotype ?? Chronotype.nearest(shiftHours: input.beliefs.value("sleep.chronotype"))
@@ -326,239 +299,6 @@ public enum Planner {
             return d
         }
 
-        mutating func allocate(_ demands: [Demand]) {
-            let steps = Dictionary(grouping: input.items.filter { $0.isOpen && $0.parentId != nil }, by: \.parentId)
-            let byItem = Dictionary(grouping: demands, by: { $0.item.id })
-            var eligible = demands.filter { $0.item.parentId == nil }
-            var chains = steps.values.map { $0.sorted(by: WorkItem.stepOrder) }
-            var after: [UUID: Date] = [:]
-            var released = input.pullForwardMinutes
-            while !eligible.isEmpty || !chains.isEmpty {
-                for chain in chains {
-                    let step = chain[0]
-                    let work = byItem[step.id] ?? []
-                    if let prior = step.prerequisiteStep, (shortfalls[prior] ?? 0) > 0 {
-                        shortfalls[step.id, default: 0] += work.reduce(0) { $0 + $1.minutes }
-                        continue
-                    }
-                    eligible += work.map { demand in
-                        var d = demand
-                        d.earliest = max(d.earliest, after[step.id] ?? input.now)
-                        d.floor = max(d.floor ?? input.now, after[step.id] ?? input.now)
-                        if orderedSteps.contains(step.id) { d.preferredDay = dayIndex(of: d.earliest) }
-                        return d
-                    }
-                }
-                allocateBatch(eligible, released: &released)
-                eligible.removeAll()
-                // v1.8: a step that's short or has nothing left doesn't hide the steps after it.
-                chains = chains.compactMap { chain in
-                    guard chain.count > 1 else { return nil }
-                    after[chain[1].id] = lastSessionEnd(chain[0].id) ?? after[chain[0].id] ?? input.now
-                    return Array(chain.dropFirst())
-                }
-            }
-        }
-
-        /// Puts the demand where the last plan had this task's sessions, latest first, so work done early frees
-        /// the nearest session rather than a later one.
-        mutating func keepPrevious(_ d: inout Demand) {
-            for b in kept[d.item.id] ?? [] where d.minutes > 0 {
-                let used = keptUsed[b.id] ?? 0
-                let take = min(d.minutes, b.minutes - used)
-                guard take >= Planner.minChunk, d.minutes == take || d.minutes - take >= Planner.minChunk,
-                      d.item.sessionMinutes.map({ $0 == take }) ?? true else { continue }
-                let start = b.start.addingTimeInterval(Double(used) * 60)
-                let end = start.addingTimeInterval(Double(take) * 60)
-                guard d.isReview ? start >= d.earliest && end <= d.latest : start >= (d.floor ?? d.earliest) && end <= d.item.due,
-                      start >= nowRounded else { continue }
-                let di = dayIndex(of: start)
-                guard days.indices.contains(di) else { continue }
-                let day = days[di]
-                if let maxDay = d.item.maxMinutesPerDay, (day.itemMinutes[d.item.id] ?? 0) + take > maxDay { continue }
-                guard day.studyUsed + take <= day.studyCap, take <= day.maxBlock,
-                      day.freeTotal - day.consumed - take >= day.freeFloor,
-                      let ii = day.free.firstIndex(where: { $0.start <= start && end <= $0.end && (!$0.light || d.item.isLight) })
-                else { continue }
-                commit(demand: d, length: take, dayIndex: di, intervalIndex: ii, start: start, usesFreeTime: false, borrowsSleep: false)
-                keptUsed[b.id] = used + take
-                d.minutes -= take
-            }
-        }
-
-        func lastSessionEnd(_ id: UUID) -> Date? {
-            let fixed = entryDays.values.flatMap { $0 }.filter { $0.taskId == id && $0.source == .you && $0.end > input.now && !$0.running }
-            return (fixed.map(\.end) + (blocks + input.locked).filter { $0.itemId == id }.map(\.end)).max()
-        }
-
-        mutating func allocateBatch(_ demandsIn: [Demand], released: inout Int) {
-            let demands = demandsIn.sorted {
-                if $0.latest != $1.latest { return $0.latest < $1.latest }
-                if $0.value != $1.value { return $0.value > $1.value }
-                return $0.item.id.uuidString < $1.item.id.uuidString
-            }
-            let pending = placeEarlyOrKept(demands, released: &released)
-            let unplaced = pending.compactMap { placeWithFallbacks($0, modes: [.normal(span: 3), .wide]) }
-            let crunched = placeCrunched(unplaced)
-            let afterSleep = crunched.compactMap { borrowSleep(for: $0) }
-            displaceOrFallShort(afterSleep)
-        }
-
-        /// Pass 1: pulled-forward work and margin go today; the rest keeps the last plan's slots where it can.
-        mutating func placeEarlyOrKept(_ demands: [Demand], released: inout Int) -> [Demand] {
-            var pending: [Demand] = []
-            let todayEnd = Days.dayInterval(input.now, cal).end
-            for var d in demands {
-                if released >= d.minutes, !d.isReview, (d.item.notBefore ?? input.now) < todayEnd {
-                    var early = d
-                    early.earliest = max(d.item.parentId == nil ? input.now : d.earliest, d.item.notBefore ?? input.now)
-                    if place(&early, length: d.minutes, mode: .today) {
-                        released -= d.minutes
-                        continue
-                    }
-                }
-                if marginLeft[d.item.id, default: 0] > 0, !d.isReview {
-                    var early = d
-                    early.earliest = d.floor ?? d.earliest
-                    if place(&early, length: d.minutes, mode: .today) {
-                        marginLeft[d.item.id, default: 0] -= d.minutes
-                        continue
-                    }
-                }
-                keepPrevious(&d)
-                if d.minutes > 0 { pending.append(d) }
-            }
-            return pending
-        }
-
-        /// Pass 3: what still doesn't fit uses free time, most valuable first.
-        mutating func placeCrunched(_ unplaced: [Demand]) -> [Demand] {
-            var stillUnplaced: [Demand] = []
-            for d in unplaced.sorted(by: { $0.value > $1.value }) {
-                guard var leftover = placeWithFallbacks(d, modes: [.crunch]) else { continue }
-                // v1.8: work spread over later days starts earlier rather than not fit.
-                if let floor = leftover.floor, floor < leftover.earliest {
-                    leftover.earliest = floor
-                    guard let rest = placeWithFallbacks(leftover, modes: [.wide, .crunch]) else { continue }
-                    leftover = rest
-                }
-                stillUnplaced.append(leftover)
-            }
-            return stillUnplaced
-        }
-
-        /// Pass 5: takes less important work's time, or records the shortfall.
-        mutating func displaceOrFallShort(_ demands: [Demand]) {
-            let horizonEnd = days.last.flatMap { cal.date(byAdding: .day, value: 1, to: $0.start) } ?? input.now
-            for d in demands {
-                if d.latest >= horizonEnd && d.item.parentId == nil { continue }
-                if let leftover = displace(for: d) {
-                    shortfalls[leftover.item.id, default: 0] += leftover.minutes
-                }
-            }
-        }
-
-        mutating func placeWithFallbacks(_ d: Demand, modes: [Mode]) -> Demand? {
-            var demand = d
-            for mode in modes {
-                if mode.isCrunch { demand.latest = demand.item.due }
-                while demand.minutes > 0 {
-                    if place(&demand, length: demand.minutes, mode: mode) { return nil }
-                    if demand.item.sessionMinutes != nil { break }
-                    if mode.isCrunch {
-                        let minutes = demand.minutes
-                        if minutes > Planner.minChunk, stride(from: minutes - 1, through: Planner.minChunk, by: -1)
-                            .contains(where: { place(&demand, length: $0, mode: mode) }) { continue }
-                    } else {
-                        let half = max(Planner.minSession(demand.item.kind), demand.minutes / 2)
-                        if half < demand.minutes, place(&demand, length: half, mode: mode) { continue }
-                    }
-                    break
-                }
-            }
-            return demand.minutes > 0 ? demand : nil
-        }
-
-        mutating func place(_ d: inout Demand, length: Int, mode: Mode) -> Bool {
-            let earliestDay = max(0, dayIndex(of: d.earliest))
-            let latestDay = min(days.count - 1, dayIndex(of: d.latest))
-            guard earliestDay <= latestDay else { return false }
-            var lastDay = latestDay
-            if case .normal(let span) = mode { lastDay = min(latestDay, earliestDay + span) }
-            if case .today = mode {
-                guard earliestDay == 0 else { return false }
-                lastDay = 0
-            }
-
-            var best: (score: Double, day: Int, interval: Int, start: Date)?
-            let len = Double(length) * 60
-            let mine = blocks.filter { $0.itemId == d.item.id }
-            let spaced = mode.isNormal
-            for di in earliestDay...lastDay {
-                let day = days[di]
-                let (cap, minFree): (Int, Int)
-                switch mode {
-                case .crunch: (cap, minFree) = (Int.max, 0)
-                default: (cap, minFree) = (day.studyCap, day.freeFloor)
-                }
-                if let maxDay = d.item.maxMinutesPerDay, (day.itemMinutes[d.item.id] ?? 0) + length > maxDay { continue }
-                guard day.studyUsed + length <= cap, length <= day.maxBlock,
-                      day.freeTotal - day.consumed - length >= minFree else { continue }
-                for (ii, iv) in day.free.enumerated() {
-                    if iv.light && !d.item.isLight { continue }
-                    var s = max(iv.start, d.earliest)
-                    let hardEnd = min(iv.end, d.latest)
-                    // At most 24 candidate starts, spread over the whole interval (15 minutes apart, wider for a long
-                    // free day) so a 12-hour Saturday's evening is scored too.
-                    let room = hardEnd.timeIntervalSince(s) - len
-                    let step = max(900, (room / 23 / 900).rounded(.up) * 900)
-                    var tries = 0
-                    while s.addingTimeInterval(len) <= hardEnd && tries < 24 {
-                        // v1.7.4: two sessions of one task less than an hour apart only when nothing else fits.
-                        if spaced, mine.contains(where: { $0.start < s.addingTimeInterval(len + 3600) && $0.end > s.addingTimeInterval(-3600) }) {
-                            s = s.addingTimeInterval(step)
-                            tries += 1
-                            continue
-                        }
-                        let sc = score(start: s, length: length, day: day, demand: d, earliestDay: earliestDay,
-                                       atIntervalStart: s == iv.start, intervalEnd: iv.end, mine: mine)
-                        if best == nil || sc > best!.score { best = (sc, di, ii, s) }
-                        let t = s.timeIntervalSinceReferenceDate
-                        s = Date(timeIntervalSinceReferenceDate: (floor(t / 900) * 900) + step)
-                        tries += 1
-                    }
-                }
-            }
-            guard let b = best else { return false }
-            commit(demand: d, length: length, dayIndex: b.day, intervalIndex: b.interval, start: b.start,
-                   usesFreeTime: mode.isCrunch, borrowsSleep: false)
-            d.minutes -= length
-            return true
-        }
-
-        func score(start: Date, length: Int, day: Day, demand: Demand, earliestDay: Int,
-                   atIntervalStart: Bool, intervalEnd: Date, mine: [PlannedBlock] = []) -> Double {
-            if orderedSteps.contains(demand.item.id) { return -start.timeIntervalSince(demand.earliest) }
-            let hour = cal.component(.hour, from: start.addingTimeInterval(Double(length) * 30))
-            let alert = EnergyModel.alertness(hour: hour, chronotype: chronotype, learned: input.learned)
-            let difficulty = Double(demand.item.difficulty) / 3.0
-            var s = alert * (0.4 + difficulty)
-            if let p = demand.preferredDay {
-                s -= Double(abs(day.index - p)) * 0.7
-            } else {
-                s -= Double(day.index - earliestDay) * 0.12
-            }
-            s -= Double(day.itemCounts[demand.item.id] ?? 0) * 1.2
-            // v1.7.4: a second session of the same task the same day needs at least an hour between them.
-            let end = start.addingTimeInterval(Double(length) * 60)
-            if mine.contains(where: { $0.start < end.addingTimeInterval(3600) && $0.end > start.addingTimeInterval(-3600) }) { s -= 0.8 }
-            s -= Double(day.studyUsed) / Double(max(1, day.studyCap)) * 0.35
-            if day.workEnd.timeIntervalSince(start.addingTimeInterval(Double(length) * 60)) < 45 * 60 { s -= 0.15 }
-            if atIntervalStart { s += 0.05 }
-            if intervalEnd.timeIntervalSince(start) / 60 - Double(length) < 10 { s += 0.03 }
-            return s
-        }
-
         mutating func commit(demand d: Demand, length: Int, dayIndex di: Int, intervalIndex ii: Int,
                              start: Date, usesFreeTime: Bool, borrowsSleep: Bool) {
             let end = start.addingTimeInterval(Double(length) * 60)
@@ -588,99 +328,6 @@ public enum Planner {
                 day.free.replaceSubrange(ii...ii, with: pieces.filter { $0.minutes >= 5 })
             }
             days[di] = day
-        }
-
-        mutating func borrowSleep(for d: Demand) -> Demand? {
-            var demand = d
-            let latestDay = min(days.count - 1, dayIndex(of: d.latest))
-            let earliestDay = max(0, dayIndex(of: d.earliest))
-            guard earliestDay <= latestDay else { return demand }
-            for di in stride(from: latestDay, through: earliestDay, by: -1) where demand.minutes > 0 {
-                let day = days[di]
-                let borrowedNights = Set(days.filter { $0.borrowed > 0 }.map(\.index))
-                let nextDayStart = cal.date(byAdding: .day, value: 1, to: day.start) ?? day.start
-                let nextDayEnd = cal.date(byAdding: .day, value: 2, to: day.start) ?? day.start
-                let memoryNext = input.items.contains {
-                    $0.isOpen && $0.kind.isMemoryBased && $0.due >= nextDayStart && $0.due < nextDayEnd
-                }
-                let night = SleepPolicy.NightContext(dayIndex: di, workEnd: day.workEnd, alreadyBorrowed: day.borrowed,
-                                                     memoryDueNextDay: memoryNext, borrowedNightIndices: borrowedNights,
-                                                     lastNightDebtMinutes: lastNightDebt)
-                let allow = SleepPolicy.allowance(item: d.item, now: input.now, night: night, prefs: prefs)
-                let start = day.workEnd
-                guard start >= d.earliest, start >= nowRounded else { continue }
-                let ruleEnd = limits(day.start).noStudyAfter.map { at(day.start, $0) } ?? d.item.due
-                let deadline = d.isReview ? min(d.latest, d.item.due) : d.item.due
-                var end = min(deadline, ruleEnd)
-                for b in day.fixed where b.end > start { end = min(end, b.start) }
-                for e in overnightEntries where e.start < day.start && e.end > start && e.busy && !e.running {
-                    end = min(end, e.start)
-                }
-                for e in fixedEntries(on: nextDayStart) where e.end > start { end = min(end, e.start) }
-                let take = d.item.sessionMinutes.map { min(allow, $0) } ?? min(allow, demand.minutes)
-                let available = max(0, Int(end.timeIntervalSince(start) / 60))
-                let length = min(take, available, day.maxBlock,
-                                 (d.item.maxMinutesPerDay ?? Int.max) - (day.itemMinutes[d.item.id] ?? 0))
-                guard length >= Planner.minChunk, d.item.sessionMinutes.map({ $0 == length }) ?? true else { continue }
-                var copy = demand
-                copy.hint = SleepPolicy.recoveryAdvice(minutes: length)
-                commit(demand: copy, length: length, dayIndex: di, intervalIndex: 0, start: start,
-                       usesFreeTime: false, borrowsSleep: true)
-                days[di].borrowed += length
-                days[di].workEnd = start.addingTimeInterval(Double(length) * 60)
-                demand.minutes -= length
-            }
-            return demand.minutes > 0 ? demand : nil
-        }
-
-        mutating func displace(for d: Demand) -> Demand? {
-            var demand = d
-            let items = Dictionary(uniqueKeysWithValues: input.items.map { ($0.id, $0) })
-            while demand.minutes >= Planner.minChunk {
-                let candidates = blocks.indices.filter { i in
-                    let b = blocks[i]
-                    guard b.isStudy, !b.borrowsSleep, let id = b.itemId, id != d.item.id, let other = items[id],
-                          other.parentId == nil, other.importance <= d.item.importance - 2,
-                          b.start >= d.earliest, b.end <= d.latest else { return false }
-                    let di = dayIndex(of: b.start)
-                    guard days.indices.contains(di) else { return false }
-                    let take = min(b.minutes, demand.minutes)
-                    guard take >= Planner.minChunk, take <= days[di].maxBlock,
-                          d.item.sessionMinutes.map({ $0 == take }) ?? true,
-                          other.sessionMinutes == nil || take == b.minutes,
-                          (d.item.maxMinutesPerDay ?? Int.max) - (days[di].itemMinutes[d.item.id] ?? 0) >= take else { return false }
-                    return d.item.isLight || !openEntries(on: days[di].start).contains { $0.start < b.end && b.start < $0.end }
-                }
-                guard let idx = candidates.min(by: {
-                    (items[blocks[$0].itemId!]?.importance ?? 0, blocks[$0].start) <
-                    (items[blocks[$1].itemId!]?.importance ?? 0, blocks[$1].start)
-                }), let oldId = blocks[idx].itemId, let oldItem = items[oldId] else { break }
-                let old = blocks[idx]
-                let take = min(old.minutes, demand.minutes)
-                let di = dayIndex(of: old.start)
-                days[di].itemMinutes[oldId, default: 0] -= take
-                days[di].itemMinutes[d.item.id, default: 0] += take
-                days[di].itemCounts[d.item.id, default: 0] += 1
-                blocks[idx].id = Planner.stableUUID("b|\(d.item.id)|\(Int(old.start.timeIntervalSince1970))")
-                blocks[idx].itemId = d.item.id
-                blocks[idx].title = d.title
-                blocks[idx].hint = d.hint
-                blocks[idx].kind = d.isReview ? .review : .work
-                if take < old.minutes {
-                    blocks[idx].end = old.start.addingTimeInterval(Double(take) * 60)
-                    var rest = old
-                    rest.id = Planner.stableUUID("b|\(oldId)|\(Int(blocks[idx].end.timeIntervalSince1970))")
-                    rest.start = blocks[idx].end
-                    blocks.append(rest)
-                } else {
-                    days[di].itemCounts[oldId, default: 0] -= 1
-                }
-                shortfalls[oldId, default: 0] += take
-                demand.minutes -= take
-                warnings.append(PlanWarning(level: .caution,
-                    message: "Moved \(take) min from “\(oldItem.title)” to “\(d.item.title)” because it matters more.", itemId: oldId))
-            }
-            return demand.minutes > 0 ? demand : nil
         }
 
         mutating func finish() -> Plan {
@@ -713,14 +360,6 @@ public enum Planner {
                 min(75, dayCaps.last { $0.0 <= start }?.1 ?? Int.max)
             }
 
-            let borrowed = days.reduce(0) { $0 + $1.borrowed }
-            if borrowed > 0 {
-                warnings.append(PlanWarning(level: .info, message: "As you chose, this plan has \(borrowed) min less sleep."))
-            }
-            for day in days where day.studyUsed > Int(Double(capacity(day.isSchoolDay)) * 1.1) {
-                let f = DateFormatter.local("EEEE", cal)
-                warnings.append(PlanWarning(level: .caution, message: "\(f.string(from: day.start)) is heavy (\(minutesLabel(day.studyUsed)) of work). Starting earlier this week makes it lighter."))
-            }
             var mutes: [NudgeMute] = []
             for day in days {
                 let lim = limits(day.start)
@@ -729,8 +368,8 @@ public enum Planner {
                 for k in kinds.sorted(by: { $0.rawValue < $1.rawValue }) { mutes.append(NudgeMute(day: day.start, kind: k)) }
             }
             return Plan(generatedAt: input.now, blocks: all, warnings: warnings, shortfalls: shortfalls,
-                        sleepTradeoffMinutes: borrowed, loadFactor: input.learned.loadFactor * todayFactor,
-                        wakePlans: wakePlans, mutes: input.rules.isEmpty ? nil : mutes)
+                        sleepTradeoffMinutes: 0, loadFactor: input.learned.loadFactor * todayFactor,
+                        wakePlans: wakePlans, mutes: input.rules.isEmpty ? nil : mutes, days: budgets, open: openWork)
         }
 
         /// After midnight, before today's wake: last night's wind-down and sleep (same ids as yesterday's plan).

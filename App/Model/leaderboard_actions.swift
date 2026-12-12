@@ -2,16 +2,8 @@ import Foundation
 import ProductiumCore
 
 extension AppModel {
-    private func makeBoardPost() async -> BoardPost {
-        let snapshot = state, cal = cal, now = Date()
-        return await Task.detached(priority: .utility) {
-            let first = cal.startOfDay(for: snapshot.trackingSince ?? now)
-            return Leaderboard.post(name: snapshot.leaderboard.displayName, today: now, calendar: cal) { day in
-                guard day >= first else { return nil }
-                return DayScore.make(day, state: snapshot, now: now, calendar: cal)
-            }
-        }.value
-    }
+    /// Your row in a group: only the name the group sees (the day itself is sent as the live day).
+    private func makeBoardPost() -> BoardPost { BoardPost(name: state.leaderboard.displayName) }
 
     /// A new group on the default server; you're its first member.
     func createLeaderboard(named name: String) async -> BoardGroup? {
@@ -37,13 +29,12 @@ extension AppModel {
     }
 
     private func add(_ g: BoardGroup) async -> Bool {
-        let post = await makeBoardPost()
+        let post = makeBoardPost()
         do {
             try await LeaderboardClient.post(post, to: g)
             state.leaderboard.groups.append(g)
             pendingInvite = nil
-            state.leaderboard.lastPost[g.id] = post
-            state.leaderboard.lastPostAt[g.id] = Date()
+            groupPostedAt[g.id] = (post, Date())
             queueGroupActivity()
             log(.lifecycle, "leaderboard_joined", ["group": g.name])
             await refreshLeaderboards(force: true)
@@ -66,13 +57,14 @@ extension AppModel {
             return
         }
         state.leaderboard.groups.removeAll { $0.id == id }
-        state.leaderboard.boards[id] = nil
-        state.leaderboard.lastPost[id] = nil
-        state.leaderboard.lastPostAt[id] = nil
+        state.leaderboard.picks.removeAll { $0.group == id }
+        state.leaderboard.nudgesSeen[id] = nil
+        groupPostedAt[id] = nil
         commit(.save)
     }
 
-    /// Sends your days when they changed (at most every 15 min) and fetches each board. Launch, refresh, Review.
+    /// Sends your name when it changed (or once a day), then fetches each group's live day, the picks made for you
+    /// and the nudges sent to you. Launch, refresh, background refresh, the Group screen.
     func refreshLeaderboards(force: Bool = false) async {
         guard !refreshingLeaderboards, !state.leaderboard.groups.isEmpty, !state.leaderboard.displayName.isEmpty else { return }
         refreshingLeaderboards = true
@@ -80,25 +72,19 @@ extension AppModel {
         for i in state.leaderboard.groups.indices {
             state.leaderboard.groups[i].server = ProductiumServer.current(state.leaderboard.groups[i].server)
         }
-        let post = await makeBoardPost()
+        let post = makeBoardPost()
         for g in state.leaderboard.groups where groupIsActive(g.id) {
-            let age = Date().timeIntervalSince(state.leaderboard.lastPostAt[g.id] ?? .distantPast)
-            let due = force || age > 15 * 60
-            if due, state.leaderboard.lastPost[g.id] != post || age > 86400 {
+            let last = groupPostedAt[g.id]
+            if force || last?.post != post || Date().timeIntervalSince(last?.at ?? .distantPast) > 86400 {
                 do {
                     try await LeaderboardClient.post(post, to: g)
-                    guard groupIsActive(g.id) else { continue }
-                    state.leaderboard.lastPost[g.id] = post
-                    state.leaderboard.lastPostAt[g.id] = Date()
+                    groupPostedAt[g.id] = (post, Date())
                 } catch {
                     log(.lifecycle, "leaderboard_post_failed", level: .warn, ["group": g.name, "error": "\(error)"])
                 }
             }
-            let fetched = (try? await LeaderboardClient.board(g)) ?? state.leaderboard.boards[g.id] ?? Board(members: [])
-            if groupIsActive(g.id) {
-                state.leaderboard.boards[g.id] = Leaderboard.withYou(fetched, you: g.memberId, post: post)
-            }
             if groupIsActive(g.id), let live = try? await LeaderboardClient.activity(g) { noteGroupBoard(live, for: g) }
+            if groupIsActive(g.id) { await fetchNudges(g) }
         }
         queueGroupActivity()
         commit(.save)
@@ -135,19 +121,25 @@ extension AppModel {
 }
 
 extension AppModel {
-    /// v1.8: your group pick for today and the group's quest, from a fetched activity board.
+    /// A fetched live day: the group's quest, and today's pick for you made a real item that leads the queue
+    /// (v2.0 §5.10: stored, not held in memory).
     func noteGroupBoard(_ board: GroupActivityBoard, for g: BoardGroup) {
         let now = Date()
+        groupBoards[g.id] = board
         groupQuests[g.id] = GroupQuest.make(board, now: now, calendar: cal)
         let me = board.members.first { $0.id == g.memberId }
-        groupPicks[g.id] = me.flatMap { GroupQuest.today($0, now: now, calendar: cal) }
-        if let pick = groupPicks[g.id], !pick.done, let item = groupPickItem(pick), item.isDone { Task { await markGroupPickDone(g.id) } }
+        guard let pick = me.flatMap({ GroupQuest.today($0, now: now, calendar: cal) }) else { return }
+        let before = state.leaderboard.picks
+        GroupPicks.adopt(pick, group: g.id, items: &state.items, stored: &state.leaderboard.picks, now: now, calendar: cal)
+        if state.leaderboard.picks != before {
+            commit(.replan, log: LogLine(.lifecycle, "group_pick_adopted", ["group": g.name]), toast: "\(pick.byName) picked “\(pick.title)” for you today")
+        }
     }
 
-    /// The open (or finished today) task a pick names, by title.
-    func groupPickItem(_ pick: GroupPick) -> WorkItem? {
-        let key = ActivityIdentity.key(pick.title)
-        return state.items.filter { ActivityIdentity.key($0.title) == key }.max { ($0.isOpen ? 1 : 0, $0.createdAt) < ($1.isOpen ? 1 : 0, $1.createdAt) }
+    /// Today's picks for you that are still open.
+    func openPicks(now: Date) -> [GroupTask] {
+        let day = DayKeys.key(now, cal)
+        return state.leaderboard.picks.filter { $0.day == day && !$0.done }
     }
 
     func pickTask(_ title: String, for member: String, in groupId: String) async -> Bool {
@@ -165,23 +157,55 @@ extension AppModel {
         return false
     }
 
+    /// Tells the group a pick for you is done (its task was finished).
     func markGroupPickDone(_ groupId: String) async {
-        guard let g = state.leaderboard.groups.first(where: { $0.id == groupId }), let pick = groupPicks[groupId], !pick.done else { return }
+        guard let g = state.leaderboard.groups.first(where: { $0.id == groupId }) else { return }
         do {
-            try await LeaderboardClient.pickDone(day: pick.day, done: true, in: g)
-            groupPicks[groupId] = GroupPick(day: pick.day, by: pick.by, byName: pick.byName, title: pick.title, done: true)
+            try await LeaderboardClient.pickDone(day: DayKeys.key(Date(), cal), done: true, in: g)
             log(.lifecycle, "group_pick_done", ["group": g.name])
         } catch {
             log(.lifecycle, "group_pick_done_failed", level: .warn, ["error": "\(error)"])
         }
     }
 
-    /// Adds the picked task to Tasks (due tonight) when it isn't one yet.
-    func addGroupPick(_ pick: GroupPick) {
-        guard groupPickItem(pick) == nil else { return }
-        let due = Days.dayInterval(Date(), cal).end.addingTimeInterval(-60)
+    // MARK: Nudges (§5.10)
+
+    /// Sends a member a line. The server allows a few a day per sender.
+    func sendNudge(_ text: String, to member: String, in groupId: String) async -> Bool {
+        guard let g = state.leaderboard.groups.first(where: { $0.id == groupId }), let line = GroupNudges.clean(text) else { return false }
         do {
-            try approveTask(WorkItem(title: pick.title, kind: .other, due: due), replacing: false, steps: [], source: nil)
-        } catch { toast = "Couldn't add it." }
+            try await LeaderboardClient.nudge(line, to: member, in: g)
+            log(.lifecycle, "group_nudge_sent", ["group": g.name])
+            toast = "Sent."
+            return true
+        } catch LeaderboardClient.Failure.status(429) {
+            toast = "That's today's \(GroupNudges.perDay) nudges. More tomorrow."
+        } catch {
+            toast = "Couldn't send it. Try again when you're online."
+        }
+        return false
+    }
+
+    /// New nudges for you become notifications with the sender's name and their line; a muted person's don't.
+    func fetchNudges(_ g: BoardGroup) async {
+        let after = state.leaderboard.nudgesSeen[g.id] ?? 0
+        guard let list = try? await LeaderboardClient.nudges(after: after, in: g), !list.isEmpty else { return }
+        for n in GroupNudges.toShow(list, group: g.id, state: state.leaderboard) where state.integrations.notifications {
+            NotificationService.groupNudge(from: n.fromName, text: n.text, group: g.name, id: "group.nudge.\(g.id).\(Int(n.at * 1000))")
+        }
+        GroupNudges.markSeen(list, group: g.id, state: &state.leaderboard)
+        log(.lifecycle, "group_nudges", ["group": g.name, "count": "\(list.count)"])
+    }
+
+    func isMuted(_ member: String) -> Bool { state.leaderboard.muted.contains(member) }
+
+    func setMuted(_ member: String, _ muted: Bool) {
+        if muted { state.leaderboard.muted.insert(member) } else { state.leaderboard.muted.remove(member) }
+        commit(.save, log: LogLine(.lifecycle, "group_mute", ["muted": "\(muted)"]))
+    }
+
+    /// Days both of you closed, in a row.
+    func sharedStreak(with member: GroupActivityBoard.Member) -> Int {
+        Streaks.shared(state.ledger.closed, Set(member.activity?.progress.closed ?? []), today: Date(), calendar: cal)
     }
 }

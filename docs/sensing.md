@@ -2,6 +2,14 @@
 
 What the phone notices.
 
+## v2.0: one commute, phone time as an overlay (plan_v2.0.md §5.1)
+
+- The trip to and from school is one activity, "Commute" (`Commute` in `school_commute.swift`), whoever recorded it:
+  the planned routine, an arrival at the geofence, the walk, or an estimate. `SchoolCommute.record` keeps one each way
+  a day; a seen trip replaces an estimate. When nothing saw the trip, `SchoolCommute.estimate` logs the learned length
+  from the real departure (marked estimated, and never learned from). Location status no longer gates either path.
+- Sensed phone use inside another entry is an overlay (`TimeLog.overlays`); in a gap it is the activity.
+
 ## 6. Scrolling and Screen Time
 
 - Shortcuts drive `Friction` (App `scroll_friction.swift`, decisions in core `ScrollFriction`; App Intents: Pause Before Scrolling / Should I pause? / Closed a

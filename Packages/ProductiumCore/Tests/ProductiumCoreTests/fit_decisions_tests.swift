@@ -44,18 +44,9 @@ final class FitDecisionTests: XCTestCase {
         let plan = Planner.plan(input)
         let d = FitDecisions.make(plan: plan, items: input.items, now: now)[0]
         let outcomes = FitDecisions.outcomes(for: d, input: input, shortfalls: plan.shortfalls)
-        XCTAssertEqual(outcomes.map(\.option), [.shorten, .moveDue, .meals, .sleep])
-        XCTAssertLessThan(outcomes[0].remaining, d.minutes / 4, "cutting scope by the shortfall nearly fits")
-        XCTAssertLessThanOrEqual(outcomes[3].remaining, d.minutes)
-    }
-
-    func testShorterMealsOnlyBeforeTheDeadline() {
-        var hw = WorkItem(title: "HW", kind: .assignment, due: Fx.mon(23, 0, plusDays: 1), estimateMinutes: 30)
-        hw.mealMinutes = 15
-        let plan = Planner.plan(Fx.input(now: Fx.mon(7), items: [hw]))
-        let dinners = plan.blocks.filter { $0.kind == .meal && $0.title == "Dinner" }.sorted { $0.start < $1.start }
-        XCTAssertEqual(dinners.first?.minutes, 15)
-        XCTAssertGreaterThan(dinners.last?.minutes ?? 0, 15, "after it's due, meals are back to usual")
+        XCTAssertEqual(outcomes.map(\.option), [.shorten, .moveDue, .drop], "trim, more time, or drop")
+        XCTAssertLessThan(outcomes[0].remaining, d.minutes / 4, "trimming by the shortfall nearly fits")
+        XCTAssertEqual(outcomes[2].remaining, 0)
     }
     private func sourced(_ item: WorkItem) -> WorkItem {
         var t = item
@@ -70,7 +61,7 @@ final class FitDecisionTests: XCTestCase {
         let plan = Planner.plan(input)
         let d = try XCTUnwrap(FitDecisions.make(plan: plan, items: input.items, now: now).first)
         let outcomes = FitDecisions.outcomes(for: d, input: input, shortfalls: plan.shortfalls)
-        XCTAssertEqual(outcomes.map(\.option), [.shorten, .askExtension, .meals, .sleep])
+        XCTAssertEqual(outcomes.map(\.option), [.shorten, .askExtension, .drop])
         XCTAssertTrue(try XCTUnwrap(outcomes.first { $0.option == .askExtension }).detail.contains("only once it's granted"))
         var items = input.items
         FitDecisions.apply(.askExtension, to: d, items: &items, shortfalls: plan.shortfalls, entries: [], now: now, calendar: Fx.cal)

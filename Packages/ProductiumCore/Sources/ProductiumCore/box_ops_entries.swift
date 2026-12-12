@@ -9,10 +9,10 @@ extension BoxApplier.Ctx {
         let end = end(f.end, after: start, f)
         // end == start is a moment (an alarm, a reminder): it shows on the day but counts no time.
         if let end, end < start { return problem("“\(title)” ends before it starts") }
-        let matched = f.task == nil && f.repeats == nil ? TaskMatch.task(for: title, in: s.items) : nil
+        let matched = f.task == nil && f.repeats == nil ? TaskLink.exact(title, in: s.items) : nil
         let ti = task(f.task, s) ?? matched.flatMap { item in s.items.firstIndex { $0.id == item.id } }
         let button = ti == nil && f.repeats == nil ? TaskMatch.button(for: title, in: s.quickStarts.live) : nil
-        let fallback = ti.flatMap { s.items[$0].category } ?? button?.category ?? CategoryTree.other
+        let fallback = ti.map { taskCategory($0, s) } ?? button?.category ?? CategoryTree.unlabelled
         let running = end == nil && f.repeats == nil && start <= now
         var cat = category(f.category, fallback: fallback, &s)
         if let ti { cat = s.categories.purposeNode(for: cat, item: s.items[ti]) }
@@ -35,7 +35,15 @@ extension BoxApplier.Ctx {
             r.lines += lr.lines
         }
         snapAll(old, s.entries)
+        suggestTask(e, s)
         sleepCheck(e, s)
+    }
+
+    /// A name that only looks like an open task is asked about ("Count toward …?"), not linked.
+    mutating func suggestTask(_ e: Entry, _ s: BoxState) {
+        guard e.start <= now, let stored = s.entries.first(where: { $0.id == e.id }),
+              let link = TaskLink.suggestion(for: stored, items: s.items) else { return }
+        r.links.append(link)
     }
 
     func find(_ ref: String?, _ s: BoxState) -> (Int, DayKey?)? {
@@ -100,7 +108,7 @@ extension BoxApplier.Ctx {
             // "actually it started at 3:30" corrects the start, it doesn't move the whole stretch.
             let len = (e.end ?? st).timeIntervalSince(e.start)
             let happened = (e.end ?? .distantFuture) <= now && e.repeats == nil && occ == nil
-            e.start = st
+            e.moveStart(to: st)
             if e.end != nil && !happened { e.end = st.addingTimeInterval(len) }
         }
         if let en = end(f.end, after: e.start, f) { e.end = en }
@@ -198,9 +206,9 @@ extension BoxApplier.Ctx {
         if op.noun == .task, f.task == nil { f.task = op.ref }
         var ti = task(f.task, s)
         if let t = f.task, ti == nil { return problem("Couldn't find task \(t)") }
-        // v1.6 A4: starting something named like an open task ("reading frankenstein") starts that task.
+        // Starting something named exactly like an open task starts that task (v2.0: a look-alike is only asked about).
         if ti == nil, let t = f.title, TaskMatch.button(for: t, in: s.quickStarts.live)?.edited != true,
-           let hit = TaskMatch.task(for: t, in: s.items) {
+           let hit = TaskLink.exact(t, in: s.items) {
             ti = s.items.firstIndex { $0.id == hit.id }
             f.title = hit.title
             if hit.category != nil { f.category = nil }
@@ -208,7 +216,7 @@ extension BoxApplier.Ctx {
         guard let title = f.title ?? ti.map({ s.items[$0].title }), !title.isEmpty else { return problem("Start what?") }
         let at = min(time(f.start, f) ?? now, now)
         let button = ti == nil ? TaskMatch.button(for: title, in: s.quickStarts.live) : nil
-        let fallback = ti.map { s.items[$0].category ?? CategoryTree.studying } ?? button?.category ?? CategoryTree.other
+        let fallback = ti.map { taskCategory($0, s) } ?? button?.category ?? CategoryTree.unlabelled
         var cat = category(f.category, fallback: fallback, &s)
         if let ti { cat = s.categories.purposeNode(for: cat, item: s.items[ti]) }
         let canonical = button.flatMap { f.category == nil || $0.category == cat ? $0.title : nil } ?? title
@@ -217,6 +225,11 @@ extension BoxApplier.Ctx {
         let old = s.entries
         r.lines += TimeLog.start(e, at: at, now: now, entries: &s.entries, calendar: cal).lines
         snapAll(old, s.entries)
+        suggestTask(e, s)
+    }
+
+    func taskCategory(_ i: Int, _ s: BoxState) -> CategoryID {
+        s.categories.taskCategory(s.items[i], parent: s.items[i].parentId.flatMap { id in s.items.first { $0.id == id } })
     }
 
     mutating func stop(_ f: BoxFields, _ s: inout BoxState, minimumDuration: TimeInterval = TimeLog.mistapSeconds) {

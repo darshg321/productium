@@ -31,19 +31,13 @@ struct SettingsView: View {
 
             Section {
                 row("Sleep", "bed.double.fill", Theme.sleep, minutesLabel(p.sleepNeedMinutes, .long)) { SleepSettings() }
-                row("Screen Time", "hourglass", Theme.screen, model.state.taper.targetMinutes.map { minutesLabel($0, .long) }) { ScreenTimeSettings() }
+                row("Screen Time", "hourglass", Theme.screen, nil) { ScreenTimeSettings() }
                 row("Notifications", "bell.badge.fill", .red, model.state.integrations.notifications ? p.nudges.level.title : "Off") { NotificationsSettings() }
             }
 
             Section {
-                row("Goals", "flag", .blue, "\(model.state.lifeGoals.filter { $0.parentId == nil }.count)") {
-                    ScrollView { GoalsEditor().padding(16) }
-                        .background(Theme.background)
-                        .navigationTitle("Goals")
-                }
                 row("Categories", "square.grid.2x2.fill", .blue, "\(model.state.categories.nodes.count)") { CategoriesSettings() }
                 row("Activities", "square.on.square", .mint, nil) { ActivitySettings() }
-                row("Celebrations", "party.popper.fill", .pink, model.state.rewardSettings.level.title) { CelebrationSettings() }
             }
 
             Section {
@@ -224,36 +218,5 @@ struct TimePicker: View {
             get: { Calendar.current.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: Date()) ?? Date() },
             set: { let c = Calendar.current.dateComponents([.hour, .minute], from: $0); time = TimeOfDay(c.hour ?? 0, c.minute ?? 0) }),
                    displayedComponents: .hourAndMinute)
-    }
-}
-
-struct CelebrationSettings: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        @Bindable var m = model
-        List {
-            Section {
-                Picker("Celebrations", selection: $m.state.rewardSettings.level) {
-                    ForEach(CelebrationLevel.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-                Toggle("Sound", isOn: $m.state.rewardSettings.sound)
-            } footer: {
-                Text("Full: a banner when you finish focus, a task or the day's plan, and a bigger one for milestones and personal bests. Subtle: a light tap only. Off: nothing. Nothing is earned for just opening the app.")
-            }
-            let recent = model.state.rewards.moments.suffix(8).reversed()
-            if !recent.isEmpty {
-                Section("Lately") {
-                    ForEach(Array(recent.enumerated()), id: \.offset) { _, r in
-                        LabeledContent(r.title, value: r.at.formatted(.dateTime.month(.abbreviated).day()))
-                    }
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .navigationTitle("Celebrations")
-        .onChange(of: model.state.rewardSettings) { _, _ in model.save() }
     }
 }

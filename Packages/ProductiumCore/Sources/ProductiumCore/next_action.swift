@@ -35,12 +35,12 @@ public enum NextActions {
         }
         var out: [NextAction] = []
         var seen = Set<UUID>()
-        func add(_ item: WorkItem, block: PlannedBlock?) {
+        func add(_ item: WorkItem, block: PlannedBlock?, ask: Int? = nil) {
             guard !seen.contains(item.id), !parents.contains(item.id), !skipped.contains(item.id),
                   running?.taskId != item.id else { return }
             seen.insert(item.id)
-            let left = TaskProgress.remaining(item, entries: entries, now: now)
-            let minutes = max(5, min(block?.minutes ?? left, left))
+            let left = item.isOpenEnded ? ask ?? block?.minutes ?? 45 : TaskProgress.remaining(item, entries: entries, now: now)
+            let minutes = max(5, min(block?.minutes ?? ask ?? left, left))
             let done = resumed[item.id] ?? 0
             let kind: NextAction.Kind = done >= 5 ? .resume : .start
             let hint = (block ?? plan.blocks.first { $0.itemId == item.id && $0.isStudy && $0.end > now })?.hint
@@ -48,6 +48,10 @@ public enum NextActions {
                                   reason: reason(item, block: block, minutes: minutes, doneToday: done, anchors: anchors,
                                                  now: now, calendar: cal),
                                   blockId: block?.id, how: how(item, hint: hint, items: items)))
+        }
+        // v2.0: today's queue is the order; its forecast block (if it got one) only names the session's length.
+        for q in plan.budget(on: now, calendar: cal)?.queue ?? [] {
+            if let item = open[q.itemId] { add(item, block: today.first { $0.itemId == q.itemId }, ask: q.minutes) }
         }
         for b in today { if let id = b.itemId, let item = open[id] { add(item, block: b) } }
         let unfinished = resumed.keys.compactMap { open[$0] }.sorted { $0.due < $1.due }

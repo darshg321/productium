@@ -111,7 +111,7 @@ final class EntryTests: XCTestCase {
         XCTAssertEqual(EntryRef.parse(short + "@2026-11-20")?.occurrence, "2026-11-20")
         XCTAssertNil(EntryRef.parse("t1234@2026-11-20"), "only entries have occurrences")
         XCTAssertNil(EntryRef.parse("x1234"))
-        let other = Entry(title: "x", start: Fx.mon(9), end: Fx.mon(10), category: CategoryTree.other, source: .you)
+        let other = Entry(title: "x", start: Fx.mon(9), end: Fx.mon(10), category: CategoryTree.unlabelled, source: .you)
         let hit = EntryRef.resolve(short + "@2026-11-20", in: [other, e])
         XCTAssertEqual(hit?.index, 1)
         XCTAssertEqual(hit?.occurrence, "2026-11-20")
@@ -149,7 +149,7 @@ final class EntryTests: XCTestCase {
         var sleep = Entry(title: "Sleep", start: Fx.mon(22, 30), end: Fx.mon(7, plusDays: 1), category: CategoryTree.sleep,
                           repeats: .weekly(Set(1...7)), alert: .wake, source: .plan)
         let dentist = Entry(title: "Dentist", start: Fx.mon(10, plusDays: 1), end: Fx.mon(11, plusDays: 1),
-                            category: CategoryTree.other, alert: Alert(.alarm, minutesBefore: 30), source: .you)
+                            category: CategoryTree.unlabelled, alert: Alert(.alarm, minutesBefore: 30), source: .you)
         let quiz = Entry(title: "Quiz review", start: Fx.mon(11, 30, plusDays: 1), end: Fx.mon(11, 55, plusDays: 1),
                          category: CategoryTree.studying, alert: Alert(.notify, minutesBefore: 5), source: .plan)
         let range = DateInterval(start: Fx.mon(12), end: Fx.mon(12, plusDays: 1))

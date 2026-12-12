@@ -63,8 +63,6 @@ public struct NowState: Hashable, Sendable {
 }
 
 public struct NowInput {
-    /// Getting home, from location (`AppState.homeArrivals`), for Mixed Home Time.
-    public var homeArrivals: [Date] = []
     public var now: Date
     public var calendar: Calendar
     public var entries: [Entry]
@@ -299,7 +297,8 @@ public enum NowActivity {
         let block = x.plan.blocks.filter { $0.itemId == task && $0.isStudy && $0.end > x.now && $0.start <= x.now.addingTimeInterval(15 * 60) }
             .min { $0.start < $1.start }
         let next = x.plan.blocks.filter { $0.isStudy && $0.itemId != task && $0.start >= (block?.end ?? x.now) }.min { $0.start < $1.start }
-        let nextTitle = next.map { n in (n.itemId.flatMap { id in x.items.first { $0.id == id }?.title } ?? n.title) + " at " + hm(n.start) }
+        // v2.0 D1: what's next in the queue, with no clock time (the block is only a forecast).
+        let nextTitle = next.map { n in n.itemId.flatMap { id in x.items.first { $0.id == id }?.title } ?? n.title }
         // v1.6 C2: how much of today's ask is done ("45 of 80 min").
         let today = Days.dayInterval(x.now, x.calendar)
         let done = TaskProgress.loggedToday(task, entries: x.entries, now: x.now, calendar: x.calendar)
@@ -323,7 +322,7 @@ public enum NowActivity {
     public static func untrackedSince(_ x: NowInput) -> Date? {
         guard !quiet(x.now, x) else { return nil }
         let today = Days.dayInterval(x.now, x.calendar)
-        let slices = TimeLog.past(.init(entries: x.entries, book: x.book, homeArrivals: x.homeArrivals),
+        let slices = TimeLog.past(.init(entries: x.entries, book: x.book),
                                   in: DateInterval(start: today.start, end: x.now), now: x.now, calendar: x.calendar)
         guard let last = slices.last, last.entry == nil, last.end >= x.now.addingTimeInterval(-60),
               last.minutes >= untrackedAfter else { return nil }

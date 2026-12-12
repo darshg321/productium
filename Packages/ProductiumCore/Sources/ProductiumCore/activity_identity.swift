@@ -68,6 +68,8 @@ public extension ActivityIdentity {
         for (i, a) in live.enumerated() {
             for b in live[(i + 1)...] where a.category == b.category {
                 let ka = key(a.title), kb = key(b.title)
+                // Never proposed: rows with different goals (two names of one thing share theirs).
+                if let ga = a.goalId, let gb = b.goalId, ga != gb { continue }
                 guard ka != kb, looksAlike(ka, kb) else { continue }
                 let pair = [ka, kb].sorted().joined(separator: "|")
                 guard !apart.contains(pair) else { continue }

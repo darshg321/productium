@@ -63,13 +63,6 @@ extension AppModel {
 
     func stoppedTracking(_ r: Entry) {
         Haptics.stop()
-        // I: a work session that just ended gets its moment (minutes, or a new focus-hour milestone).
-        if r.taskId != nil {
-            let before = state.entries.filter { $0.taskId != nil && $0.id != r.id && $0.source != .plan && $0.start < Date() }
-                .reduce(0) { $0 + max(0, Int((($1.end ?? $1.start).timeIntervalSince($1.start)) / 60)) }
-            celebrate(.focusEnded(status: .done, minutes: Int(Date().timeIntervalSince(r.start) / 60), title: r.title,
-                                  percentBefore: nil, percentAfter: nil, freeAfterMinutes: nil, totalFocusMinutesBefore: before))
-        }
     }
 
     /// "What were you doing 3:10–4:30?" answered with a button: that stretch becomes a told entry.
@@ -98,7 +91,7 @@ extension AppModel {
         guard let e else { return nil }
         return Goals.line(for: e, goals: state.goals, entries: state.entries, tree: state.categories, items: state.items,
                           now: Date(), book: state.dayRules,
-                          homeArrivals: state.homeArrivals(in: Goals.range(.week, now: Date(), calendar: cal)), calendar: cal)
+                          calendar: cal)
     }
 
     /// Answers to "Slept about …?" (A7): yes confirms the estimate as yours.
@@ -133,6 +126,8 @@ extension AppModel {
     func startNowOrNext() {
         guard running?.taskId == nil else { return }
         let now = Date()
+        // v2.0: the top of today's queue (Free Now's Start, the Live Activity's Start).
+        if let top = todayBudget(now: now)?.queue.first { startQueued(top.itemId); return }
         if let b = state.plan.current(at: now), b.isStudy { startFocus(b); return }
         // The next study session, not just the next block (that's often dinner or wind-down).
         guard let n = state.plan.blocks.first(where: { $0.isStudy && $0.start > now }) else { return }
@@ -147,7 +142,8 @@ extension AppModel {
     }
 
     func recordMissedBlocks() {
-        Avoidance.recordMissed(pendingOutcomes.filter { !state.snoozed.keys.contains($0.id) }, in: &state.items, at: Date())
+        Avoidance.recordMissed(asked: state.dayPlans, entries: state.entries, in: &state.items, tree: state.categories,
+                               now: Date(), calendar: cal)
     }
 
     func snooze(blockId: UUID, minutes: Int = 10) {
@@ -166,16 +162,8 @@ extension AppModel {
         finishTomorrow(id, blockId: blockId)
     }
 
-    /// A moment for something the student did toward their goals (never for opening the app). `Rewards.respond`
-    /// decides whether there is one, how big, and keeps the budget. Shown by `RootView`, and Off means nothing.
-    func celebrate(_ event: RewardEvent) {
-        guard let m = Rewards.respond(to: event, log: &state.rewards, settings: state.rewardSettings, now: Date(), calendar: cal) else { return }
-        present(m)
-        commit(.save)
-    }
-
     /// Shows a moment now, or when the app is next opened if it happened from the Lock Screen or in the background.
-    func present(_ m: RewardMoment) {
+    func present(_ m: LevelMoment) {
         if UIApplication.shared.applicationState == .active { rewardMoment = m } else { pendingReward = m }
     }
 

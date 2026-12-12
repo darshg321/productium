@@ -55,7 +55,7 @@ enum ExportService {
         let device = ExportBundle.Device(appVersion: info?["CFBundleShortVersionString"] as? String,
                                          appBuild: info?["CFBundleVersion"] as? String,
                                          systemVersion: UIDevice.current.systemVersion, model: deviceModel,
-                                         timeZone: TimeZone.current.identifier)
+                                         timeZone: TimeZone.current.identifier, appId: Bundle.main.bundleIdentifier)
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests().map { r in
             ExportBundle.Notification(id: r.identifier, title: r.content.title, body: r.content.body,

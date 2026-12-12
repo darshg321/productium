@@ -3,6 +3,13 @@
 `server/` (Python, FastAPI) behind Caddy on the Pi. Its route list is the docstring at the top of
 `server/productium_server/app.py`; its port and body limits are `server/productium_server/defaults.py` (the one place).
 
+## v2.0: the group (plan_v2.0.md §5.10)
+
+`POST /v1/g/:group/m/:member/nudge` (`{to, text}`, a line of up to 140 characters, `NUDGES_PER_DAY` per sender) and
+`GET …/nudges?after=` (the lines sent to you); the phone turns new ones into notifications with the sender's name. The
+live day carries `planned` and `progress` (budget share and done, level, minutes, streak, closed days); a member's
+row is only their name. Apps from before 2.0 aren't supported: their posts are refused.
+
 ## 9a. The Productium server
 
 One public address, `https://productium.darsh.app` (Porkbun CNAME to `productium.duckdns.org`, which old builds still

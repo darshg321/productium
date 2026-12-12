@@ -83,26 +83,22 @@ public extension AppState {
     }
 
     func goalProgress(_ g: Goal, now: Date, calendar cal: Calendar) -> GoalProgress {
-        let r = Goals.range(g.period, now: now, calendar: cal)
-        return Goals.progress(g, entries: entries, tree: categories, items: items, now: now, book: dayRules,
-                              homeArrivals: homeArrivals(in: r), calendar: cal)
+        Goals.progress(g, entries: entries, tree: categories, items: items, now: now, book: dayRules, calendar: cal)
     }
 
     /// Starting goals from the last 14 days (`Goals.suggest`).
     func suggestedGoals(now: Date, calendar cal: Calendar) -> [Goal] {
-        let from = cal.date(byAdding: .day, value: -14, to: cal.startOfDay(for: now)) ?? now
-        return Goals.suggest(entries: entries, tree: categories, existing: goals, now: now, book: dayRules,
-                             homeArrivals: homeArrivals(in: DateInterval(start: from, end: now)), calendar: cal)
+        Goals.suggest(entries: entries, tree: categories, existing: goals, now: now, book: dayRules, calendar: cal)
     }
 
     /// The goals in force, each with its progress and, for a daily goal, how many days this week it was met.
     func goalSummaries(now: Date, calendar cal: Calendar) -> [GoalSummary] {
         let week = trackedDaysThisWeek(now: now, calendar: cal)
-        let arrivals = homeArrivals(in: DateInterval(start: min(week.first ?? now, now), end: now))
+
         return Goals.all(goals).map { g in
             let met = g.period == .day
                 ? Goals.daysMet(g, days: week, entries: entries, tree: categories, items: items, now: now, book: dayRules,
-                                homeArrivals: arrivals, calendar: cal)
+                                calendar: cal)
                 : nil
             return GoalSummary(goal: g, progress: goalProgress(g, now: now, calendar: cal), daysMet: met, days: week.count)
         }

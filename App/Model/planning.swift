@@ -24,34 +24,23 @@ extension AppModel {
         guard canAct else { save(); return }
         let now = Date()
         let started = SuspendingClock.now
-        let locked = lockedBlocks(now: now)
-        let key = planInputKey(now: now, locked: locked)
+        let key = planInputKey(now: now)
         guard key != lastPlanInput else {
             afterReplan()
             return
         }
         lastPlanInput = key
         let previousPlan = state.plan
-        runPlanner(now: now, locked: locked)
+        runPlanner(now: now)
         writePlanEntries(now: now)
         logReplan(from: previousPlan, now: now, took: started.duration(to: .now))
         checkGoalMoments()
         afterReplan()
     }
 
-    /// What's being worked on now keeps its place: the running session's block, or a study block on now and not worked.
-    private func lockedBlocks(now: Date) -> [PlannedBlock] {
-        if var b = Sessions.block(for: running, in: state.plan, now: now) {
-            b.end = max(b.end, now.addingTimeInterval(60))
-            return [b]
-        } else if let cur = state.plan.current(at: now), cur.isStudy, !Sessions.isWorked(cur, entries: state.entries, now: now) {
-            return [cur]
-        }
-        return []
-    }
-
-    /// What the planner reads, hashed (per 15 minutes): unchanged, `replan` keeps the plan it has.
-    private func planInputKey(now: Date, locked: [PlannedBlock]) -> Int {
+    /// What the planner reads, hashed (per 15 minutes): unchanged, `replan` keeps the plan it has. Every start and
+    /// stop changes the entries, so each one replans (v2.0 §5.4 #3).
+    private func planInputKey(now: Date) -> Int {
         let entries = state.entries.filter { $0.source != .plan }
         var hash = Hasher()
         hash.combine(Int(now.timeIntervalSince1970 / 900))
@@ -68,21 +57,17 @@ extension AppModel {
         hash.combine(state.policy)
         hash.combine(state.beliefs)
         hash.combine(state.taskHistory)
-        hash.combine(locked.map(\.id))
+        hash.combine(state.goals)
         return hash.finalize()
     }
 
-    private func runPlanner(now: Date, locked: [PlannedBlock]) {
-        var input = plannerInput(now: now, locked: locked)
-        let todayEnd = Days.dayInterval(now, cal).end
-        let askedToday = state.dayPlans[DayKeys.key(now, cal)] ?? [:]
-        input.pullForwardMinutes = state.items.filter { $0.isOpen && ($0.notBefore ?? now) >= todayEnd }
-            .reduce(0) { $0 + (askedToday[$1.id] ?? 0) }
-        input.previous = state.plan.blocks.filter { $0.isStudy && $0.start >= now }
+    private func runPlanner(now: Date) {
+        state.categories.fileTasks(&state.items)
+        let input = plannerInput(now: now)
         PlanHistory.record(previous: state.plan, into: &state.planHistory, now: now, calendar: cal)
         PlanHistory.recordBedtimes(plan: state.plan, into: &state.plannedBedtimes, now: now, calendar: cal)
         let (likely, forecast) = Planner.planWithForecast(input)
-        state.plan = Planner.merge(previous: state.plan, new: likely, now: now, calendar: cal)
+        state.plan = Planner.merge(previous: state.plan, new: likely, entries: state.entries, now: now, calendar: cal)
         if let forecast {
             log(.planner, "estimate_forecast", [
                 "likelyMinutesShort": "\(forecast.likelyShortfalls.values.reduce(0, +))",
@@ -102,7 +87,8 @@ extension AppModel {
                 return !assumeRoutines && [CategoryTree.windDown, CategoryTree.gettingReady].contains(e.category)
             }
         }
-        PlanEntries.replace(in: &state.entries, with: PlanEntries.from(state.plan, items: state.items, now: now, calendar: cal), now: now)
+        PlanEntries.replace(in: &state.entries,
+                            with: PlanEntries.from(state.plan, items: state.items, tree: state.categories, now: now, calendar: cal), now: now)
         // N / B2: phone use during planned Sleep becomes sensor entries, and Sleep starts after the last pickup.
         let uses = Friction.log.sessions.compactMap { s in s.endedAt.map { EntryBuilder.PhoneUse(start: s.openedAt, end: $0) } }
         let written = EntryBuilder.phoneAfterBedtime(uses, entries: &state.entries, now: now)
@@ -159,15 +145,31 @@ extension AppModel {
         log(.lifecycle, "time_zone", ["from": saved, "to": zone.identifier, "series": "\(moved)"])
     }
 
-    func plannerInput(now: Date, locked: [PlannedBlock] = []) -> PlannerInput {
-        PlannerInput(now: now, calendar: cal, items: state.items,
-                     preferences: state.prefs, learned: state.learned,
-                     health: state.health, moods: state.moods, locked: locked, routines: routines,
-                     horizonDays: 14, policy: state.policy, beliefs: state.beliefs,
-                     dayRules: state.dayRules,
-                     entries: state.entries, rules: state.rules, categories: state.categories)
+    func plannerInput(now: Date) -> PlannerInput {
+        var input = PlannerInput(now: now, calendar: cal, items: state.items,
+                                 preferences: state.prefs, learned: state.learned,
+                                 health: state.health, moods: state.moods, routines: routines,
+                                 horizonDays: 14, policy: state.policy, beliefs: state.beliefs,
+                                 dayRules: state.dayRules,
+                                 entries: state.entries, rules: state.rules, categories: state.categories)
             .with(habits: Habits.detect(state.entries, tree: state.categories, now: now, calendar: cal),
                   atRisk: Set(state.items.filter { $0.isOpen && state.taskHistory.atRisk($0) }.map(\.id)))
+        input.goals = state.goals
+        return input
+    }
+
+    /// Where today stands: budget, the one line, the forecast and the offer once the budget is met (v2.0 §5.4).
+    func dayStanding(now: Date = Date()) -> DayStanding {
+        let yesterday = cal.date(byAdding: .day, value: -1, to: now) ?? now
+        let asked = state.dayPlans[DayKeys.key(yesterday, cal)] ?? [:]
+        let end = cal.startOfDay(for: now).addingTimeInterval(-1)
+        var slipped: [UUID: Int] = [:]
+        for (id, minutes) in asked {
+            let short = minutes - TaskProgress.loggedToday(id, entries: state.entries, now: end, calendar: cal)
+            if short > 0 { slipped[id] = short }
+        }
+        let energy = state.moods.last { cal.isDate($0.at, inSameDayAs: now) }?.energy
+        return DayStandings.make(plan: state.plan, input: plannerInput(now: now), running: running, slipped: slipped, energy: energy)
     }
 
     /// The last `n` finished days: planned and done study, and the free time kept after school.
@@ -192,8 +194,8 @@ extension AppModel {
     /// Follow-through and good hours from each finished day's log (planner energy curve, weekly note, Review).
     func learnAdherence() {
         var learned = state.learned
-        let read = AdherenceLearner.learn(&learned, history: state.planHistory, entries: state.entries, items: state.items,
-                                          tree: state.categories, now: Date(), calendar: cal)
+        let read = AdherenceLearner.learn(&learned, history: state.planHistory, asked: state.dayPlans, entries: state.entries,
+                                          items: state.items, tree: state.categories, now: Date(), calendar: cal)
         guard learned != state.learned else { return }
         state.learned = learned
         log(.planner, "adherence_learned", ["sessions": "\(read.count)", "done": "\(read.filter { $0.status == .done }.count)",

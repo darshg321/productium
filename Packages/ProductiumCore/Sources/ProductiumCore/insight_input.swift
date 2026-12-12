@@ -11,16 +11,16 @@ extension InsightInput {
                              beliefs: state.beliefs, routines: routines, deferrals: deferrals, days: days,
                              summary: summary, policy: state.policy, feedback: state.changes.feedback,
                              changes: state.changes.changeSummary(now: now), conversations: convos, items: state.items,
-                             plan: state.plan, moods: state.moods, taper: state.taper, learned: state.learned,
+                             plan: state.plan, moods: state.moods, learned: state.learned,
                              dayRules: state.dayRules, metrics: metrics)
-        let month = DateInterval(start: now.addingTimeInterval(-29 * 86400), end: now)
+
         x.patterns = PatternFinder.find(entries: state.entries, tree: state.categories, now: now, book: state.dayRules,
-                                        homeArrivals: state.homeArrivals(in: month), calendar: cal)
+                                        calendar: cal)
         x.entries = state.entries
         x.trackRecord = state.taskHistory.summary()
         x.goals = goals
-        x.aiGoals = state.goals.filter { $0.origin == .ai }
-        x.grid = GridTidy.summary(state.quickStarts, entries: state.entries, now: now)
+        x.goalList = Levels.skillGoals(state.goals)
+        x.reflections = state.ledger.reflections.sorted { $0.key < $1.key }.compactMap { r in r.value.note.map { "\(r.key): \($0.prefix(160))" } }
         x.focus = TimeLog.focusStats(state.entries, in: DateInterval(start: now.addingTimeInterval(-14 * 86400), end: now), calendar: cal)
             .line(days: 14)
         x.answers = state.inference.answers.suffix(8).map { "\($0.answer) (\($0.kind.rawValue), \($0.at.formatted(.dateTime.weekday(.abbreviated))))" }

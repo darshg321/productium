@@ -5,11 +5,9 @@ public struct BehaviourPolicy: Codable, Hashable, Sendable {
     public var maxBlockMinutes: Int
     public var freeTimeMultiplier: Double
     public var followUpShiftMinutes: Int
-    public var intentions: [IntentionNudge]
 
     public init(capacityMultiplier: Double = 1, maxBlockMinutes: Int = 55, freeTimeMultiplier: Double = 1,
-                followUpShiftMinutes: Int = 0, intentions: [IntentionNudge] = []) {
-        self.intentions = intentions
+                followUpShiftMinutes: Int = 0) {
         self.capacityMultiplier = capacityMultiplier
         self.maxBlockMinutes = maxBlockMinutes
         self.freeTimeMultiplier = freeTimeMultiplier

@@ -120,6 +120,8 @@ public struct Entry: Codable, Hashable, Identifiable, Sendable {
     public var createdAt: Date
     /// How focused you were in this stretch of work (1 unfocused, 2 focused, 0 skipped), asked after it.
     public var focus: Int?
+    /// v2.0 §5.7: how the session felt against what you expected, told on stop.
+    public var feel: SessionFeel?
 
     public init(id: UUID = UUID(), title: String, start: Date, end: Date?, category: CategoryID,
                 filedByYou: Bool = false, topics: [String] = [], placeId: UUID? = nil, note: String? = nil,
@@ -144,6 +146,16 @@ public struct Entry: Codable, Hashable, Identifiable, Sendable {
     }
 
     public var isRunning: Bool { end == nil && repeats == nil }
+
+    /// Said before it began ("Valorant at 9:30 tonight"): a plan of yours, not something tracked.
+    public var saidAhead: Bool { createdAt < start.addingTimeInterval(-60) }
+
+    /// Moves the start. Time that was tracked stays tracked: a start corrected to later isn't "said ahead".
+    public mutating func moveStart(to new: Date) {
+        let tracked = !saidAhead
+        start = new
+        if tracked && saidAhead { createdAt = new }
+    }
 
     /// Length of one occurrence (a running entry: up to `now`).
     public func minutes(now: Date = Date()) -> Int {
@@ -195,7 +207,7 @@ public struct DayEntry: Hashable, Identifiable, Sendable {
         case .sensor, .calendar: return true
         case .plan: return taskId == nil
         // Said before it began ("Valorant at 9:30 tonight") = a plan of yours; said live or afterwards = what happened.
-        case .you: return entry.repeats != nil || entry.createdAt < start.addingTimeInterval(-60)
+        case .you: return entry.repeats != nil || entry.saidAhead
         }
     }
 
@@ -203,13 +215,13 @@ public struct DayEntry: Hashable, Identifiable, Sendable {
     /// record: it only becomes tracked time if you start it (or say you did it).
     public var isPlannedSession: Bool {
         guard taskId != nil, mark != .confirmed, !running else { return false }
-        return source == .plan || (source == .you && entry.createdAt < start.addingTimeInterval(-60))
+        return source == .plan || (source == .you && entry.saidAhead)
     }
 
     /// Schedule's Planned column: the plan, calendar events, series, and anything set ahead of its time.
     public var showsAsPlanned: Bool {
         source == .plan || source == .calendar || entry.repeats != nil || isPlannedSession
-            || (source == .you && entry.createdAt < start.addingTimeInterval(-60))
+            || (source == .you && entry.saidAhead)
     }
 
     /// Who wins when two cover the same minute (B.0). What you said about that specific time beats anything
@@ -282,27 +294,34 @@ extension WorkItem {
 public enum PlanEntries {
     /// The plan's future blocks as `plan` Entries (O3). Blocks that came from an Entry are left out (they already
     /// are one), and so are free / gap / break windows: free time is the absence of an entry.
-    public static func from(_ plan: Plan, items: [WorkItem], now: Date, calendar cal: Calendar = .current) -> [Entry] {
-        let byId = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    public static func from(_ plan: Plan, items: [WorkItem] = [], tree: CategoryTree = CategoryTree(), now: Date,
+                            calendar cal: Calendar = .current) -> [Entry] {
         // The wake alarm on a school morning says when to leave (it's the planned Sleep's end).
         let leave = Dictionary(plan.wakePlans.compactMap { w in w.leaveBy.map { (w.wake, $0) } }, uniquingKeysWith: { a, _ in a })
         return plan.blocks.compactMap { b -> Entry? in
             guard b.end > now, !(b.sourceId?.hasPrefix("entry:") ?? false) else { return nil }
             let category: CategoryID
             switch b.kind {
-            case .work, .review: category = b.itemId.flatMap { byId[$0]?.category } ?? CategoryTree.studying
+            // v2.0 D1: work has no clock time. Its blocks are a forecast of the queue (the Schedule draws them as one);
+            // they never become entries, so nothing is there to be missed.
+            case .work, .review: return nil
             case .sleep: category = CategoryTree.sleep
             case .windDown: category = CategoryTree.windDown
             case .meal: category = CategoryTree.meals
             case .routine:
                 if let s = b.sourceId, s.hasPrefix("habit:") { category = String(s.dropFirst(6)) }
                 else { category = b.sourceId?.hasSuffix("school") == true ? CategoryTree.travel : CategoryTree.gettingReady }
-            case .commitment, .event: category = CategoryTree.other
+            case .commitment, .event: category = CategoryTree.unlabelled
             case .free, .gap, .breakTime: return nil
             }
-            var note = b.hint
+            var note = b.hint, title = b.title
             if b.kind == .sleep, let l = leave[b.end] { note = "Leave by \(TimeText.clock12(l, cal))" }
-            return Entry(id: b.id, title: b.title, start: b.start, end: b.end, category: category, note: note,
+            // v2.0: the planned trip is the same activity a sensed or tracked one is.
+            if let way = Commute.Direction.allCases.first(where: { b.sourceId == "routine:\($0.routineId)" }) {
+                title = Commute.title
+                note = way.rawValue
+            }
+            return Entry(id: b.id, title: title, start: b.start, end: b.end, category: category, note: note,
                          taskId: b.itemId, alert: b.kind == .sleep ? .wake : nil, source: .plan, createdAt: plan.generatedAt)
         }
     }

@@ -98,19 +98,6 @@ final class LearningTests: XCTestCase {
         XCTAssertNil(LearnedModel.chronotype(fromFreeDaySleepMidpointsHours: [5]))
     }
 
-    func testScreenTaper() {
-        var t = ScreenTaper()
-        var days = (1...7).map { ScreenDay(day: Fx.mon(0, plusDays: -$0), distractingMinutes: 180) }
-        XCTAssertNotNil(t.update(days: days, now: Fx.mon(9), calendar: cal))
-        XCTAssertEqual(t.targetMinutes, 180)
-        days += (0..<7).map { ScreenDay(day: Fx.mon(0, plusDays: $0), distractingMinutes: 150) }
-        t.update(days: days, now: Fx.mon(9, plusDays: 7), calendar: cal)
-        XCTAssertEqual(t.targetMinutes, 153)
-        days += (7..<14).map { ScreenDay(day: Fx.mon(0, plusDays: $0), distractingMinutes: 300) }
-        t.update(days: days, now: Fx.mon(9, plusDays: 14), calendar: cal)
-        XCTAssertGreaterThanOrEqual(t.targetMinutes!, 153)
-    }
-
     func testExportsAndBackupRoundTrip() throws {
         let csv = Exporter.csv(["a", "b"], [["x,y", "say \"hi\""]])
         XCTAssertEqual(csv, "a,b\n\"x,y\",\"say \"\"hi\"\"\"\n")

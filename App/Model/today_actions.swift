@@ -43,7 +43,7 @@ extension AppModel {
 
     // MARK: D: the rings
 
-    var ringLimit: Int { DayRings.limit(goals: state.goals, taper: state.taper, tree: state.categories) }
+    var ringLimit: Int { DayRings.limit(goals: state.goals, tree: state.categories) }
 
     func rings(_ day: Date) -> DayRings {
         let now = Date(), cal = cal
@@ -78,14 +78,6 @@ extension AppModel {
         }
     }
 
-    /// The Work ring closing gets the goal celebration (once a day; the Tracked ring has the tracked-day one at bedtime).
-    func checkRings() {
-        let now = Date()
-        let key = memoKey(state, minute: Int(now.timeIntervalSince1970 / 60))
-        if let cached = ringResults[DayKeys.key(now, cal)], cached.key == key, cached.value.workClosed {
-            celebrate(.goalClosed(title: "Work", weekly: false, daysThisMonth: nil))
-        }
-    }
 
     // MARK: A: the activity grid
 

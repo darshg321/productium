@@ -69,20 +69,6 @@ public enum Scenarios {
                                memberId: you, memberKey: "scenariokey00001", joinedAt: now.addingTimeInterval(-7 * 86400))
             st.leaderboard.displayName = "You"
             st.leaderboard.groups = [g]
-            func friend(_ id: String, _ name: String, usual: Int?, base: Int, work: Int, scroll: Int, days: Int = 7) -> BoardMember {
-                BoardMember(id: id, name: name, usual: usual, days: (0..<days).compactMap { i in
-                    cal.date(byAdding: .day, value: -i, to: now).map { d in
-                        BoardDay(d: DayKeys.key(d, cal), score: min(100, base + (i * 7) % 11 - 5), tracked: 70 + (i * 5) % 25,
-                                 work: work + (i * 13) % 40, met: i % 3 == 0 ? 1 : 0, missed: i == 4 ? 1 : 0, scroll: scroll + (i * 11) % 30)
-                    }
-                })
-            }
-            st.leaderboard.boards[g.id] = Board(members: [
-                friend("friend-ana-0001", "Ana", usual: 78, base: 82, work: 150, scroll: 20),
-                friend("friend-ben-0001", "Ben", usual: 55, base: 64, work: 80, scroll: 70),
-                friend("friend-cyd-0001", "Cyd", usual: nil, base: 70, work: 110, scroll: 45, days: 3),
-                friend("friend-dev-0001", "Dev", usual: 60, base: 58, work: 60, scroll: 110),
-            ])
             return st
         }
     }

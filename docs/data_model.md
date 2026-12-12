@@ -2,6 +2,18 @@
 
 `AppState` (core `AppState.swift`) is everything stored. Changing it: AGENTS.md → migrations.
 
+## v2.0 (schemas 18–20)
+
+- 18: every task has a category; follow-through starts over (it was judged by blocks). 19: Other, Transition and Mixed
+  Home Time are retired (time filed there is `unlabelled`), Work › Projects is a seed, twin categories and tiles (two
+  wordings of one name) merge. 20: life goals, if-then reminders, the screen-time taper, celebrations, the Review
+  experiment, the weekly note and the score board are retired (`Migrations.retired`); a daily time target becomes a
+  weekly one.
+- New: `ledger` (`DayLedger`: closed days, freezes, bonuses, each day's hours, reflections, milestones), `findings`
+  (`ReviewFinding`), `runaway`, `leaderboard.muted` / `nudgesSeen` / `picks`, `prompts.sent` / `freeNowAt`,
+  `Plan.days` / `open`, `WorkItem.undated` / `openEnded` / `dailyMinutes` / `goalId`, `QuickStart.goalId`,
+  `Entry.feel`.
+
 ## 2. Data model (`AppState`, one Codable struct, persisted as `state.json` in Application Support)
 
 The current schema is `AppState.schema`; the oldest readable one is `Migrations.oldest`. `AppState.init(from:)` decodes leniently, then

@@ -58,7 +58,7 @@ extension BoxApplier.Ctx {
         if raw.lowercased() == "tasks" { measure = .tasksDone; title = title ?? "Tasks done" }
         else if let g = CategoryGroup(rawValue: raw.lowercased()) { measure = .group(g); title = title ?? g.title }
         else {
-            let c = category(raw, fallback: CategoryTree.other, &s)
+            let c = category(raw, fallback: CategoryTree.unlabelled, &s)
             measure = .category(c)
             title = title ?? s.categories.node(c)?.name ?? raw
         }

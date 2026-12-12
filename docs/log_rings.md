@@ -2,10 +2,32 @@
 
 What happened (`TimeLog.past`) and what's shown and sent from it.
 
+## v2.0: gaps, levels and three notifications (plan_v2.0.md §5.1, §5.6, §5.9)
+
+- A gap stays a gap. Mixed Home Time, Transition and the Other category are gone (migration step 18); `TimeLog.Input`
+  is `{entries, book}`. A gap is labelled in one tap, in pieces (`gap_pieces.swift`: dividers, "shower 20, dinner 30,
+  then asic", a guess from what you usually do then) or left Unlabelled on purpose (`CategoryTree.unlabelled`, never
+  counted as free time). `TimeLog.tally` gives tracked / unlabelled / open minutes.
+- Phone use inside a class, a trip, sleep or a running entry is an overlay (`TimeLog.overlays`): it takes none of
+  that block's time and still counts against the limit. Sensed messaging under 10 minutes isn't logged.
+- An entry left running far past any plausible length is ended (`runaway.swift`); the real end is asked once.
+- Close the Day (`close_day.swift`): what's still open is labelled or left Unlabelled, mood, energy and one optional
+  line are kept (`DayLedger.reflections`), and the day is stored as closed (`DayLedger.closed`).
+- Levels (`levels.swift`): 1 XP is one minute of tracked work. `Levels.refresh` keeps each day's hours in
+  `AppState.ledger.days` (re-read only when that day's entries change); each goal that is time to put in is a skill
+  (`Levels.skills`), with an overall level, milestones at fixed hours, and small capped bonuses shown apart
+  (`Levels.award`). The streak counts closed days; a freeze is earned per six hours of work (`Streaks`).
+  Celebrations, the day score and the Tracked ring are gone: the one ring is today's budget.
+- Notifications (`NudgePlanner.plan`): Morning at wake (silent: the budget and the first item), Free Now once a day
+  (when a free window opens with budget left and nothing running; `PromptLog.freeNowAt`), Close the Day at wind-down,
+  and a deadline only when it needs a decision. Bedtime and leaving are pushed only if set to, or once iOS has ended
+  the Live Activity. Lead-ups, session end, still-up, daylight, if-then reminders and Welcome home are gone.
+  `PromptKind.shown` is what Settings lists. The daily cap counts deliveries (`PromptLog.sent`).
+
 ### 3.4 The log and the rings
 
 Every reader of the log calls `TimeLog.past(_ input: TimeLog.Input, in:now:calendar:)`; `AppState.logInput(in:)` builds
-the input (entries, day rules, home arrivals from `AppState.homeArrivals(in:)`), so Mixed Home Time and labelled days
+the input (entries, day rules), so labelled days
 are the same in the log, the score, goals, the Box's goal lines and prompts. `AppState.past(in:now:calendar:)` is the
 shorthand. It resolves a range: every entry except planned task sessions (they count once started, said done or
 confirmed), ranked by `DayEntry.rank`, with Untracked gaps. An Untracked slice of `TimeLog.transitionMinutes` or less
@@ -84,7 +106,7 @@ alarm; any kind can be any). `effective` turns Alarm into a notification without
 Allowed"); a Live Activity prompt isn't sent as a notification. `NudgePlanner.plan` and the app's final list
 (`NudgeFilter`) are filtered by it; `NudgePlanner.alarms` rings bedtime / leave / missed start only when set to Alarm;
 the wake alarm when `.wake` is Alarm; any other notification whose kind is Alarm also rings
-(`PromptSettings.alarms(from:)`, `PlannedAlarm.Kind.prompt`). `NudgeSettings` holds only `level` and `arrivingHome`.
+(`PromptSettings.alarms(from:)`, `PlannedAlarm.Kind.prompt`). `NudgeSettings` holds only `level`.
 Notification ids core plans start with `NudgeID.ownedPrefixes`; the app replaces all of them on each schedule (one at
 a time), only when the planned set changed, and clears them when notifications are off. The box sets one with
 `prompt.<kind>`; rule mutes are `NudgeMute`.

@@ -56,18 +56,18 @@ public enum FitDecisions {
         }
     }
 
-    /// What can make room, in the order to consider them. Free time is already used before a shortfall is reported.
-    /// A deadline from a source (a teacher's sheet, the calendar) isn't moved by the app: you can ask for an extension.
+    /// v2.0 §5.4 #5: the one decision when unmet work can't be spread over the days left (each already raised by a
+    /// fifth): trim it, get more time, or drop it. A deadline from a source (a teacher's sheet, the calendar) isn't
+    /// moved by the app: you can ask for an extension.
     public enum Option: String, CaseIterable, Sendable {
-        case shorten, moveDue, askExtension, meals, sleep
+        case shorten, moveDue, askExtension, drop
 
         public var title: String {
             switch self {
-            case .shorten: return "Cut Scope"
+            case .shorten: return "Trim It"
             case .moveDue: return "Move Due a Day"
             case .askExtension: return "Ask for an Extension"
-            case .meals: return "Shorter Meals"
-            case .sleep: return "Sleep Less"
+            case .drop: return "Drop It"
             }
         }
     }
@@ -86,15 +86,11 @@ public enum FitDecisions {
             case .askExtension:
                 return "Draft a note to your teacher in the Box; the date moves only once it's granted"
                     + (restores ? " · a day more would fit" : " · a day more still leaves \(minutesLabel(remaining)) short")
-            case .meals: what = "Meals \(mealMinutes) min until it's due"
-            case .sleep: what = "Up to \(sleepCutMinutes) min less sleep, never under 5.5 h"
+            case .drop: return "Take it off the list; nothing else changes"
             }
             return what + (restores ? " · fits" : " · still \(minutesLabel(remaining)) short")
         }
     }
-
-    public static let mealMinutes = 15
-    public static let sleepCutMinutes = 60
 
     /// Applies an option to the decision's items.
     public static func apply(_ option: Option, to d: FitDecision, items: inout [WorkItem], shortfalls: [UUID: Int],
@@ -109,8 +105,9 @@ public enum FitDecisions {
             case .moveDue:
                 items[i].due = calendar.date(byAdding: .day, value: 1, to: items[i].due) ?? items[i].due
             case .askExtension: continue
-            case .meals: items[i].mealMinutes = mealMinutes
-            case .sleep: items[i].sleepCutMinutes = sleepCutMinutes
+            case .drop:
+                items[i].state = .dropped
+                items[i].doneAt = now
             }
         }
     }
@@ -123,8 +120,7 @@ public enum FitDecisions {
 
     /// Re-plans once per option to say which ones actually make it fit (an extension: if it were a day).
     public static func outcomes(for d: FitDecision, input: PlannerInput, shortfalls: [UUID: Int]) -> [Outcome] {
-        options(for: d, items: input.items).compactMap { option in
-            if option == .sleep && input.preferences.sleepNeedMinutes <= SleepPolicy.hardFloorMinutes { return nil }
+        options(for: d, items: input.items).map { option in
             var trial = input
             apply(option == .askExtension ? .moveDue : option, to: d, items: &trial.items, shortfalls: shortfalls,
                   entries: input.entries, now: input.now, calendar: input.calendar)

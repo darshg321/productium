@@ -3,8 +3,9 @@ import Charts
 import UniformTypeIdentifiers
 import ProductiumCore
 
-// Today is "now", top to bottom: what's running or paused, the box, anything waiting on you, Tomorrow (from wind-down
-// on), Next, Start / Switch To, mood, then Catch Up. How the day and week went is Review.
+// Today is "now", top to bottom (v2.0 §5.11): what's running or paused, the Box, one alert at most, the budget ring
+// with its queue and "When you're ahead", the gaps to label, Close the Day in the evening, then Start / Switch To.
+// How the day and week went is Review.
 
 struct TodayView: View {
     @Environment(AppModel.self) private var model
@@ -39,16 +40,28 @@ struct TodayView: View {
                             .animation(.default, value: model.aiWorking)
                             if let r = model.running { RunningCard(entry: r) } else if let p = model.state.paused { PausedCard(paused: p, now: now) }
                             DumpBox()
-                            AlertCard(now: now)
-                            ForEach(model.approvals.filter { $0.turnId == nil }) { a in Card { ApprovalRow(approval: a) } }
-                            ForEach(model.state.inference.pending) { QuestionCard(question: $0) }
+                            // One alert at most: the most pressing thing waiting on you.
+                            if let stop = model.state.runaway {
+                                RunawayCard(stop: stop)
+                            } else if model.hasAlert(now: now) {
+                                AlertCard(now: now)
+                            } else if let a = model.approvals.first(where: { $0.turnId == nil }) {
+                                Card { ApprovalRow(approval: a) }
+                            } else if let q = model.state.inference.pending.first {
+                                QuestionCard(question: q)
+                            }
                         }
-                        if let ask = model.progressToAsk { ProgressAskCard(item: ask.item) }
-                        if let brief = model.tomorrowBrief(now: now) { TomorrowCard(brief: brief).id("tomorrow") }
-                        NextCard(now: now).id("upnext")
+                        if let feel = model.feelToAsk {
+                            SessionFeelCard(entry: feel)
+                        } else if let ask = model.progressToAsk {
+                            ProgressAskCard(item: ask.item)
+                        }
+                        BudgetCard(now: now).id("upnext")
+                        GapStrip(now: now).id("gaps")
+                        CloseDayCard(now: now).id("tomorrow")
                         StartList(now: now).id("grid")
                         MoodButtons(now: now)
-                        CatchUpCard(now: now).id("gaps")
+                        CatchUpCard(now: now)
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 32)
@@ -72,6 +85,7 @@ struct TodayView: View {
                 }
             }
             .fullScreenCover(isPresented: $showingWhiteboard) { WhiteboardView() }
+            .sheet(isPresented: Bindable(model).showCloseDay) { CloseDaySheet() }
         }
     }
 }

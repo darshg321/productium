@@ -34,31 +34,6 @@ final class MigrationTests: XCTestCase {
         return out as? [String: Any] ?? o
     }
 
-    func testLifeGoalsRoundTripWithoutReplacingTrackingTargets() throws {
-        var state = try decoder().decode(AppState.self, from: Self.fixture())
-        XCTAssertTrue(state.lifeGoals.isEmpty)
-        let recurring = state.goals
-        let goal = LifeGoal(title: "Prepare for university")
-        let milestone = LifeGoal(title: "Complete applications", parentId: goal.id)
-        state.lifeGoals = [goal, milestone]
-        state.items[0].lifeGoalId = milestone.id
-        let restored = try decoder().decode(AppState.self, from: encoder().encode(state))
-        XCTAssertEqual(restored.goals, recurring)
-        XCTAssertEqual(restored.lifeGoals, [goal, milestone])
-        XCTAssertEqual(restored.items.first?.lifeGoalId, milestone.id)
-    }
-
-    func testTargetsKeepTheirLifeGoal() throws {
-        var state = try decoder().decode(AppState.self, from: Self.fixture())
-        XCTAssertTrue(state.goals.allSatisfy { $0.lifeGoalId == nil }, "schema 13 targets are everyday targets")
-        let goal = LifeGoal(title: "Get fit")
-        state.lifeGoals = [goal]
-        var target = Goal(title: "Exercise", measure: .category(CategoryTree.free), period: .week, target: 180, createdAt: Fx.mon(8))
-        target.lifeGoalId = goal.id
-        state.goals.append(target)
-        let restored = try decoder().decode(AppState.self, from: encoder().encode(state))
-        XCTAssertEqual(restored.goals.last?.lifeGoalId, goal.id)
-    }
 
     /// `WRITE_FIXTURE=<path> swift test --filter MigrationTests/testWriteFixture` saves a new fixture (only at a schema bump).
     func testWriteFixture() throws {
@@ -105,6 +80,36 @@ final class MigrationTests: XCTestCase {
         print("READ_EXPORT round trip", stored["schema"] ?? "?", "→", again.state.schema, again.state.entries.count, "entries", again.state.items.count, "tasks")
     }
 
+    /// READ_EXPORT=<a real export>: each of the last three weeks is planned as its morning stood and judged by
+    /// minutes (v2.0 §6's gate): what the day's budget asked against the required work done that day.
+    func testReplaysTheBudgetOverAnExport() throws {
+        guard let path = ProcessInfo.processInfo.environment["READ_EXPORT"] else { return }
+        let b = try ExportBundle.read(Data(contentsOf: URL(fileURLWithPath: path)))
+        let s = b.state
+        let cal = Fx.calendar(try XCTUnwrap(TimeZone(identifier: b.device.timeZone)))
+        var scores: [Double] = []
+        for back in stride(from: 21, through: 1, by: -1) {
+            guard let day = cal.date(byAdding: .day, value: -back, to: cal.startOfDay(for: b.exportedAt)) else { continue }
+            let morning = day.addingTimeInterval(7 * 3600), end = Days.dayInterval(day, cal).end
+            let items = s.items.filter { $0.createdAt <= morning }.map { item -> WorkItem in
+                var t = item
+                if !t.isOpen, (t.doneAt ?? .distantPast) > morning { t.state = .open; t.doneAt = nil }
+                return t
+            }
+            var input = PlannerInput(now: morning, calendar: cal, items: items, preferences: s.prefs, health: s.health, moods: s.moods,
+                                     routines: [], horizonDays: 14, entries: s.entries.filter { $0.source != .plan && $0.createdAt <= morning },
+                                     rules: s.rules, categories: s.categories)
+            input.goals = s.goals
+            guard let budget = Planner.plan(input).days?.first, budget.share > 0 else { continue }
+            let did = items.reduce(0) { $0 + TaskProgress.loggedToday($1.id, entries: s.entries, now: end.addingTimeInterval(-1), calendar: cal) }
+            let score = min(1, Double(did) / Double(budget.share))
+            scores.append(score)
+            print("READ_EXPORT replay", DayKeys.key(day, cal), "asked", budget.share, "did", did, "queue", budget.queue.map { "\($0.title.prefix(24)) \($0.minutes)" })
+        }
+        let mean = scores.isEmpty ? 0 : scores.reduce(0, +) / Double(scores.count)
+        print("READ_EXPORT replay adherence", String(format: "%.0f%%", mean * 100), "over", scores.count, "days with a budget; stored", String(format: "%.0f%%", s.learned.adherence * 100))
+    }
+
     func testExportDailyPerformance() throws {
         guard let path = ProcessInfo.processInfo.environment["READ_EXPORT"] else { return }
         let b = try ExportBundle.read(Data(contentsOf: URL(fileURLWithPath: path)))
@@ -112,7 +117,7 @@ final class MigrationTests: XCTestCase {
         let cal = Fx.calendar(try XCTUnwrap(TimeZone(identifier: b.device.timeZone)))
         let now = b.exportedAt
         var day = cal.startOfDay(for: s.trackingSince ?? now)
-        let limit = DayRings.limit(goals: s.goals, taper: s.taper, tree: s.categories)
+        let limit = DayRings.limit(goals: s.goals, tree: s.categories)
         func measure(_ name: String, _ work: () -> Void) {
             let start = ContinuousClock.now
             work()
@@ -127,7 +132,7 @@ final class MigrationTests: XCTestCase {
                                   tree: s.categories, limit: limit, now: cutoff, book: s.dayRules, calendar: cal)
             }
             measure("slices") {
-                _ = TimeLog.past(.init(entries: s.entries, book: s.dayRules, homeArrivals: []), in: Days.dayInterval(day, cal),
+                _ = TimeLog.past(.init(entries: s.entries, book: s.dayRules), in: Days.dayInterval(day, cal),
                                  now: cutoff, calendar: cal)
             }
             measure("buttons") {
@@ -156,6 +161,43 @@ final class MigrationTests: XCTestCase {
         XCTAssertEqual(restored.entries.first?.category, chatting.id)
     }
 
+    func testTasksGetACategoryAndFollowThroughStartsOver() throws {
+        var state = AppState()
+        state.schema = 17
+        let project = WorkItem(title: "asic", kind: .project, due: Fx.mon(20, plusDays: 9))
+        state.items = [project, WorkItem.step(of: project, title: "Floorplan", minutes: 60, after: nil, createdAt: Fx.mon(9))]
+        state.learned.adherence = 0.147
+        state.learned.adherenceSamples = 101
+        let restored = try decoder().decode(AppState.self, from: encoder().encode(state))
+        let projects = restored.categories.find("Projects", under: CategoryTree.work)?.id
+        XCTAssertNotNil(projects)
+        XCTAssertEqual(restored.items.map(\.category), [projects, projects])
+        XCTAssertEqual(restored.learned.loadFactor, 1, accuracy: 0.001)
+    }
+
+    func testOtherAndTheFillersAreGone() throws {
+        var state = AppState()
+        state.schema = 18
+        state.categories.nodes += [
+            CategoryNode(id: "other", name: "Other", symbol: "circle", colour: "cyan", group: .rest),
+            CategoryNode(id: "other.dentist", name: "Dentist", parentId: "other", symbol: "circle", colour: "cyan", group: .rest, yours: true),
+            CategoryNode(id: "essentials.hometime", name: "Mixed Home Time", parentId: CategoryTree.essentials, symbol: "house", colour: "mint", group: .essential),
+            CategoryNode(id: "exercise", name: "Exercise", symbol: "figure.run", colour: "red", group: .productive),
+            CategoryNode(id: "exercise.walk", name: "Walk", parentId: "exercise", symbol: "figure.walk", colour: "red", group: .productive),
+        ]
+        state.entries = [Fx.told("Errand", "other", 10, 0, minutes: 30), Fx.told("Checkup", "other.dentist", 11, 0, minutes: 30),
+                         Fx.told("Bits", "essentials.hometime", 16, 0, minutes: 20), Fx.told("Walk", "exercise.walk", 17, 0, minutes: 20)]
+        state.goals = [Goal(title: "Other", measure: .category("other"), period: .day, target: 10, createdAt: Fx.mon(8))]
+        let s = try decoder().decode(AppState.self, from: encoder().encode(state))
+        XCTAssertEqual(s.entries.map(\.category), [CategoryTree.unlabelled, "other.dentist", CategoryTree.unlabelled, "exercise.walk"])
+        XCTAssertEqual(s.entries.map(\.title), ["Errand", "Checkup", "Bits", "Walk"], "the words stay")
+        XCTAssertEqual(s.categories.node("other.dentist")?.parentId, CategoryTree.free, "your own node under Other moves to Free Time")
+        XCTAssertEqual(s.categories.path("exercise.walk").map(\.id), [CategoryTree.free, "exercise", "exercise.walk"])
+        XCTAssertEqual(s.categories.group("exercise.walk"), .rest)
+        XCTAssertTrue(CategoryTree.retired.allSatisfy { s.categories.node($0) == nil })
+        XCTAssertEqual(s.goals.first?.measure, .category(CategoryTree.unlabelled))
+    }
+
     func testFixtureIsTheBaseline() throws {
         XCTAssertEqual(Migrations.storedSchema(try Self.fixture()), Migrations.oldest)
     }
@@ -173,12 +215,26 @@ final class MigrationTests: XCTestCase {
         let new = try object(try encoder().encode(s))
         XCTAssertEqual(Set(new.keys), Set(old.keys).union(new.keys), "no stored field disappears")
         // v1.7.6 (schema 10 → 11) renames Meals to Food and the Eating button: checked in `testMealsBecomeFood`.
-        for (k, v) in old where !["schema", "categories", "quickStarts"].contains(k) {
-            XCTAssertEqual(new[k] as? NSObject, v as? NSObject, "\(k) changed")
+        // v2.0 (schema 17 → 18) files every task and starts follow-through over: `testTasksGetACategoryAndFollowThroughStartsOver`.
+        // v2.0 (schema 18 → 19) refiles Other as unlabelled: `testOtherAndTheFillersAreGone`.
+        func refiled(_ v: Any?) -> NSObject? {
+            guard let list = v as? [[String: Any]] else { return v as? NSObject }
+            return list.map { e -> [String: Any] in
+                var e = e
+                if let c = e["category"] as? String, CategoryTree.retired.contains(c) { e["category"] = CategoryTree.unlabelled }
+                return e
+            } as NSObject
         }
-        // v1.8 (schema 15 → 16) adds Mixed Home Time.
-        XCTAssertEqual(s.categories.nodes.count, ((old["categories"] as? [String: Any])?["nodes"].flatMap { $0 as? [Any] }?.count ?? 0) + 1)
-        XCTAssertNotNil(s.categories.node(CategoryTree.homeTime))
+        // v2.0 (schema 19 → 20): the group keeps its name and memberships; the score board's caches are retired.
+        XCTAssertEqual((new["leaderboard"] as? [String: Any])?["groups"] as? NSObject, (old["leaderboard"] as? [String: Any])?["groups"] as? NSObject)
+        for (k, v) in old where !["schema", "categories", "quickStarts", "items", "learned", "leaderboard"].contains(k) {
+            XCTAssertEqual(new[k] as? NSObject, k == "entries" ? refiled(v) : v as? NSObject, "\(k) changed")
+        }
+        XCTAssertEqual(s.items.count, (old["items"] as? [Any])?.count)
+        XCTAssertTrue(s.items.allSatisfy { $0.category != nil })
+        // v2.0 (schema 18 → 19) drops Other and the fillers and seeds Work › Projects: `testOtherAndTheFillersAreGone`.
+        XCTAssertNotNil(s.categories.node(CategoryTree.projects))
+        XCTAssertTrue(CategoryTree.retired.allSatisfy { s.categories.node($0) == nil })
         XCTAssertEqual(s.quickStarts.buttons.count, (old["quickStarts"] as? [String: Any])?["buttons"].flatMap { $0 as? [Any] }?.count)
         XCTAssertGreaterThan(s.entries.count, 100)
         XCTAssertFalse(s.items.isEmpty)

@@ -2,6 +2,35 @@
 
 How the plan is made (`Planner.swift`) and what it learns. The first table is the map of core files by area.
 
+## v2.0: a budget and a queue (plan_v2.0.md §5.4)
+
+The planner no longer searches for clock times for work. `planner_level.swift` levels what every required task still
+needs over the days before its buffer (earliest deadline first, the least loaded day first, under each day's cap) and
+gives each day a `DayBudget` in `Plan.days`: `share` (minutes of required work; today's is measured as the day began,
+so it doesn't move as you work), `done`, `cap`, `asks` (the share by task) and an ordered `queue` of `QueueItem`s.
+Today's budget is always `share − done`; work on anything required counts, in any order, and comes off that task's
+later days. Unmet minutes are spread over the days left; a day may rise a fifth past its cap (`isStretched`); what
+still can't fit is a shortfall and one `FitDecision` (Trim It / Move Due a Day or Ask for an Extension / Drop It).
+When not everything fits, what matters most keeps its time (`best`, triage). `Plan.blocks` still holds fixed things
+at their times; work blocks are the queue poured into free time as a forecast (`pour`) and never become entries
+(`PlanEntries.from`). Removed: `pacedChunks` release days, the crunch, sleep-borrowing and displacement passes,
+`score`, `keepPrevious`, `locked`, `pullForwardMinutes`, `previous`.
+
+- Required vs open: `WorkItem.undated` (no deadline) is open work: never leveled, listed in `Plan.open` ("When
+  you're ahead"). `openEnded` (no estimate) with a deadline takes a daily share (`dailyMinutes`, else its recent pace).
+- Balance: the queue takes goals in turn by their weekly targets (`ordered`, `goalKey`); what's due by tomorrow leads;
+  a group member's pick for today leads everything (`PlannerInput.first`).
+- `day_standing.swift` (`DayStandings.make`): Today's one line ("Still on pace", or exactly what slipped), the forecast
+  ("At this pace: done by 18:10"), what is waiting when open work is started early, and the one offer once the budget
+  is met (`AheadOffer`: "Get ahead: … (35 min)" with what it buys, or the top open item).
+- Judged by minutes: `AdherenceLearner.judge` compares what a day asked of each task with what was put into it, at any
+  hour and in any order; `Accountability.asked` reads `DayBudget.asks`; `Sessions.pending` is only sessions you pinned;
+  `Planner.merge` keeps no unworked forecast block. Good hours come from when work happened.
+- One splitter (`task_split.swift`, Opus medium at intake) for anything 90 minutes or more or with a source document;
+  steps are the queue's units. `SessionFeels` (Easier / As Expected / Harder on stop) resizes what's left.
+- The gate: `READ_EXPORT=<export> swift test --filter MigrationTests` also replays three weeks of budgets
+  (`testReplaysTheBudgetOverAnExport`).
+
 ## 3. ProductiumCore modules
 
 | Area | Files | Role |

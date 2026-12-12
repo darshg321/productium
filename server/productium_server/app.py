@@ -8,6 +8,8 @@ on localhost. Hosts and ports: deploy/install.sh and `defaults.py`.
   DELETE  /v1/g/:group/m/:member             leave the group
   GET|PUT /v1/g/:group/m/:member/activity    members' live days (`?at=` a past one) / your day (members only)
   PUT|POST /v1/g/:group/m/:member/pick       pick another member's task for a day / mark your pick done
+  POST    /v1/g/:group/m/:member/nudge       send another member a line (`{to, text}`; a few a day per sender)
+  GET     /v1/g/:group/m/:member/nudges      the lines sent to you (`?after=` epoch seconds)
   PUT     /v1/backup                         an encrypted backup (the app encrypts; the server never sees the data)
   GET     /v1/backup                         the newest one
   GET     /v1/backup/list                    [{at, bytes}], newest first (also for reading a backup by hand)
@@ -35,7 +37,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from . import defaults
 from .backups import BackupStore
-from .board import DAY, Board, clean, clean_activity, ID
+from .board import DAY, Board, clean, clean_activity, clean_nudge, ID
 from .whiteboard import FILE_ID, MIME, OP_ID, Whiteboard, clean_op, element_problem
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -179,6 +181,31 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             return json_response({"error": "bad pick"}, 400)
         status = await run(board.pick, group, member, digest, target, day, title.strip()[:120])
         return json_response({"ok": status == 200}, status)
+
+    @app.post("/v1/g/{group}/m/{member}/nudge")
+    async def nudge(group: str, member: str, request: Request, digest: str = Depends(member_key)):
+        body = await read_json(request, Board.MAX_NUDGE_BODY)
+        target = body.get("to") if isinstance(body, dict) else None
+        text = clean_nudge(body.get("text")) if isinstance(body, dict) else None
+        if not isinstance(target, str) or not ID.fullmatch(target) or not text:
+            return json_response({"error": "bad nudge"}, 400)
+        status = await run(board.nudge, group, member, digest, target, text)
+        errors = {400: "bad nudge", 403: "not your row", 429: "that's today's nudges"}
+        return json_response({"ok": True} if status == 200 else {"error": errors[status]}, status)
+
+    @app.get("/v1/g/{group}/m/{member}/nudges")
+    async def nudges(group: str, member: str, request: Request, digest: str = Depends(member_key)):
+        after = request.query_params.get("after", "0")
+        try:
+            since = float(after)
+        except ValueError:
+            return json_response({"error": "bad after"}, 400)
+        if since != since or since < 0 or since > 1e11:
+            return json_response({"error": "bad after"}, 400)
+        rows = await run(board.nudges, group, member, digest, since)
+        if rows is None:
+            return json_response({"error": "not your row"}, 403)
+        return json_response({"nudges": rows})
 
     # ----- backups -----
 

@@ -44,14 +44,14 @@ final class GoalTests: XCTestCase {
 
     func testA16MinuteGapFailsTheTrackingGoal() {
         let es = Week4.timetable + [Week4.e("Homework", CategoryTree.studying, 0, 15, 16, 17, 0)]
-        let p = Goals.progress(Goal.trackingGaps, entries: es, tree: CategoryTree(), items: [], now: Fx.mon(17), book: DayRuleBook(), homeArrivals: [], calendar: cal)
+        let p = Goals.progress(Goal.trackingGaps, entries: es, tree: CategoryTree(), items: [], now: Fx.mon(17), book: DayRuleBook(), calendar: cal)
         // Midnight–8:30 is untracked too here (no sleep entry), so that's one; 15:00–15:16 is the other.
         XCTAssertEqual(p.value, 2)
         XCTAssertFalse(p.met)
         let ok = Week4.timetable + [Week4.e("Sleep", CategoryTree.sleep, 0, 0, 0, 7, 0, src: .health),
                                     Week4.e("Walk", CategoryTree.travel, 0, 7, 0, 8, 15, src: .sensor),
                                     Week4.e("Homework", CategoryTree.studying, 0, 15, 15, 17, 0)]
-        let p2 = Goals.progress(Goal.trackingGaps, entries: ok, tree: CategoryTree(), items: [], now: Fx.mon(17), book: DayRuleBook(), homeArrivals: [], calendar: cal)
+        let p2 = Goals.progress(Goal.trackingGaps, entries: ok, tree: CategoryTree(), items: [], now: Fx.mon(17), book: DayRuleBook(), calendar: cal)
         XCTAssertEqual(p2.value, 0, "8:15–8:30 and 15:00–15:15 are exactly 15: fine. School, sleep and sensor time count as tracked")
         XCTAssertTrue(p2.met)
     }
@@ -59,32 +59,32 @@ final class GoalTests: XCTestCase {
     func testDayWeekUpperLimitAndTaskCount() {
         let log = Week4.log()
         let study = Goal(title: "Studying", measure: .category(CategoryTree.studying), period: .day, target: 120, createdAt: Fx.mon(0))
-        let p = Goals.progress(study, entries: log, tree: CategoryTree(), items: [], now: Fx.mon(23, plusDays: -1), book: DayRuleBook(), homeArrivals: [], calendar: cal,
+        let p = Goals.progress(study, entries: log, tree: CategoryTree(), items: [], now: Fx.mon(23, plusDays: -1), book: DayRuleBook(), calendar: cal,
                                at: Fx.mon(12, plusDays: -3))
         XCTAssertEqual(p.value, 90)
         XCTAssertFalse(p.met)
         XCTAssertEqual(p.line, "Studying 1h 30m of 2h")
         let week = Goal(title: "Studying", measure: .category(CategoryTree.studying), period: .week, target: 360, createdAt: Fx.mon(0))
-        let w = Goals.progress(week, entries: log, tree: CategoryTree(), items: [], now: Fx.mon(12, plusDays: -1), book: DayRuleBook(), homeArrivals: [], calendar: cal)
+        let w = Goals.progress(week, entries: log, tree: CategoryTree(), items: [], now: Fx.mon(12, plusDays: -1), book: DayRuleBook(), calendar: cal)
         XCTAssertEqual(w.value, 5 * 90)
         XCTAssertTrue(w.met)
         let scroll = Goal(title: "Scrolling", measure: .category(CategoryTree.scrolling), period: .day, target: 60, direction: .atMost,
                           createdAt: Fx.mon(0))
-        XCTAssertTrue(Goals.progress(scroll, entries: log, tree: CategoryTree(), items: [], now: Fx.mon(12, plusDays: -3), book: DayRuleBook(), homeArrivals: [], calendar: cal,
+        XCTAssertTrue(Goals.progress(scroll, entries: log, tree: CategoryTree(), items: [], now: Fx.mon(12, plusDays: -3), book: DayRuleBook(), calendar: cal,
                                      at: Fx.mon(12, plusDays: -3)).met)
-        XCTAssertFalse(Goals.progress(scroll, entries: log, tree: CategoryTree(), items: [], now: Fx.mon(12, plusDays: -1), book: DayRuleBook(), homeArrivals: [], calendar: cal,
+        XCTAssertFalse(Goals.progress(scroll, entries: log, tree: CategoryTree(), items: [], now: Fx.mon(12, plusDays: -1), book: DayRuleBook(), calendar: cal,
                                       at: Fx.mon(23, plusDays: -2)).met, "Saturday: 2h")
         var a = WorkItem(title: "A", kind: .chore, due: Fx.mon(20)); a.isDone = true; a.doneAt = Fx.mon(10)
         var b = WorkItem(title: "B", kind: .chore, due: Fx.mon(20)); b.isDone = true; b.doneAt = Fx.mon(11)
         let tasks = Goal(title: "Tasks", measure: .tasksDone, period: .day, target: 3, createdAt: Fx.mon(0))
-        let t = Goals.progress(tasks, entries: [], tree: CategoryTree(), items: [a, b], now: Fx.mon(12), book: DayRuleBook(), homeArrivals: [], calendar: cal)
+        let t = Goals.progress(tasks, entries: [], tree: CategoryTree(), items: [a, b], now: Fx.mon(12), book: DayRuleBook(), calendar: cal)
         XCTAssertEqual(t.line, "2 of 3 tasks")
         XCTAssertEqual(Goals.daysMet(study, days: (1...7).map { Fx.mon(12, plusDays: -$0) }, entries: log, tree: CategoryTree(),
-                                     items: [], now: Fx.mon(8), book: DayRuleBook(), homeArrivals: [], calendar: cal), 0)
+                                     items: [], now: Fx.mon(8), book: DayRuleBook(), calendar: cal), 0)
     }
 
     func testSuggestedGoalsAreJustAboveWhatYouDoAndOnlyAIGoalsMove() {
-        let s = Goals.suggest(entries: Week4.log(), tree: CategoryTree(), existing: [], now: Fx.mon(8), book: DayRuleBook(), homeArrivals: [], calendar: cal)
+        let s = Goals.suggest(entries: Week4.log(), tree: CategoryTree(), existing: [], now: Fx.mon(8), book: DayRuleBook(), calendar: cal)
         XCTAssertEqual(s.map(\.title), ["Studying", "Scrolling"])
         XCTAssertEqual(s[0].target, 105, "median day 90 × 1.1, rounded to 15")
         XCTAssertEqual(s[1].direction, .atMost)
@@ -93,7 +93,7 @@ final class GoalTests: XCTestCase {
         XCTAssertEqual(ai.target, 116, "at most 10%")
         var mine = s[0]; mine.origin = .you
         XCTAssertFalse(Goals.nudge(&mine, to: 200))
-        XCTAssertTrue(Goals.suggest(entries: Week4.timetable, tree: CategoryTree(), existing: [], now: Fx.mon(8), book: DayRuleBook(), homeArrivals: [], calendar: cal).isEmpty)
+        XCTAssertTrue(Goals.suggest(entries: Week4.timetable, tree: CategoryTree(), existing: [], now: Fx.mon(8), book: DayRuleBook(), calendar: cal).isEmpty)
     }
 
     func testAWeekGoalSpansTheCalendarWeekAcrossADSTChange() {
@@ -130,21 +130,5 @@ final class RingTests: XCTestCase {
         let studying = r.categories.first { $0.id == CategoryTree.studying }!
         XCTAssertEqual(studying.minutes, 5 * 90 + 60, "a leaf counts in its level-2 parent")
         XCTAssertEqual(studying.previous, 5 * 90)
-    }
-}
-
-final class GoalRewardTests: XCTestCase {
-    func testGoalsAreMomentsOncePerDay() {
-        let cal = Fx.cal
-        var log = RewardLog()
-        let s = RewardSettings(level: .full, surpriseRate: 0)
-        let a = Rewards.respond(to: .goalClosed(title: "Studying", weekly: false, daysThisMonth: 12), log: &log, settings: s, now: Fx.mon(19), calendar: cal)
-        XCTAssertEqual(a?.title, "Studying goal reached")
-        XCTAssertEqual(a?.detail, "12 days this month", "a count, never a streak")
-        XCTAssertEqual(a?.intensity, .medium)
-        XCTAssertNil(Rewards.respond(to: .goalClosed(title: "Studying", weekly: false, daysThisMonth: 12), log: &log, settings: s,
-                                     now: Fx.mon(20), calendar: cal), "once a day")
-        XCTAssertEqual(Rewards.respond(to: .goalClosed(title: "Extracurricular", weekly: true, daysThisMonth: nil), log: &log, settings: s,
-                                       now: Fx.mon(20), calendar: cal)?.intensity, .big)
     }
 }
