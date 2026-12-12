@@ -79,17 +79,6 @@ public struct TimeQuery: Codable, Hashable, Sendable {
     }
 }
 
-/// A chart pinned to Review (F3): the query is stored and re-run against the log every time it's shown.
-public struct PinnedChart: Codable, Hashable, Identifiable, Sendable {
-    public var id: UUID
-    public var title: String
-    public var query: TimeQuery
-    public var pinnedAt: Date
-    public init(id: UUID = UUID(), title: String, query: TimeQuery, pinnedAt: Date) {
-        self.id = id; self.title = title; self.query = query; self.pinnedAt = pinnedAt
-    }
-}
-
 public struct QueryResult: Hashable, Sendable {
     public struct Row: Hashable, Sendable {
         public var key: String
@@ -114,6 +103,8 @@ public struct QueryResult: Hashable, Sendable {
     public var rows: [Row]
     /// Minutes for time measures, a count for `count`, minutes after midnight for first / last.
     public var total: Double
+    /// The minutes matched, whatever the measure (`{q.avgPerDay}` divides this).
+    public var minutes: Double
     public var previousTotal: Double?
     public var coverage: Coverage
     public var problems: [String]
@@ -133,9 +124,11 @@ public enum TimeQueryEngine {
         let group = groupings.contains(q.groupBy ?? "") ? q.groupBy! : "none"
         if let g = q.groupBy, !groupings.contains(g) { problems.append("Unknown grouping “\(g)”, used none") }
         let f = resolve(q.filter, items: items, tree: tree, problems: &problems)
+        let log = TimeLog.Input(entries: entries, book: book)
 
-        func compute(_ r: DateInterval) -> (rows: [String: (label: String, value: Double)], total: Double, cov: QueryResult.Coverage) {
-            let slices = TimeLog.past(entries, in: r, now: now, book: book, calendar: cal)
+        func compute(_ r: DateInterval) -> (rows: [String: (label: String, value: Double)], total: Double, minutes: Double,
+                                            cov: QueryResult.Coverage) {
+            let slices = TimeLog.past(log, in: r, now: now, calendar: cal)
             let untracked = slices.filter { $0.entry == nil }.reduce(0) { $0 + $1.minutes }
             let pieces = split(slices, byHour: group == "hour" || f.hours != nil, cal: cal).filter { matches($0, f, tree: tree, cal: cal) }
             let days = max(1, cal.dateComponents([.day], from: cal.startOfDay(for: r.start), to: cal.startOfDay(for: r.end.addingTimeInterval(-1))).day! + 1)
@@ -146,11 +139,16 @@ public enum TimeQueryEngine {
                 minutes[k, default: 0] += p.seconds / 60
                 labels[k] = label
                 ids[k, default: []].insert(p.slice.entry?.id ?? "untracked@\(p.start.timeIntervalSince1970)")
-                let day = DayKeys.key(p.start, cal)
-                let startM = cal.component(.hour, from: p.start) * 60 + cal.component(.minute, from: p.start)
-                let endM = startM + Int(p.seconds / 60)
-                firsts[k, default: [:]][day] = min(firsts[k]?[day] ?? .max, startM)
-                lasts[k, default: [:]][day] = max(lasts[k]?[day] ?? .min, endM)
+                // First and last use the stretch itself, not its pieces cut at midnight: a night out ending at 01:00
+                // ends at 25:00 of the day it started, not at 24:00.
+                let day = DayKeys.key(p.slice.start, cal)
+                let midnight = cal.startOfDay(for: p.slice.start)
+                if p.start == p.slice.start {
+                    firsts[k, default: [:]][day] = min(firsts[k]?[day] ?? .max, Int(p.slice.start.timeIntervalSince(midnight) / 60))
+                }
+                if p.start.addingTimeInterval(p.seconds) >= p.slice.end {
+                    lasts[k, default: [:]][day] = max(lasts[k]?[day] ?? .min, Int(p.slice.end.timeIntervalSince(midnight) / 60))
+                }
             }
             let all = minutes.values.reduce(0, +)
             var rows: [String: (String, Double)] = [:]
@@ -160,8 +158,8 @@ public enum TimeQueryEngine {
                 case "share": v = all > 0 ? minutes[k]! / all : 0
                 case "count": v = Double(ids[k]?.count ?? 0)
                 case "avgPerDay": v = minutes[k]! / Double(days)
-                case "firstStart": v = avg(firsts[k]!.values)
-                case "lastEnd": v = avg(lasts[k]!.values)
+                case "firstStart": v = avg(firsts[k].map { Array($0.values) } ?? [])
+                case "lastEnd": v = avg(lasts[k].map { Array($0.values) } ?? [])
                 default: v = minutes[k]!
                 }
                 rows[k] = (labels[k] ?? k, v)
@@ -177,12 +175,12 @@ public enum TimeQueryEngine {
             }
             let withData = Set(pieces.map { DayKeys.key($0.start, cal) }).count
             let assumed = pieces.filter { $0.slice.assumed }.reduce(0.0) { $0 + $1.seconds / 60 }
-            return (rows, total, QueryResult.Coverage(days: days, daysWithData: withData, assumedMinutes: Int(assumed.rounded()),
+            return (rows, total, all, QueryResult.Coverage(days: days, daysWithData: withData, assumedMinutes: Int(assumed.rounded()),
                                                       untrackedMinutes: untracked))
         }
 
         let cur = compute(range)
-        var prev: (rows: [String: (label: String, value: Double)], total: Double, cov: QueryResult.Coverage)?
+        var prev: (rows: [String: (label: String, value: Double)], total: Double, minutes: Double, cov: QueryResult.Coverage)?
         if q.compare == "previous" {
             let len = range.duration
             prev = compute(DateInterval(start: range.start.addingTimeInterval(-len), end: range.start))
@@ -197,7 +195,8 @@ public enum TimeQueryEngine {
             problems.append("No time with topic \(q.filter!.topics!.joined(separator: ", ")) in that range")
         }
         return QueryResult(id: q.id, range: range, measure: measure, chart: q.chart ?? (group == "none" ? "number" : "bar"),
-                           rows: rows, total: cur.total, previousTotal: prev?.total, coverage: cur.cov, problems: problems)
+                           rows: rows, total: cur.total, minutes: cur.minutes, previousTotal: prev?.total, coverage: cur.cov,
+                           problems: problems)
     }
 
     static func avg<S: Sequence>(_ xs: S) -> Double where S.Element == Int {
@@ -292,17 +291,7 @@ public enum TimeQueryEngine {
     }
 
     /// An id, a name anywhere in the tree, or a path "School › Math" / "school/math".
-    public static func categoryId(_ raw: String, _ tree: CategoryTree) -> CategoryID? {
-        if tree.node(raw) != nil { return raw }
-        let names = raw.components(separatedBy: CharacterSet(charactersIn: "›>/")).map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        var parent: CategoryID?
-        for (i, n) in names.enumerated() {
-            guard let hit = tree.find(n, under: parent) ?? (i == 0 ? tree.find(n) : nil) else { return nil }
-            parent = hit.id
-        }
-        return parent
-    }
+    public static func categoryId(_ raw: String, _ tree: CategoryTree) -> CategoryID? { tree.resolve(raw)?.id }
 
     struct Piece {
         var slice: LogSlice
@@ -394,7 +383,7 @@ public enum QueryText {
             let top = r.rows.first.map { "\($0.label) (\(value($0.value, measure: r.measure)))" } ?? "nothing"
             var map: [String: String] = [
                 "total": value(r.total, measure: r.measure),
-                "avgPerDay": minutesLabel(Int((r.total / Double(max(1, r.coverage.days))).rounded())),
+                "avgPerDay": minutesLabel(Int((r.minutes / Double(max(1, r.coverage.days))).rounded())),
                 "top": top,
                 "rows": r.rows.prefix(5).map { "\($0.label) \(value($0.value, measure: r.measure))" }.joined(separator: ", "),
                 "days": "\(r.coverage.daysWithData) of \(r.coverage.days) days",

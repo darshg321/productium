@@ -111,7 +111,7 @@ public struct TaskIntakeSuggestion: Decodable, Sendable {
             f.dateFormat = format
             guard let parsed = f.date(from: c.date), f.string(from: parsed) == c.date else { continue }
             let dayOnly = c.date.count == 10
-            let date = dayOnly ? Days.dayInterval(parsed, calendar).end.addingTimeInterval(-60) : parsed
+            let date = dayOnly ? Days.endOfDay(parsed, calendar) : parsed
             let deadline = TaskDeadline(date: date, precision: dayOnly ? .day : .time, timeZone: calendar.timeZone,
                                         sourceKey: source.key, quote: evidence.quote, fileId: evidence.fileId)
             if !result.contains(where: { $0.date == deadline.date && $0.precision == deadline.precision }) { result.append(deadline) }
@@ -186,23 +186,19 @@ public enum TaskApproval {
         return receipt
     }
 
-    private static func addingSteps(_ drafts: [TaskApprovalStep], to parent: WorkItem, items: inout [WorkItem],
+    static func addingSteps(_ drafts: [TaskApprovalStep], to parent: WorkItem, items: inout [WorkItem],
                                    source: TaskSourceLink?, now: Date) {
         guard parent.parentId == nil, parent.isOpen else { return }
         let existing = items.filter { $0.parentId == parent.id }
         var names = Set(existing.map { $0.title.plainKey })
-        var previous = existing.max { ($0.createdAt, $0.due) < ($1.createdAt, $1.due) }
+        var previous = existing.max(by: WorkItem.stepOrder)
         let start = max(now, (previous?.createdAt ?? now).addingTimeInterval(1))
         for (i, draft) in drafts.prefix(20).enumerated() {
             let title = String(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
             guard !title.isEmpty, (5...100_000).contains(draft.minutes), names.insert(title.plainKey).inserted else { continue }
-            var step = WorkItem(title: title, kind: parent.kind, subject: parent.subject, due: parent.due,
-                                estimateMinutes: draft.minutes, importance: parent.importance, difficulty: parent.difficulty,
-                                parentId: parent.id, notes: draft.doneWhen.isEmpty ? nil : draft.doneWhen,
-                                createdAt: start.addingTimeInterval(Double(i)), color: parent.color)
-            step.category = parent.category
-            step.notBefore = parent.notBefore
-            step.prerequisiteStep = previous?.id
+            var step = WorkItem.step(of: parent, title: title, minutes: draft.minutes, after: previous?.id,
+                                     notes: draft.doneWhen.isEmpty ? nil : draft.doneWhen,
+                                     createdAt: start.addingTimeInterval(Double(i)))
             step.reviseEstimate(draft.minutes, bounds: draft.bounds)
             step.sourceLinks = source.map { [$0] }
             step.requirement = draft.requirement

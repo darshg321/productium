@@ -14,18 +14,6 @@ public struct PlaceVisit: Codable, Hashable, Sendable {
     }
 }
 
-public enum PlaceSuggester {
-
-    public static func meters(_ aLat: Double, _ aLon: Double, _ bLat: Double, _ bLon: Double) -> Double {
-        let r = 6_371_000.0
-        let p1 = aLat * .pi / 180, p2 = bLat * .pi / 180
-        let dp = (bLat - aLat) * .pi / 180, dl = (bLon - aLon) * .pi / 180
-        let a = sin(dp / 2) * sin(dp / 2) + cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2)
-        return 2 * r * asin(min(1, sqrt(a)))
-    }
-
-}
-
 public enum PlaceTime {
     /// Minutes per day spent at saved or visited places away from home (school, practice, friends'). A visit still
     /// open counts up to `now`.
@@ -45,7 +33,8 @@ public enum PlaceTime {
         return out.mapValues { Int($0.rounded()) }
     }
 
-    static func distance(_ lat1: Double, _ lon1: Double, _ lat2: Double, _ lon2: Double) -> Double {
+    /// Metres between two points (haversine).
+    public static func distance(_ lat1: Double, _ lon1: Double, _ lat2: Double, _ lon2: Double) -> Double {
         let r = 6_371_000.0, p = Double.pi / 180
         let a = sin((lat2 - lat1) * p / 2) * sin((lat2 - lat1) * p / 2)
             + cos(lat1 * p) * cos(lat2 * p) * sin((lon2 - lon1) * p / 2) * sin((lon2 - lon1) * p / 2)
@@ -61,6 +50,9 @@ public struct TracePoint: Codable, Hashable, Sendable {
     public var latitude: Double
     public var longitude: Double
     public var accuracy: Double
+    /// A real fix: iOS reports a negative accuracy for an invalid one, and over 200 m says little about where you were.
+    public var isUsable: Bool { accuracy >= 0 && accuracy <= 200 }
+
     public init(at: Date, latitude: Double, longitude: Double, accuracy: Double) {
         self.at = at
         self.latitude = latitude
@@ -80,7 +72,7 @@ public struct LocationTrace: Codable, Hashable, Sendable {
     public static func bounded(_ visits: [PlaceVisit], points: [TracePoint] = [], book: PlaceBook = PlaceBook(),
                                now: Date) -> [PlaceVisit] {
         let sorted = visits.sorted { $0.arrival < $1.arrival }
-        let fixes = points.filter { $0.accuracy >= 0 && $0.accuracy <= 200 }.sorted { $0.at < $1.at }
+        let fixes = points.filter(\.isUsable).sorted { $0.at < $1.at }
         return sorted.enumerated().map { i, visit in
             guard visit.departure == nil else { return visit }
             var v = visit
@@ -88,7 +80,7 @@ public struct LocationTrace: Codable, Hashable, Sendable {
             let radius = book.place(for: v)?.radius ?? PlaceBook.clusterMeters
             let outside = fixes.first { p in
                 p.at > v.arrival && p.at < min(next ?? now, now)
-                    && PlaceSuggester.meters(v.latitude, v.longitude, p.latitude, p.longitude) > radius + p.accuracy
+                    && PlaceTime.distance(v.latitude, v.longitude, p.latitude, p.longitude) > radius + p.accuracy
             }
             v.departure = outside?.at ?? next
             return v
@@ -118,8 +110,8 @@ public struct LocationTrace: Codable, Hashable, Sendable {
             out.append(PlaceVisit(latitude: run.map(\.latitude).reduce(0, +) / Double(run.count),
                                   longitude: run.map(\.longitude).reduce(0, +) / Double(run.count), arrival: a.at, departure: b.at))
         }
-        for p in points where p.at >= since && p.accuracy <= 200 {
-            if let a = run.first, PlaceSuggester.meters(a.latitude, a.longitude, p.latitude, p.longitude) > radius
+        for p in points where p.at >= since && p.isUsable {
+            if let a = run.first, PlaceTime.distance(a.latitude, a.longitude, p.latitude, p.longitude) > radius
                 || p.at.timeIntervalSince(run.last?.at ?? p.at) > 3 * 3600 {
                 flush()
                 run = []
@@ -182,8 +174,8 @@ public struct PlaceBook: Codable, Hashable, Sendable {
     public static let minStay: TimeInterval = 10 * 60
 
     public func place(at lat: Double, _ lon: Double) -> Place? {
-        places.filter { PlaceSuggester.meters($0.latitude, $0.longitude, lat, lon) <= max(Self.clusterMeters, $0.radius) }
-            .min { PlaceSuggester.meters($0.latitude, $0.longitude, lat, lon) < PlaceSuggester.meters($1.latitude, $1.longitude, lat, lon) }
+        places.filter { PlaceTime.distance($0.latitude, $0.longitude, lat, lon) <= max(Self.clusterMeters, $0.radius) }
+            .min { PlaceTime.distance($0.latitude, $0.longitude, lat, lon) < PlaceTime.distance($1.latitude, $1.longitude, lat, lon) }
     }
 
     public func place(for v: PlaceVisit) -> Place? { place(at: v.latitude, v.longitude) }
@@ -226,7 +218,7 @@ public struct PlaceBook: Codable, Hashable, Sendable {
         guard a != b, places.contains(where: { $0.id == a }), let j = places.firstIndex(where: { $0.id == b }) else { return }
         let gone = places.remove(at: j)
         if let i = places.firstIndex(where: { $0.id == a }) {
-            places[i].radius = max(places[i].radius, PlaceSuggester.meters(places[i].latitude, places[i].longitude, gone.latitude, gone.longitude))
+            places[i].radius = max(places[i].radius, PlaceTime.distance(places[i].latitude, places[i].longitude, gone.latitude, gone.longitude))
             if places[i].name == nil { places[i].name = gone.name; places[i].named = gone.named }
         }
         for k in entries.indices where entries[k].placeId == b { entries[k].placeId = a }
@@ -244,7 +236,7 @@ public struct PlaceBook: Codable, Hashable, Sendable {
         for keep in ranked where !gone.contains(keep.id) {
             guard let key = keep.name?.plainKey, !key.isEmpty else { continue }
             for other in ranked where other.id != keep.id && !gone.contains(other.id) && other.name?.plainKey == key
-                && PlaceSuggester.meters(keep.latitude, keep.longitude, other.latitude, other.longitude) <= Self.sameNameMeters {
+                && PlaceTime.distance(keep.latitude, keep.longitude, other.latitude, other.longitude) <= Self.sameNameMeters {
                 let visits = other.visits
                 merge(keep.id, other.id, entries: &entries)
                 if let i = places.firstIndex(where: { $0.id == keep.id }) { places[i].visits += visits }
@@ -285,6 +277,18 @@ public struct PlaceBook: Codable, Hashable, Sendable {
     }
 }
 
+public extension PlaceBook {
+    /// Home: the place at the saved Home pin, else one named Home.
+    func home(_ saved: SavedPlace?) -> Place? {
+        saved.flatMap { place(at: $0.latitude, $0.longitude) } ?? places.first { $0.title.plainKey == "home" }
+    }
+}
+
+public extension AppState {
+    /// The Home pin from setup.
+    var savedHome: SavedPlace? { places.first { $0.id == "home" } }
+}
+
 extension EntryBuilder {
     /// E3: each one-off entry gets the place of the visit that covers most of it (a running one: the open visit).
     /// Entries with a place already keep it. Returns how many were set.
@@ -297,11 +301,10 @@ extension EntryBuilder {
             guard (v.departure ?? now) > since, let p = book.place(for: v) else { return nil }
             return (v, p)
         }
-        let homePlace = home.flatMap { book.place(at: $0.latitude, $0.longitude) }
-            ?? book.places.first { $0.title.plainKey == "home" }
+        let homePlace = book.home(home)
         let homeFixes = homePlace.map { p in
-            points.filter { $0.accuracy >= 0 && $0.accuracy <= 200 &&
-                PlaceSuggester.meters(p.latitude, p.longitude, $0.latitude, $0.longitude) <= p.radius }.map(\.at)
+            points.filter { $0.isUsable &&
+                PlaceTime.distance(p.latitude, p.longitude, $0.latitude, $0.longitude) <= p.radius }.map(\.at)
         } ?? []
         for i in entries.indices where entries[i].repeats == nil && entries[i].source != .plan
             && (entries[i].end ?? now) > since {
@@ -387,10 +390,10 @@ public enum Where {
 
     /// E5: `locations.csv` (visits with their place).
     public static func csv(_ trace: LocationTrace, book: PlaceBook) -> String {
-        let f = ISO8601DateFormatter()
+        let iso: (Date) -> String = Exporter.iso
         return Exporter.csv(["arrival", "departure", "minutes", "place", "latitude", "longitude"], trace.visits.map { v in
             let mins = v.departure.map { String(Int($0.timeIntervalSince(v.arrival) / 60)) } ?? ""
-            return [f.string(from: v.arrival), v.departure.map { f.string(from: $0) } ?? "", mins, book.place(for: v)?.title ?? "",
+            return [iso(v.arrival), v.departure.map(iso) ?? "", mins, book.place(for: v)?.title ?? "",
                     String(format: "%.5f", v.latitude), String(format: "%.5f", v.longitude)]
         })
     }

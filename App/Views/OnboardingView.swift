@@ -8,23 +8,20 @@ struct OnboardingView: View {
     var updating = false
     @State private var page: Page = .welcome
     @State private var serverKey = ClaudeClient.shared.apiKey ?? ""
-    @State private var serverState: ServerState = .untested
     @State private var permissionsDone = false
     @State private var workingPermissions = false
     @State private var showGuide = false
-    /// A1: templates you unticked (title keys).
+    /// Templates you unticked (title keys).
     @State private var unticked: Set<String> = []
     /// The apps you scroll on (ticked on the Less Scrolling page).
     @State private var studentType = "High school"
     @State private var hasTimetable = true
     @State private var scrollApps: Set<String> = []
     @State private var otherApp = ""
-    /// H2: a backup found in the folder remembered from before a reinstall.
+    /// A backup found in the folder remembered from before a reinstall.
     @State private var offer: RestorePreview?
     @State private var importing = false
     @State private var restoreError: String?
-
-    enum ServerState { case untested, testing, ok, badKey, failed }
 
     enum Page: Int, CaseIterable {
         case welcome, claude, week, lifeGoals, activities, sleep, permissions, scrolling, keepAlive
@@ -40,8 +37,9 @@ struct OnboardingView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                ForEach(pages, id: \.self) { p in
-                    Capsule().fill(p.rawValue <= page.rawValue ? Color.accentColor : Color(.tertiarySystemFill)).frame(height: 4)
+                let current = pages.firstIndex(of: page) ?? 0
+                ForEach(Array(pages.enumerated()), id: \.element) { i, _ in
+                    Capsule().fill(i <= current ? Color.accentColor : Color(.tertiarySystemFill)).frame(height: 4)
                 }
             }
             .padding(.horizontal, 20).padding(.top, 12)
@@ -67,28 +65,27 @@ struct OnboardingView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(!canContinue)
             }
             .padding(20)
         }
         .background(Theme.background)
         .sheet(isPresented: $showGuide) { ShortcutsGuideView(inSheet: true) }
         .onAppear {
-            if offer == nil && !updating { offer = model.backupToOffer() }
-            if offer == nil && !updating { Task { if offer == nil, let o = await model.serverBackupToOffer() { offer = o } } }
+            if offer == nil && !updating {
+                Task {
+                    if let o = await model.backupToOffer() { offer = o }
+                    if offer == nil, let o = await model.serverBackupToOffer() { offer = o }
+                }
+            }
             scrollApps = Set(model.state.scrollingApps.filter { $0.value && ScrollingApps.common.contains($0.key) }.map(\.key))
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { r in
             guard case .success(let url) = r else { return }
-            do { model.applyRestore(try model.readBackup(from: url)) } catch {
-                restoreError = (error as? ExportBundle.ReadError)?.description ?? error.localizedDescription
+            Task {
+                do { model.applyRestore(try await model.readBackup(from: url)) } catch {
+                    restoreError = (error as? ExportBundle.ReadError)?.description ?? error.localizedDescription
+                }
             }
-        }
-    }
-
-    private var canContinue: Bool {
-        switch page {
-        default: return true
         }
     }
 
@@ -162,7 +159,7 @@ struct OnboardingView: View {
         }
     }
 
-    /// A1: the activity grid starts full; untick what doesn't apply.
+    /// The activity grid starts full; untick what doesn't apply.
     private var activities: some View {
         VStack(alignment: .leading, spacing: 16) {
             IconTile(symbol: "square.grid.3x3.fill", color: .orange, size: 56)
@@ -176,7 +173,7 @@ struct OnboardingView: View {
                         if on { unticked.insert(key) } else { unticked.remove(key) }
                     } label: {
                         TileLabel(title: t.title, symbol: t.symbol,
-                                  color: on ? Theme.color(category: t.category, tree: model.state.categories) : Color(.systemGray4), on: false)
+                                  color: on ? Theme.color(category: t.category, tree: model.state.categories) : Color(.systemGray4))
                             .opacity(on ? 1 : 0.6)
                             .overlay(alignment: .topTrailing) {
                                 Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.accentColor : .secondary)
@@ -196,18 +193,11 @@ struct OnboardingView: View {
             Text("Connect Claude").font(.largeTitle.weight(.bold))
             Text("Productium talks to Claude through the Productium server (\(ProductiumServer.host)). Add the API key you were given (it starts with cs_).")
                 .lineSpacing(3)
-            field("API key (starts with cs_)", text: $serverKey, secure: true)
-            HStack(spacing: 16) {
-                Button(serverState == .testing ? "Checking…" : "Check Connection") { test() }
-                    .buttonStyle(.bordered)
-                    .disabled(serverState == .testing)
-                switch serverState {
-                case .ok: Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                case .badKey: Text("The server is there, but it didn't accept that key.").foregroundStyle(Theme.alert).font(.subheadline)
-                case .failed: Text("No answer. Are you online, and is the address right?").foregroundStyle(Theme.alert).font(.subheadline)
-                default: EmptyView()
-                }
-            }
+            field("API key (starts with cs_)", text: $serverKey)
+            SaveAndTest(title: "Check Connection", service: "the server",
+                        save: { ClaudeClient.shared.apiKey = serverKey.trimmingCharacters(in: .whitespaces) },
+                        verify: { await ClaudeClient.shared.verify() })
+                .buttonStyle(.bordered)
             Text("You can skip this and add it later in Settings. Tracking, tasks and the plan work without it; only typing into the Inbox and the Whiteboard's suggestions need Claude.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
@@ -258,7 +248,7 @@ struct OnboardingView: View {
         model.state.prefs.schoolDays = highSchool ? [2, 3, 4, 5, 6] : []
         model.state.prefs.autoWake = highSchool
         model.state.prefs.assumeRoutines = highSchool
-        model.state.prefs.wakeAlarms = highSchool
+        model.state.prefs.prompts[.wake] = highSchool ? .alarm : .notification
         model.state.prefs.prompts[.wake] = highSchool ? PromptSettings()[.wake] : .off
     }
 
@@ -273,7 +263,7 @@ struct OnboardingView: View {
             Text("Teens need 8 to 10 hours. Your bedtime gets worked back from when you have to be up, which comes from your first class and how long it takes you to get there.")
                 .lineSpacing(3)
             Stepper(value: $m.state.prefs.sleepNeedMinutes, in: 480...600, step: 15) {
-                Text("About \(durationLabel(model.state.prefs.sleepNeedMinutes)) a night").font(.headline)
+                Text("About \(minutesLabel(model.state.prefs.sleepNeedMinutes, .long)) a night").font(.headline)
             }
             Text("For next Monday: up at \(wake.wake.hm) and in bed by \(wake.wake.addingTimeInterval(-Double(model.state.prefs.sleepNeedMinutes) * 60).hm).")
                 .foregroundStyle(.secondary)
@@ -379,10 +369,8 @@ struct OnboardingView: View {
         }
     }
 
-    private func field(_ prompt: String, text: Binding<String>, secure: Bool) -> some View {
-        Group {
-            if secure { SecureField(prompt, text: text) } else { TextField(prompt, text: text).keyboardType(.URL) }
-        }
+    private func field(_ prompt: String, text: Binding<String>) -> some View {
+        SecureField(prompt, text: text)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .padding(14)
@@ -406,25 +394,13 @@ struct OnboardingView: View {
         }
     }
 
-    private func test() {
-        ClaudeClient.shared.apiKey = serverKey.trimmingCharacters(in: .whitespaces)
-        serverState = .testing
-        Task {
-            switch await ClaudeClient.shared.verify() {
-            case .ok: serverState = .ok
-            case .badKey: serverState = .badKey
-            case .unreachable: serverState = .failed
-            }
-            model.serverOnline = serverState != .failed
-        }
-    }
-
     private func askAll() async {
         workingPermissions = true
         model.state.integrations.notifications = await NotificationService.requestAuthorization()
         var healthAnswered = false
         do { try await HealthService.shared.requestAuthorization(); healthAnswered = true } catch {}
         model.state.integrations.health = HealthService.shared.available && healthAnswered
+        model.observeSleepIfOn()
         model.state.integrations.healthNeedsRequest = await HealthService.shared.requestNeeded()
         model.state.integrations.calendarImport = await CalendarService.shared.requestAccess()
         model.state.integrations.alarms = await AlarmService.requestAuthorization()

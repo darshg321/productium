@@ -8,7 +8,7 @@ public enum CalendarEntries {
     /// timetable) is marked skipped for that day, so it counts once, as yours.
     /// v1.5 G1: `classify` files an event by its title (your corrections and learned rules), instead of Other.
     public static func merge(_ events: [FixedEvent], into entries: inout [Entry], window: DateInterval, book: DayRuleBook = DayRuleBook(),
-                             now: Date, calendar cal: Calendar, classify: (String) -> CategoryID = { _ in CategoryTree.other }) {
+                             now: Date, calendar cal: Calendar, classify: (String) -> CategoryID = { _ in CategoryTree.unlabelled }) {
         let yours = entries.filter { $0.source == .you && $0.repeats != nil || $0.source == .you && $0.taskId == nil }
         var seen = Set<UUID>()
         for ev in events {
@@ -58,7 +58,7 @@ public enum CalendarEntries {
         }
         return { title in
             let filed = rules.category(for: title, tree: tree, scrollingApps: scrollingApps)
-            guard filed == CategoryTree.other else { return filed }
+            guard filed == CategoryTree.unlabelled else { return filed }
             let w = TaskMatch.words(title).filter { $0.count >= 4 && !assessment.contains($0) }
             guard !w.isEmpty else { return filed }
             func hits(_ s: String) -> Bool { TaskMatch.words(s).contains { t in w.contains { TaskMatch.same($0, t) } } }

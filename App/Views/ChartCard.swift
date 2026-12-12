@@ -3,12 +3,10 @@ import Charts
 import ProductiumCore
 
 /// One chart for a `QueryResult` (F3): ring, bar, stacked bar, line, heatmap, number or table. The numbers are the
-/// engine's, never the model's. `onPin` is nil when it's already pinned (or in a place that can't pin).
+/// engine's, never the model's.
 struct ChartCard: View {
     let result: QueryResult
     var title: String?
-    var onPin: (() -> Void)?
-    var onUnpin: (() -> Void)?
 
     private var rows: [QueryResult.Row] { Array(result.rows.prefix(12)) }
 
@@ -19,8 +17,6 @@ struct ChartCard: View {
                      + result.range.end.addingTimeInterval(-1).formatted(.dateTime.month(.abbreviated).day()))
                     .font(.footnote.weight(.semibold))
                 Spacer()
-                if let onPin { Button { onPin() } label: { Label("Pin to Review", systemImage: "pin") }.labelStyle(.iconOnly) }
-                if let onUnpin { Button { onUnpin() } label: { Label("Unpin", systemImage: "pin.slash") }.labelStyle(.iconOnly) }
             }
             chart
             Text(coverage).font(.caption2).foregroundStyle(.secondary)
@@ -109,19 +105,13 @@ struct ChartCard: View {
     }
 }
 
-/// Re-runs a stored query live (pinned charts and charts in the thread).
+/// Re-runs a stored query live (charts in the thread).
 struct LiveChart: View {
     @Environment(AppModel.self) private var model
     let query: TimeQuery
     var title: String?
-    var pinnedId: UUID?
 
     var body: some View {
-        let result = model.run(query)
-        if let pinnedId {
-            ChartCard(result: result, title: title, onUnpin: { model.unpin(chart: pinnedId) })
-        } else {
-            ChartCard(result: result, title: title, onPin: { model.pin(query, title: title) })
-        }
+        ChartCard(result: model.run(query), title: title)
     }
 }

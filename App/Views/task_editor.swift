@@ -23,6 +23,7 @@ struct TaskEditor: View {
     @State private var selectedDeadline: TaskDeadline?
     @State private var loading = false
     @State private var error: String?
+    @State private var usedSuggestion = false
 
     init(item: WorkItem? = nil, request: WhiteboardRequest? = nil, board: String? = nil) {
         self.item = item
@@ -60,6 +61,7 @@ struct TaskEditor: View {
                 if let error { Text(error).foregroundStyle(Theme.alert) }
             }
             .disabled(loading)
+            .onChange(of: kind) { _, _ in usedSuggestion = false }
             .navigationTitle(request != nil ? "Review Selection" : item == nil ? "New Task" : "Edit Task")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -122,14 +124,30 @@ struct TaskEditor: View {
     }
 
     private var estimateSection: some View {
-        Section {
+        let suggestion = EstimateSuggestion.make(history: model.state.taskHistory, kind: kind, likely: Int(likely), excluding: item?.id)
+        return Section {
             TextField("Likely minutes (\(kind.defaultEstimate) by default)", text: $likely).keyboardType(.numberPad)
             TextField("Low (optional)", text: $low).keyboardType(.numberPad)
             TextField("High (optional)", text: $high).keyboardType(.numberPad)
+            if let suggestion { suggestionRow(suggestion) }
         } header: {
             Text("Estimated Work")
         } footer: {
             Text("Include work already done. To give a range, enter both ends; the likely estimate must be between them.")
+        }
+    }
+
+    /// From your own finished tasks of this kind; only applied if you tap Use.
+    private func suggestionRow(_ s: EstimateSuggestion) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(s.line, systemImage: "clock.arrow.circlepath").font(.subheadline).foregroundStyle(.secondary)
+            if let m = s.minutes, !usedSuggestion {
+                Button("Use \(minutesLabel(m, .long))") {
+                    likely = String(m)
+                    usedSuggestion = true
+                }
+                .buttonStyle(.borderless)
+            }
         }
     }
 
@@ -169,7 +187,8 @@ struct TaskEditor: View {
             }
             candidates = TaskIntakeSuggestion.deadlines(suggestion.deadlines, source: source, sentFiles: sent, calendar: model.cal)
             if let item, candidates.contains(where: { $0.date != item.due }) {
-                candidates.append(item.deadline ?? TaskDeadline(date: item.due, timeZone: model.cal.timeZone))
+                let current = item.extendedFrom == nil ? item.deadline : nil
+                candidates.append(current ?? TaskDeadline(date: item.due, timeZone: model.cal.timeZone))
             }
             if candidates.count == 1, let deadline = candidates.first {
                 selectedDeadline = deadline

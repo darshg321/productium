@@ -9,14 +9,24 @@ library from 3 to 4", and it sorts out the rest. it knows your school timetable,
 and you only answer the parts it can't guess.
 
 it features:
-- one box for everything: tasks, due dates, what you did, how you feel
+- one box for everything: tasks, due dates, what you did, how you feel. simple lines like "start reading",
+  "8:57-9:30 asic" or "done essay" are instant and work offline
 - buttons to start and stop whatever you're doing, from the app, the lock screen or control center
-- a plan that fits homework into the gaps between school, sleep and free time, and moves it when things change
+- a daily budget instead of a timetable for homework: what's left of each task is spread evenly over the days before
+  it's due, and each day gets a number of minutes and a queue in the order to take them. do them in any order, at any
+  time; if a day goes badly the rest is spread over the days left instead of piling onto tomorrow
+- tasks with no deadline or no estimate work too: they wait under "when you're ahead" until the required work is fine
+- gaps in your day that you can label in one tap, split into pieces, or leave unlabelled
+- close the day in the evening, and a streak of closed days
+- levels made of hours: every goal (a course, a project, painting) levels up from the time you put into it
 - wake up alarms set from when your first class starts
-- a review of each day and week, with a score, your best hours to work and how it compares to usual
-- a leaderboard to compare days with friends (only scores and a name are shared)
+- one review page: are you on pace, where the time went (each course on its own row), and what it learned about
+  your week, each with one change you can apply
+- a group with friends: see each other's day, budget and levels, nudge someone with a message, and pick a task for
+  each other (only your day's blocks, your progress and a name are shared)
+- three notifications a day at most by default: morning, free now, and close the day
 - sleep and steps from Apple Health, and where you were from location
-- screen time from a screenshot, and an optional pause before opening scrolling apps
+- an optional pause before opening scrolling apps
 
 # Install
 
@@ -49,8 +59,8 @@ that computer, with both on the same network). run it again to update, or within
 ### The AI part
 
 the box uses Claude through a small server of mine that runs on a Raspberry Pi over Tailscale. without it the app
-still works: start buttons, the plan, alarms and reviews all run on the phone, and simple things like "start reading"
-or "done" work offline. if you have your own server, put its address and key in Settings → Claude.
+still works: start buttons, the plan, levels, alarms and reviews all run on the phone, and lines that name something
+you already have ("start reading", "asic 10 min ago", "past 30 min shower", "done essay", "mood 4") never need it. if you have your own server, put its address and key in Settings → Claude.
 
 # Building
 

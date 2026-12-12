@@ -69,20 +69,6 @@ public enum Scenarios {
                                memberId: you, memberKey: "scenariokey00001", joinedAt: now.addingTimeInterval(-7 * 86400))
             st.leaderboard.displayName = "You"
             st.leaderboard.groups = [g]
-            func friend(_ id: String, _ name: String, usual: Int?, base: Int, work: Int, scroll: Int, days: Int = 7) -> BoardMember {
-                BoardMember(id: id, name: name, usual: usual, days: (0..<days).compactMap { i in
-                    cal.date(byAdding: .day, value: -i, to: now).map { d in
-                        BoardDay(d: DayKeys.key(d, cal), score: min(100, base + (i * 7) % 11 - 5), tracked: 70 + (i * 5) % 25,
-                                 work: work + (i * 13) % 40, met: i % 3 == 0 ? 1 : 0, missed: i == 4 ? 1 : 0, scroll: scroll + (i * 11) % 30)
-                    }
-                })
-            }
-            st.leaderboard.boards[g.id] = Board(members: [
-                friend("friend-ana-0001", "Ana", usual: 78, base: 82, work: 150, scroll: 20),
-                friend("friend-ben-0001", "Ben", usual: 55, base: 64, work: 80, scroll: 70),
-                friend("friend-cyd-0001", "Cyd", usual: nil, base: 70, work: 110, scroll: 45, days: 3),
-                friend("friend-dev-0001", "Dev", usual: 60, base: 58, work: 60, scroll: 110),
-            ])
             return st
         }
     }
@@ -122,7 +108,7 @@ public enum Scenarios {
         st.entries = [school, soccer, dinner]
         st.items = [
             WorkItem(id: essay, title: "History essay", kind: .essay, subject: "History", due: at(day(-4), 23, 59),
-                     estimateMinutes: 180, completedMinutes: 40, importance: 4, createdAt: day(6)),
+                     estimateMinutes: 180, importance: 4, createdAt: day(6)),
             WorkItem(id: math, title: "Math unit test", kind: .test, subject: "Math", due: at(day(-2), 8, 30),
                      estimateMinutes: 120, importance: 5, topics: ["derivatives", "chain rule"], createdAt: day(5)),
             WorkItem(id: reading, title: "Read Gatsby ch. 7–8", kind: .reading, subject: "English", due: at(day(-1), 23, 59),
@@ -184,8 +170,8 @@ public enum Scenarios {
             for i in 0..<5 {
                 var t = WorkItem(title: "Reading \(i + 1)", kind: .reading, subject: "English", due: day(20 - i * 3),
                                  estimateMinutes: 40, createdAt: day(25 - i * 3))
-                if i == 2 { t.isDone = true; t.doneAt = day(20 - i * 3); t.completedMinutes = 40 }
-                st.taskHistory.add(TaskHistory.record(t, cleared: i != 2, entries: [], now: day(19 - i * 3), calendar: cal))
+                if i == 2 { t.isDone = true; t.doneAt = day(20 - i * 3) }
+                st.taskHistory.add(TaskHistory.record(t, entries: [], now: day(19 - i * 3), calendar: cal))
             }
         }
         st.entries += log

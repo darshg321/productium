@@ -58,8 +58,19 @@ public enum Avoidance {
         }
     }
 
-    /// Blocks that ended with no answer and no start, not yet counted.
-    public static func recordMissed(_ blocks: [PlannedBlock], in items: inout [WorkItem], at: Date) {
-        for b in blocks { record(.neverStarted, itemId: b.itemId, in: &items, at: at, blockId: b.id) }
+    /// A finished day that asked for time on a task and got none: one put-off per task per day, however often the
+    /// plan moved it. A task you moved yourself (Not Today) was already counted.
+    public static func recordMissed(asked: [DayKey: [UUID: Int]], entries: [Entry], in items: inout [WorkItem], tree: CategoryTree,
+                                    now: Date, calendar cal: Calendar, days: Int = 2) {
+        let today = cal.startOfDay(for: now)
+        for back in 1...max(1, days) {
+            guard let day = cal.date(byAdding: .day, value: -back, to: today) else { continue }
+            let key = DayKeys.key(day, cal), range = Days.dayInterval(day, cal)
+            let worked = Set(AdherenceLearner.work(entries, day: range, tree: tree, now: now).compactMap(\.task))
+            for (task, minutes) in asked[key] ?? [:] where minutes >= Planner.minChunk && !worked.contains(task) {
+                guard let item = items.first(where: { $0.id == task }), (item.notBefore ?? .distantPast) < range.end else { continue }
+                record(.neverStarted, itemId: task, in: &items, at: range.end, blockId: Planner.stableUUID("missed|\(task)|\(key)"))
+            }
+        }
     }
 }

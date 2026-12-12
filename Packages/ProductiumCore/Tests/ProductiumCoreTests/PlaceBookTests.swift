@@ -43,7 +43,7 @@ final class PlaceBookTests: XCTestCase {
         let a = book.places[0].id
         let b = Place(latitude: gym.0 + 0.01, longitude: gym.1, createdAt: Fx.mon(18))
         book.places.append(b)
-        var es = [Entry(title: "x", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.other, placeId: b.id, source: .you)]
+        var es = [Entry(title: "x", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.unlabelled, placeId: b.id, source: .you)]
         book.merge(a, b.id, entries: &es)
         XCTAssertEqual(es[0].placeId, a)
         XCTAssertEqual(book.places.count, 1)
@@ -61,7 +61,7 @@ final class PlaceBookTests: XCTestCase {
         let far = Place(name: "Erin Mills Town Centre", latitude: gym.0 + 0.1, longitude: gym.1, named: .map, createdAt: Fx.mon(9))
         let unnamed = [Place(latitude: home.0, longitude: home.1, createdAt: Fx.mon(8)), Place(latitude: home.0, longitude: home.1 + 0.001, createdAt: Fx.mon(8))]
         book.places = [mall, yours, far] + unnamed
-        var es = [Entry(title: "Shopping", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.other, placeId: mall.id, source: .you)]
+        var es = [Entry(title: "Shopping", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.unlabelled, placeId: mall.id, source: .you)]
         XCTAssertEqual(book.mergeSameNames(entries: &es), [mall.id])
         XCTAssertEqual(es[0].placeId, yours.id, "the one you named keeps its id")
         XCTAssertEqual(book.places.first { $0.id == yours.id }?.visits, 6)
@@ -80,5 +80,53 @@ final class PlaceBookTests: XCTestCase {
         XCTAssertEqual(t.visits[0].departure, Fx.mon(10))
         t.prune(now: Fx.mon(9, plusDays: 181))
         XCTAssertTrue(t.points.isEmpty && t.visits.isEmpty)
+    }
+
+    func testAnInvalidFixDoesntSplitAStay() {
+        var t = LocationTrace()
+        for m in stride(from: 0, through: 40, by: 10) {
+            t.points.append(TracePoint(at: Fx.mon(15, m), latitude: 43.7, longitude: -79.4, accuracy: m == 20 ? -1 : 20))
+        }
+        t.points[2] = TracePoint(at: Fx.mon(15, 20), latitude: 44.9, longitude: -79.4, accuracy: -1)
+        XCTAssertEqual(t.stays(since: Fx.mon(0)).count, 1)
+    }
+
+    func testForegroundFixesMakeAStay() {
+        var t = LocationTrace()
+        let school = (43.58, -79.65), home = (43.556, -79.709)
+        for (h, m, at) in [(9, 0, school), (10, 20, school), (12, 35, school), (15, 10, home), (15, 12, home)] {
+            t.add(TracePoint(at: Fx.mon(h, m), latitude: at.0, longitude: at.1, accuracy: 30))
+        }
+        let stays = t.stays(since: Fx.mon(0))
+        XCTAssertEqual(stays.count, 1, "home for 2 minutes isn't a stay")
+        XCTAssertEqual(stays.first?.arrival, Fx.mon(9))
+        XCTAssertEqual(stays.first?.departure, Fx.mon(12, 35))
+    }
+}
+
+final class PlaceMathTests: XCTestCase {
+    func testDistanceAndOneHomeLookup() {
+        XCTAssertEqual(PlaceTime.distance(49.25, -123.1, 49.25, -123.1), 0)
+        XCTAssertEqual(PlaceTime.distance(49.25, -123.1, 49.26, -123.1), 1112, accuracy: 2, "0.01° of latitude")
+        var book = PlaceBook()
+        let visits = [PlaceVisit(latitude: 49.25, longitude: -123.1, arrival: Fx.mon(19), departure: Fx.mon(23)),
+                      PlaceVisit(latitude: 49.30, longitude: -123.2, arrival: Fx.mon(10), departure: Fx.mon(12))]
+        book.cluster(visits, now: Fx.mon(23))
+        let pinned = SavedPlace(id: "home", name: "Home", latitude: 49.2501, longitude: -123.1)
+        let atPin = book.home(pinned)
+        XCTAssertEqual(atPin.map { PlaceTime.distance($0.latitude, $0.longitude, 49.25, -123.1) < 50 }, true)
+        XCTAssertNil(book.home(nil), "no pin and nothing named Home")
+        let other = book.place(for: visits[1])!.id
+        book.name(other, "Home")
+        XCTAssertEqual(book.home(nil)?.id, other)
+        var state = AppState()
+        state.places = [pinned]
+        XCTAssertEqual(state.savedHome, pinned)
+    }
+
+    func testTracePointUsable() {
+        XCTAssertTrue(TracePoint(at: Fx.mon(9), latitude: 0, longitude: 0, accuracy: 65).isUsable)
+        XCTAssertFalse(TracePoint(at: Fx.mon(9), latitude: 0, longitude: 0, accuracy: -1).isUsable)
+        XCTAssertFalse(TracePoint(at: Fx.mon(9), latitude: 0, longitude: 0, accuracy: 500).isUsable)
     }
 }

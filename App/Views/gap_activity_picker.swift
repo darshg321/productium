@@ -16,8 +16,7 @@ struct GapActivityPicker: View {
         let query = CategoryRules.key(search)
         let matches = { (name: String) in query.isEmpty || CategoryRules.key(name).contains(query) }
         let tasks = model.state.items.filter { $0.isOpen && matches($0.title) }.sorted { $0.due < $1.due }
-        let history = model.state.quickStarts.live.map { ($0.title, $0.category) }
-            + model.state.entries.reversed().filter { $0.source != .plan }.map { ($0.title, $0.category) }
+        let groups = model.gapActivities()
         NavigationStack {
             List {
                 if !tasks.isEmpty {
@@ -29,8 +28,9 @@ struct GapActivityPicker: View {
                         }
                     }
                 }
-                ForEach(tree.children(nil)) { root in
-                    let items = activities(under: root, history: history).filter { matches($0.name) }
+                ForEach(groups, id: \.root.id) { group in
+                    let root = group.root
+                    let items = group.activities.filter { matches($0.name) }
                     if !items.isEmpty {
                         Section {
                             ForEach(items, id: \.self) { item in
@@ -61,19 +61,6 @@ struct GapActivityPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-    }
-
-    private struct Activity: Hashable {
-        let name: String
-        let category: CategoryID
-    }
-
-    /// The category names under `root` and what you've logged in them, most recent first, each once.
-    private func activities(under root: CategoryNode, history: [(String, CategoryID)]) -> [Activity] {
-        var seen: Set<String> = []
-        let logged = history.compactMap { name, id in tree.isUnder(id, root.id) ? Activity(name: name, category: id) : nil }
-        let nodes = tree.nodes.filter { tree.isUnder($0.id, root.id) }.map { Activity(name: $0.name, category: $0.id) }
-        return (logged + nodes).filter { seen.insert(CategoryRules.key($0.name)).inserted }
     }
 
     private func row(_ name: String, symbol: String, color: Color, detail: String? = nil) -> some View {

@@ -35,7 +35,7 @@ final class ScenarioTests: XCTestCase {
         XCTAssertGreaterThan(read.count, 20)
         XCTAssertGreaterThan(learned.hourReliability(16), learned.hourReliability(19), "16:30 is kept, 19:00 moves")
         XCTAssertGreaterThan(learned.hourReliability(21), learned.hourReliability(19), "the 19:00 reading happens at 21:10")
-        XCTAssertEqual(learned.goodHours(), [16, 21], "19:00 has the evidence but not the record")
+        XCTAssertEqual(Set(learned.goodHours()), [16, 17, 21], "the hours the work happened in; 19:00 never held any")
         XCTAssertNotNil(h.taskHistory.warning(for: h.items.first { $0.id == Scenarios.reading }!), "readings usually get dropped")
     }
 
@@ -47,13 +47,7 @@ final class ScenarioTests: XCTestCase {
         XCTAssertFalse(FitDecisions.make(plan: plan, items: a.items, now: now).isEmpty, "the lab report can't fit")
         let l = Scenarios.make(.leaderboard, now: now, calendar: cal)
         let g = l.leaderboard.groups[0]
-        let post = Leaderboard.post(name: "You", today: now, calendar: cal) {
-            DayScore.make($0, asked: l.dayPlans[DayKeys.key($0, self.cal)] ?? [:], entries: l.entries, items: l.items,
-                          tree: l.categories, now: self.now, calendar: self.cal)
-        }
-        let rows = Leaderboard.rows(Leaderboard.withYou(l.leaderboard.boards[g.id]!, you: g.memberId, post: post), metric: .score,
-                                    you: g.memberId, today: now, calendar: cal)
-        XCTAssertEqual(rows.count, 5)
-        XCTAssertEqual(rows.filter(\.isYou).count, 1)
+        XCTAssertEqual(g.name, "Study crew")
+        XCTAssertEqual(GroupActivity.make(state: l, now: now, calendar: cal).progress.level, Levels.overall(l.ledger).level)
     }
 }

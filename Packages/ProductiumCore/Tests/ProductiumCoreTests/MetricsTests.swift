@@ -5,11 +5,9 @@ import XCTest
 final class MetricsTests: XCTestCase {
     let cal = Fx.cal
 
-    func day(_ d: Int) -> Date { Fx.mon(0, plusDays: d) }
-
     func series(_ id: MetricID, _ values: [Int: Double], source: MetricSource = .measured, def: MetricDef? = nil,
                 soFar: ((Date, Date) -> Double?)? = nil) -> MetricSeries {
-        MetricSeries(def: def ?? .of(id), points: values.map { MetricPoint(day: day($0.key), value: $0.value, source: source) },
+        MetricSeries(def: def ?? .of(id), points: values.map { MetricPoint(day: Fx.day($0.key), value: $0.value, source: source) },
                      calendar: cal, soFar: soFar)
     }
 
@@ -17,8 +15,8 @@ final class MetricsTests: XCTestCase {
         // Wednesday 18 Nov 2026 (weeks start Monday in the fixtures).
         let wed = Fx.mon(15, plusDays: 2)
         let w = Metrics.range(.week, now: wed, calendar: cal)
-        XCTAssertEqual(w.current, [day(0), day(1), day(2)])
-        XCTAssertEqual(w.previous, [day(-7), day(-6), day(-5)])
+        XCTAssertEqual(w.current, [Fx.day(0), Fx.day(1), Fx.day(2)])
+        XCTAssertEqual(w.previous, [Fx.day(-7), Fx.day(-6), Fx.day(-5)])
         let m = Metrics.range(.month, now: wed, calendar: cal)
         XCTAssertEqual(m.current.count, 18)
         XCTAssertEqual(m.previous.first, cal.date(from: DateComponents(year: 2026, month: 10, day: 1)))
@@ -33,7 +31,7 @@ final class MetricsTests: XCTestCase {
         let now = Fx.mon(15, plusDays: 1)
         let full: [Int: Double] = [0: 120, 1: 40]
         let s = series(.focus, full, soFar: { d, cutoff in
-            if self.cal.isDate(d, inSameDayAs: self.day(0)) { return cutoff <= Fx.mon(15, 0) ? 40 : 120 }
+            if self.cal.isDate(d, inSameDayAs: Fx.day(0)) { return cutoff <= Fx.mon(15, 0) ? 40 : 120 }
             return full[1]
         })
         let c = Metrics.compare(s, period: .day, now: now, calendar: cal)
@@ -58,7 +56,7 @@ final class MetricsTests: XCTestCase {
 
     func testNoiseBandTurnsSmallChangesGray() {
         func focus(_ v: [Int: Double]) -> MetricSeries {
-            series(.focus, v, soFar: { d, _ in v[self.cal.dateComponents([.day], from: self.day(0), to: d).day!] })
+            series(.focus, v, soFar: { d, _ in v[self.cal.dateComponents([.day], from: Fx.day(0), to: d).day!] })
         }
         // Four weeks of focus bouncing 60 ↔ 140 (SD ≈ 40): a 15-minute drop from yesterday is noise.
         var bouncy: [Int: Double] = [:]
@@ -119,21 +117,21 @@ final class MetricsTests: XCTestCase {
     }
 
     func testBuilderSkipsAssumedSleepAndEmptyDays() {
-        let days = (0..<3).map { day($0) }
-        let health = [HealthDay(day: day(0), steps: 9000, sleepMinutes: 500, sleepSource: .health),
-                      HealthDay(day: day(1), sleepMinutes: 540, sleepSource: .plan),
-                      HealthDay(day: day(2), steps: 4000, sleepMinutes: 420, sleepSource: .checkIns)]
+        let days = (0..<3).map { Fx.day($0) }
+        let health = [HealthDay(day: Fx.day(0), steps: 9000, sleepMinutes: 500, sleepSource: .health),
+                      HealthDay(day: Fx.day(1), sleepMinutes: 540, sleepSource: .plan),
+                      HealthDay(day: Fx.day(2), steps: 4000, sleepMinutes: 420, sleepSource: .checkIns)]
         let o = Entry(title: "Essay", start: Fx.mon(16), end: Fx.mon(16, 45), category: CategoryTree.studying, taskId: UUID(),
                       source: .you, createdAt: Fx.mon(16, 45))
         let x = MetricsInput(days: days, screen: [nil, nil, nil], health: health, moods: [MoodEntry(at: Fx.mon(20), mood: 4)],
-                             items: [], progress: [], entries: [o], now: Fx.mon(22), planned: [day(0): 60], sleepNeed: 540)
+                             items: [], progress: [], entries: [o], now: Fx.mon(22), planned: [Fx.day(0): 60], sleepNeed: 540)
         let s = MetricsBuilder.series(x, calendar: cal)
         XCTAssertEqual(s[.sleep]!.points.count, 2, "the plan's assumed 9 h isn't a night of data")
-        XCTAssertEqual(s[.sleep]!.points[day(2)]?.source, .stated)
+        XCTAssertEqual(s[.sleep]!.points[Fx.day(2)]?.source, .stated)
         XCTAssertEqual(s[.steps]!.points.count, 2)
         XCTAssertEqual(s[.focus]!.points.count, 1, "days with nothing planned or done have no focus number")
-        XCTAssertEqual(s[.planDone]!.points[day(0)]?.value, 75)
-        XCTAssertEqual(s[.mood]!.points[day(0)]?.value, 4)
+        XCTAssertEqual(s[.planDone]!.points[Fx.day(0)]?.value, 75)
+        XCTAssertEqual(s[.mood]!.points[Fx.day(0)]?.value, 4)
         XCTAssertTrue(s[.scrolling]!.points.isEmpty)
     }
 
@@ -193,7 +191,6 @@ final class MetricsExportTests: XCTestCase {
 /// v1.1 H: time out, in-bed-on-time and exercise get points.
 final class SensorMetricsTests: XCTestCase {
     let cal = Fx.cal
-    func day(_ d: Int) -> Date { Fx.mon(0, plusDays: d) }
 
     func testAwayMinutesSkipHomeAndSplitMidnight() {
         let home = SavedPlace(id: "home", name: "Home", latitude: 43.6, longitude: -79.4)
@@ -201,8 +198,8 @@ final class SensorMetricsTests: XCTestCase {
                       PlaceVisit(latitude: 43.7, longitude: -79.4, arrival: Fx.mon(8, 30), departure: Fx.mon(15)),
                       PlaceVisit(latitude: 43.7, longitude: -79.4, arrival: Fx.mon(23), departure: Fx.mon(1, plusDays: 1))]
         let a = PlaceTime.awayMinutes(visits: visits, home: home, now: Fx.mon(12, plusDays: 3), calendar: cal)
-        XCTAssertEqual(a[day(0)], 390 + 60)
-        XCTAssertEqual(a[day(1)], 60)
+        XCTAssertEqual(a[Fx.day(0)], 390 + 60)
+        XCTAssertEqual(a[Fx.day(1)], 60)
     }
 
     func testBedOnTimeComparesWithThePlannedBedtime() {
@@ -211,26 +208,41 @@ final class SensorMetricsTests: XCTestCase {
         PlanHistory.recordBedtimes(plan: plan, into: &bed, now: Fx.mon(12, plusDays: 3), calendar: cal)
         XCTAssertFalse(bed.isEmpty)
         plan.blocks.removeAll()
-        let night = day(1)
-        let key = CapacityLearner.dayKey(night, cal)
+        let night = Fx.day(1)
+        let key = DayKeys.key(night, cal)
         let planned = bed[key]!
         let health = [HealthDay(day: night, sleepMinutes: 480, bedtime: planned.addingTimeInterval(10 * 60), wake: night.addingTimeInterval(7 * 3600), sleepSource: .health),
-                      HealthDay(day: day(2), sleepMinutes: 480, bedtime: bed[CapacityLearner.dayKey(day(2), cal)]!.addingTimeInterval(90 * 60),
-                                wake: day(2).addingTimeInterval(8 * 3600), sleepSource: .health)]
-        let x = MetricsInput(days: [night, day(2)], screen: [nil, nil], health: health, moods: [], items: [], progress: [], entries: [], now: Fx.mon(22, plusDays: 5),
+                      HealthDay(day: Fx.day(2), sleepMinutes: 480, bedtime: bed[DayKeys.key(Fx.day(2), cal)]!.addingTimeInterval(90 * 60),
+                                wake: Fx.day(2).addingTimeInterval(8 * 3600), sleepSource: .health)]
+        let x = MetricsInput(days: [night, Fx.day(2)], screen: [nil, nil], health: health, moods: [], items: [], progress: [], entries: [], now: Fx.mon(22, plusDays: 5),
                              planned: [:], sleepNeed: 540, away: [night: 120], plannedBed: bed)
         let s = MetricsBuilder.series(x, calendar: cal)
         XCTAssertEqual(s[.bedOnTime]?.points[night]?.value, 100)
-        XCTAssertEqual(s[.bedOnTime]?.points[day(2)]?.value, 0)
+        XCTAssertEqual(s[.bedOnTime]?.points[Fx.day(2)]?.value, 0)
         XCTAssertEqual(s[.outside]?.points[night]?.value, 120)
     }
 
     func testExerciseUsesTheLargerOfRingsAndWorkouts() {
-        let h = [HealthDay(day: day(0), exerciseMinutes: 20, workoutMinutes: 45), HealthDay(day: day(1))]
-        let x = MetricsInput(days: [day(0), day(1)], screen: [nil, nil], health: h, moods: [], items: [], progress: [], entries: [], now: Fx.mon(22, plusDays: 5),
+        let h = [HealthDay(day: Fx.day(0), exerciseMinutes: 20, workoutMinutes: 45), HealthDay(day: Fx.day(1))]
+        let x = MetricsInput(days: [Fx.day(0), Fx.day(1)], screen: [nil, nil], health: h, moods: [], items: [], progress: [], entries: [], now: Fx.mon(22, plusDays: 5),
                              planned: [:], sleepNeed: 540)
         let s = MetricsBuilder.series(x, calendar: cal)
         XCTAssertEqual(s[.exercise]?.points.count, 1)
-        XCTAssertEqual(s[.exercise]?.points[day(0)]?.value, 45)
+        XCTAssertEqual(s[.exercise]?.points[Fx.day(0)]?.value, 45)
+    }
+}
+
+final class MetricPeriodTests: XCTestCase {
+    /// Calendar periods, not trailing ones: the week is the calendar week holding now, as `Metrics.range` compares.
+    func testRangeIsTheCalendarPeriodHoldingNow() {
+        let cal = Fx.cal, now = Fx.mon(15, plusDays: 2)
+        XCTAssertEqual(MetricPeriod.day.range(now: now, cal: cal), Days.dayInterval(now, cal))
+        let week = MetricPeriod.week.range(now: now, cal: cal)
+        XCTAssertEqual(week, cal.dateInterval(of: .weekOfYear, for: now))
+        XCTAssertTrue(week.contains(now))
+        XCTAssertEqual(Metrics.range(.week, now: now, calendar: cal).current.first, week.start)
+        let month = MetricPeriod.month.range(now: now, cal: cal)
+        XCTAssertEqual(month.start, cal.dateInterval(of: .month, for: now)?.start)
+        XCTAssertEqual(Metrics.range(.month, now: now, calendar: cal).current.first, month.start)
     }
 }

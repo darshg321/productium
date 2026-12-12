@@ -10,6 +10,10 @@ public enum HackClubAI {
     public static let docsURL = URL(string: "https://docs.ai.hackclub.com")!
     /// Spending is counted in dollars here, not tokens (Hack Club's own cap is $3 a day).
     public static let dailyDollars = 1.0
+    /// Reasoning counts toward max_tokens here; claude-server adds the same (CLAUDE_SERVER_THINKING_HEADROOM).
+    public static let thinkingHeadroom = 4096
+    /// The 5-minute cache the prices assume; every breakpoint uses it (a 1-hour one can't follow a 5-minute one).
+    static let cache: JSONValue = ["type": "ephemeral"]
 
     /// The same model as on claude-server, whose family aliases mean the newest model of that family.
     public static func model(for requested: String) -> String {
@@ -44,19 +48,23 @@ public enum HackClubAI {
         let encoded = JSONValue.encoding(req)
         var out: [String: JSONValue] = [
             "model": .string(model(for: req.model)),
-            "max_tokens": .number(Double(req.max_tokens)),
+            "max_tokens": .number(Double(req.max_tokens + thinkingHeadroom)),
             "usage": ["include": true],
         ]
         var messages: [JSONValue] = [[
             "role": "system",
-            "content": .array([["type": "text", "text": .string(req.system), "cache_control": ["type": "ephemeral"]]]),
+            "content": .array([["type": "text", "text": .string(req.system), "cache_control": cache]]),
         ]]
         if case .object(let o)? = encoded, case .array(let ms)? = o["messages"] {
-            for m in ms {
+            // Earlier turns' screenshots aren't sent again: there's no live session here to read them from.
+            for (i, m) in ms.enumerated() {
                 guard case .object(let mo) = m, case .string(let role)? = mo["role"] else { continue }
-                messages += translate(role: role, content: mo["content"] ?? .string(""))
+                let content = mo["content"] ?? .string("")
+                messages += translate(role: role, content: i < ms.count - 1 ? ConversationArchive.withoutImages(content) : content)
             }
         }
+        // A conversation that caches its context also caches up to the newest message, for the next turn to read.
+        if messages.dropFirst().contains(where: hasCacheControl) { markLastUserPart(&messages) }
         out["messages"] = .array(messages)
         if let schema = req.output_config?.format?.schema {
             out["response_format"] = ["type": "json_schema", "json_schema": ["name": "answer", "schema": schema]]
@@ -82,7 +90,9 @@ public enum HackClubAI {
             guard case .object(let o) = b, case .string(let type)? = o["type"] else { continue }
             switch type {
             case "text":
-                parts.append(["type": "text", "text": o["text"] ?? .string("")])
+                var part: [String: JSONValue] = ["type": "text", "text": o["text"] ?? .string("")]
+                if o["cache_control"] != nil { part["cache_control"] = cache }
+                parts.append(.object(part))
             case "image":
                 if case .object(let src)? = o["source"], case .string(let mt)? = src["media_type"], case .string(let data)? = src["data"] {
                     parts.append(["type": "image_url", "image_url": ["url": .string("data:\(mt);base64,\(data)")]])
@@ -109,6 +119,22 @@ public enum HackClubAI {
             out.append(["role": .string(role), "content": .array(parts)])
         }
         return out
+    }
+
+    static func hasCacheControl(_ message: JSONValue) -> Bool {
+        guard case .object(let m) = message, case .array(let parts)? = m["content"] else { return false }
+        return parts.contains { if case .object(let p) = $0 { return p["cache_control"] != nil }; return false }
+    }
+
+    static func markLastUserPart(_ messages: inout [JSONValue]) {
+        guard let i = messages.lastIndex(where: { if case .object(let m) = $0 { return m["role"] == "user" }; return false }),
+              case .object(var m) = messages[i], case .array(var parts)? = m["content"],
+              let j = parts.lastIndex(where: { if case .object(let p) = $0 { return p["type"] == "text" }; return false }),
+              case .object(var part) = parts[j] else { return }
+        part["cache_control"] = cache
+        parts[j] = .object(part)
+        m["content"] = .array(parts)
+        messages[i] = .object(m)
     }
 
     // MARK: OpenAI chat reply → Anthropic message
@@ -141,10 +167,10 @@ public enum HackClubAI {
         var usage: [String: JSONValue] = [:]
         if case .object(let u)? = o["usage"] {
             func n(_ v: JSONValue?) -> Int { if case .number(let d)? = v { return Int(d) }; return 0 }
-            var cached = 0, written = 0
+            var cached = n(u["cache_read_input_tokens"]), written = n(u["cache_creation_input_tokens"])
             if case .object(let d)? = u["prompt_tokens_details"] {
-                cached = n(d["cached_tokens"])
-                written = n(d["cache_write_tokens"])
+                cached = max(cached, n(d["cached_tokens"]))
+                written = max(written, n(d["cache_write_tokens"]), n(d["cache_creation_input_tokens"]))
             }
             usage = ["input_tokens": .number(Double(max(0, n(u["prompt_tokens"]) - cached - written))),
                      "output_tokens": .number(Double(n(u["completion_tokens"]))),

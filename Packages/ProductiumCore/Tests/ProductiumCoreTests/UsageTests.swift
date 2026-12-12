@@ -2,11 +2,7 @@ import XCTest
 @testable import ProductiumCore
 
 final class UsageTests: XCTestCase {
-    let cal: Calendar = {
-        var c = Calendar(identifier: .gregorian)
-        c.timeZone = TimeZone(identifier: "America/Toronto")!
-        return c
-    }()
+    let cal = Fx.toronto
 
     func testLedgerCountsOutputTokensOnly() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -48,7 +44,6 @@ final class UsageTests: XCTestCase {
         XCTAssertEqual(tokensLabel(1_500_000), "1.5M")
     }
 
-
     func testRequestEncodesMessagesAPIShape() throws {
         let req = AIRequest(system: "s", messages: [AIMessage(role: "user", content: "hi")],
                             schema: Schemas.decomposition, maxTokens: 300, cacheTTL: 60)
@@ -65,14 +60,10 @@ final class UsageTests: XCTestCase {
 
 }
 
-final class CallLogTests: XCTestCase {
-
-}
-
 final class RoutingTests: XCTestCase {
     func testInteractiveIsSonnetOpusOnlyInTheBackgroundAndOldReflectionRecordsStillLoad() throws {
         for f in AIFeature.allCases {
-            let opus = f == .refine || f == .review
+            let opus = f == .refine || f == .review || f == .breakdown
             XCTAssertEqual(f.route, opus ? AIRoute(model: "opus", effort: "medium") : AIRoute(model: "sonnet", effort: "low"), "\(f)")
             if opus { XCTAssertTrue(f.isBackground) }
         }

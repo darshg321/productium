@@ -14,10 +14,6 @@ final class NowActivityTests: XCTestCase {
                         question: question, tiles: tiles, prompts: prompts)
     }
 
-    func told(_ title: String, _ s: Date, _ e: Date?, _ c: CategoryID = CategoryTree.free) -> Entry {
-        Entry(title: title, start: s, end: e, category: c, source: .you, createdAt: e ?? s)
-    }
-
     var question: Inference {
         let w = DateInterval(start: Fx.mon(16), end: Fx.mon(16, 25))
         return Inference(id: "walk@t", kind: .walk, interval: w, evidence: ["motion: walking 25 min"], confidence: 0.6, proposal: [],
@@ -25,7 +21,7 @@ final class NowActivityTests: XCTestCase {
     }
 
     func testRunningWinsAndHasStop() {
-        let es = Fx.timetable + [told("Gaming", Fx.mon(16), nil)]
+        let es = Fx.timetable + [Fx.told("Gaming", Fx.mon(16), nil)]
         let s = NowActivity.make(input(Fx.mon(16, 30), entries: es, question: question))!
         XCTAssertEqual(s.card.kind, .running)
         XCTAssertEqual(s.card.title, "Gaming")
@@ -36,8 +32,8 @@ final class NowActivityTests: XCTestCase {
     }
 
     func testLongRunningEntryStillHasPauseAndStop() throws {
-        let prior = told("Walk", Fx.mon(16, plusDays: -1), Fx.mon(16, 20, plusDays: -1))
-        let running = told("Walk", Fx.mon(16), nil)
+        let prior = Fx.told("Walk", Fx.mon(16, plusDays: -1), Fx.mon(16, 20, plusDays: -1))
+        let running = Fx.told("Walk", Fx.mon(16), nil)
         let state = try XCTUnwrap(NowActivity.make(input(Fx.mon(20), entries: [prior, running])))
         XCTAssertEqual(state.card.kind, .running)
         XCTAssertEqual(state.card.buttons.map(\.action), ["pause", "stop"])
@@ -64,13 +60,13 @@ final class NowActivityTests: XCTestCase {
                       "only productive things are suggested")
         XCTAssertEqual(Set(starts.map(\.action)).count, starts.count)
         XCTAssertTrue(starts.allSatisfy { $0.action.hasPrefix("start:") })
-        let untracked = Fx.timetable + [told("Bus home", Fx.mon(15, plusDays: 1), Fx.mon(15, 30, plusDays: 1), CategoryTree.travel)]
+        let untracked = Fx.timetable + [Fx.told("Bus home", Fx.mon(15, plusDays: 1), Fx.mon(15, 30, plusDays: 1), CategoryTree.travel)]
         XCTAssertTrue(NowActivity.make(input(Fx.mon(16, 10, plusDays: 1), entries: untracked))!.card.starts.isEmpty,
                       "the untracked card's buttons are already starts")
     }
 
     func testAQuestionBeatsUntracked() {
-        let es = Fx.timetable + [told("Bus home", Fx.mon(15), Fx.mon(15, 30), CategoryTree.travel)]
+        let es = Fx.timetable + [Fx.told("Bus home", Fx.mon(15), Fx.mon(15, 30), CategoryTree.travel)]
         let s = NowActivity.make(input(Fx.mon(16, 40), entries: es, question: question))!
         XCTAssertEqual(s.card.kind, .question)
         XCTAssertEqual(s.card.buttons.map(\.action), ["answer:walk@t:Yes, a walk", "answer:walk@t:No"])
@@ -83,7 +79,7 @@ final class NowActivityTests: XCTestCase {
 
     func testUntrackedAsksWithTheTopTiles() {
         // Tuesday: no soccer, so after the bus home nothing covers the afternoon.
-        let es = Fx.timetable + [told("Bus home", Fx.mon(15, plusDays: 1), Fx.mon(15, 30, plusDays: 1), CategoryTree.travel)]
+        let es = Fx.timetable + [Fx.told("Bus home", Fx.mon(15, plusDays: 1), Fx.mon(15, 30, plusDays: 1), CategoryTree.travel)]
         let s = NowActivity.make(input(Fx.mon(16, 10, plusDays: 1), entries: es))!
         XCTAssertEqual(s.card.kind, .untracked)
         XCTAssertEqual(s.card.subtitle, "Untracked since 15:30")
@@ -113,10 +109,16 @@ final class NowActivityTests: XCTestCase {
         let item = WorkItem(title: "Math unit test", kind: .test, due: Fx.mon(8, 30, plusDays: 2), estimateMinutes: 120)
         let block = PlannedBlock(kind: .work, start: Fx.mon(19), end: Fx.mon(19, 40), title: "Math unit test", itemId: item.id)
         let plan = Plan(generatedAt: Fx.mon(12), blocks: [block], warnings: [], shortfalls: [:], sleepTradeoffMinutes: 0, loadFactor: 1)
-        let es = Fx.timetable + [told("Homework", Fx.mon(17, 30), Fx.mon(18, 30), CategoryTree.studying)]
+        let es = Fx.timetable + [Fx.told("Homework", Fx.mon(17, 30), Fx.mon(18, 30), CategoryTree.studying)]
         let s = NowActivity.make(input(Fx.mon(18, 35), entries: es, items: [item], plan: plan))!
         XCTAssertEqual(s.card.kind, .upNext)
-        XCTAssertEqual(s.card.title, "Math unit test · 40m at 19:00")
+        XCTAssertEqual(s.card.title, "Math unit test · 40m", "the queue's next item is a forecast: no clock time")
+        var pinned = block
+        pinned.sourceId = "entry:x"
+        var chosen = plan
+        chosen.blocks = [pinned]
+        XCTAssertEqual(NowActivity.make(input(Fx.mon(18, 35), entries: es, items: [item], plan: chosen))?.card.title,
+                       "Math unit test · 40m at 19:00", "a session you pinned keeps its time")
         XCTAssertEqual(s.card.buttons.first?.action, "task:\(item.id.uuidString)")
         XCTAssertEqual(s.card.buttons.count, 1)
         let other = WorkItem(title: "Write UofTHacks application", kind: .application, due: Fx.mon(23, plusDays: 4))
@@ -141,9 +143,31 @@ final class NowActivityTests: XCTestCase {
         XCTAssertEqual(NowActivity.make(x)?.card.mood, false, "logged an hour ago")
         x.lastMood = now.addingTimeInterval(-NowActivity.moodEvery)
         XCTAssertEqual(NowActivity.make(x)?.card.mood, true)
-        let running = input(Fx.mon(16, 30), entries: Fx.timetable + [told("Gaming", Fx.mon(16), nil)])
+        let running = input(Fx.mon(16, 30), entries: Fx.timetable + [Fx.told("Gaming", Fx.mon(16), nil)])
         XCTAssertEqual(NowActivity.make(running)?.card.mood, false, "a running card keeps its timer")
-        let es = Fx.timetable + [told("Bus home", Fx.mon(15, plusDays: 1), Fx.mon(15, 30, plusDays: 1), CategoryTree.travel)]
+        let es = Fx.timetable + [Fx.told("Bus home", Fx.mon(15, plusDays: 1), Fx.mon(15, 30, plusDays: 1), CategoryTree.travel)]
         XCTAssertEqual(NowActivity.make(input(Fx.mon(16, 10, plusDays: 1), entries: es))?.card.mood, false, "a card with buttons")
+    }
+
+    func testTheSessionCardNamesTheFirstStepAndDue() {
+        var item = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(12, plusDays: 3))
+        item.firstStep = "outline"
+        let r = Entry(title: "Essay", start: Fx.mon(16), end: nil, category: CategoryTree.studying, taskId: item.id, source: .you)
+        let s = NowActivity.make(NowInput(now: Fx.mon(16, 10), calendar: Fx.cal, entries: [r], plan: .empty, items: [item], tree: CategoryTree()))
+        XCTAssertEqual(s?.card.detail, "First: outline · due Thu Nov 19")
+    }
+}
+
+final class QuietHoursTests: XCTestCase {
+    func testOneQuietRuleAndOnlyPromptsKeepStudyBlocksQuiet() {
+        var plan = Plan(generatedAt: Fx.mon(8), blocks: [PlannedBlock(kind: .work, start: Fx.mon(19), end: Fx.mon(20), title: "Math")],
+                        warnings: [], shortfalls: [:], sleepTradeoffMinutes: 0, loadFactor: 1)
+        XCTAssertTrue(TrackPrompts.isQuiet(Fx.mon(19, 30), plan: plan, calendar: Fx.cal, studyBlocks: true))
+        XCTAssertFalse(TrackPrompts.isQuiet(Fx.mon(19, 30), plan: plan, calendar: Fx.cal, studyBlocks: false))
+        XCTAssertTrue(TrackPrompts.isQuiet(Fx.mon(TrackPrompts.quietFrom), plan: plan, calendar: Fx.cal, studyBlocks: false))
+        XCTAssertTrue(TrackPrompts.isQuiet(Fx.mon(TrackPrompts.quietUntil - 1), plan: plan, calendar: Fx.cal, studyBlocks: false))
+        XCTAssertFalse(TrackPrompts.isQuiet(Fx.mon(TrackPrompts.quietUntil), plan: plan, calendar: Fx.cal, studyBlocks: false))
+        plan.wakePlans = [WakePlan(day: Fx.mon(0), wake: Fx.mon(7), leaveBy: nil, firstCommitment: nil, reason: "")]
+        XCTAssertTrue(TrackPrompts.isQuiet(Fx.mon(6, 30), plan: plan, calendar: Fx.cal, studyBlocks: false), "before the planned wake")
     }
 }

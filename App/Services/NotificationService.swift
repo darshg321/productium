@@ -14,57 +14,69 @@ enum NotificationService {
     /// has a text field *and* one-tap answers).
     static func register(buttons new: [String]? = nil) {
         if let new { buttons = Array(new.prefix(3)) }
-        func a(_ id: String, _ title: String, _ symbol: String? = nil, foreground: Bool = false, destructive: Bool = false) -> UNNotificationAction {
+        func a(_ action: NotificationAction, _ title: String, _ symbol: String? = nil, foreground: Bool = false,
+               destructive: Bool = false) -> UNNotificationAction {
             var o: UNNotificationActionOptions = []
             if foreground { o.insert(.foreground) }
             if destructive { o.insert(.destructive) }
-            return UNNotificationAction(identifier: id, title: title, options: o, icon: symbol.map { UNNotificationActionIcon(systemImageName: $0) })
+            return UNNotificationAction(identifier: action.id, title: title, options: o,
+                                        icon: symbol.map { UNNotificationActionIcon(systemImageName: $0) })
         }
-        func text(_ id: String, _ title: String, _ placeholder: String) -> UNTextInputNotificationAction {
-            UNTextInputNotificationAction(identifier: id, title: title, options: [], textInputButtonTitle: "Send", textInputPlaceholder: placeholder)
+        func text(_ action: NotificationAction, _ title: String, _ placeholder: String) -> UNTextInputNotificationAction {
+            UNTextInputNotificationAction(identifier: action.id, title: title, options: [], textInputButtonTitle: "Send",
+                                          textInputPlaceholder: placeholder)
         }
         func cat(_ c: NotificationCategory, _ actions: [UNNotificationAction]) -> UNNotificationCategory {
             UNNotificationCategory(identifier: c.rawValue, actions: actions, intentIdentifiers: [], options: [])
         }
-        let start = cat(.start, [a("focus.start", "Start", "play.fill"), a("focus.snooze", "10 Min Later", "clock.arrow.circlepath"),
-                                  a("task.notToday", "Not Today", "arrow.uturn.forward", destructive: true)])
-        let lead = cat(.lead, [a("focus.start", "Start Now", "play.fill")])
-        let checkIn = cat(.checkIn, [text("reply", "Reply", "e.g. good day, bio quiz thursday"), a("mood5", "😊 Good"), a("mood3", "😐 Okay"),
-                                     a("mood1", "😔 Rough")])
-        let scroll = cat(.scroll, [a("scroll.yes", "Yes"), a("scroll.stop", "No, I Stopped"), a("scroll.gap", "Something Better", foreground: true)])
-        let deadline = cat(.deadline, [a("item.focus", "Start It Now", "play.fill"), a("item.done", "It's Done", "checkmark")])
-        let untracked = cat(.untracked, buttons.enumerated().map { a("track.\($0.offset)", $0.element) }
-                            + [text("track.reply", "Something Else", "e.g. gym with Sam, homework")])
-        let sleep = cat(.sleepConfirm, [a("sleep.yes", "Yes"), text("sleep.reply", "Change", "e.g. 11:40 to 7:10")])
-        let question = cat(.question, [a("q.yes", "Yes"), text("q.reply", "Something Else", "What happened?")])
+        let start = cat(.start, [a(.focusStart, "Start", "play.fill"), a(.focusSnooze, "10 Min Later", "clock.arrow.circlepath"),
+                                  a(.notToday, "Not Today", "arrow.uturn.forward", destructive: true)])
+        let lead = cat(.lead, [a(.focusStart, "Start Now", "play.fill")])
+        let checkIn = cat(.checkIn, [text(.reply, "Reply", "e.g. good day, bio quiz thursday"), a(.mood(5), "😊 Good"),
+                                     a(.mood(3), "😐 Okay"), a(.mood(1), "😔 Rough")])
+        let scroll = cat(.scroll, [a(.scrollYes, "Yes"), a(.scrollStop, "No, I Stopped"), a(.scrollGap, "Something Better", foreground: true)])
+        let deadline = cat(.deadline, [a(.itemFocus, "Start It Now", "play.fill"), a(.itemDone, "It's Done", "checkmark")])
+        let untracked = cat(.untracked, buttons.enumerated().map { a(.track($0.offset), $0.element) }
+                            + [text(.trackReply, "Something Else", "e.g. gym with Sam, homework")])
+        let sleep = cat(.sleepConfirm, [a(.sleepYes, "Yes"), text(.sleepReply, "Change", "e.g. 11:40 to 7:10")])
+        let question = cat(.question, [a(.questionYes, "Yes"), text(.questionReply, "Something Else", "What happened?")])
         let planQ = UNNotificationCategory(identifier: planQuestionCategory, actions: [
-            a("q.sick", "Sick"), a("q.noSchool", "No School Today"), a("q.skipped", "Skipped"),
-            text("q.reply", "Something Else", "What happened?"),
+            a(.questionSick, "Sick"), a(.questionNoSchool, "No School Today"), a(.questionSkipped, "Skipped"),
+            text(.questionReply, "Something Else", "What happened?"),
         ], intentIdentifiers: [], options: [])
-        let running = cat(.running, [a("run.stop", "Done", "stop.fill"), a("run.pause", "Pause", "pause.fill"),
-                                     text("run.switch", "Switch", "What are you doing now?")])
-        let end = cat(.sessionEnd, [a("run.pause", "Pause", "pause.fill"),
-                                    a("end.tomorrow", "Finish Tomorrow", "arrow.uturn.forward"), a("item.done", "It's Done", "checkmark")])
-        let rate = cat(.focusRating, [a("rate.1", "Unfocused"), a("rate.2", "Focused")])
+        let end = cat(.sessionEnd, [a(.runPause, "Pause", "pause.fill"),
+                                    a(.endTomorrow, "Finish Tomorrow", "arrow.uturn.forward"), a(.itemDone, "It's Done", "checkmark")])
         UNUserNotificationCenter.current().setNotificationCategories([start, lead, checkIn, scroll, deadline, untracked, sleep,
-                                                                      question, planQ, running, end, rate])
+                                                                      question, planQ, end])
     }
 
     static func requestAuthorization() async -> Bool {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
     }
 
-    /// Replaces everything Productium scheduled (plan nudges, tracking prompts, the running notification).
-    static func schedule(_ nudges: [PlannedNudge], quietWhileWorking: Bool = false) {
-        let center = UNUserNotificationCenter.current()
-        center.getPendingNotificationRequests { pending in
-            let ours = pending.map(\.identifier).filter {
-                $0.hasPrefix("plan.") || $0.hasPrefix("track.") || $0.hasPrefix("running.")
-                    || (quietWhileWorking && ($0.hasPrefix("snooze.") || $0.hasPrefix("q.")))
-            }
+    /// The last replace still running: replaces go one at a time, so an older one can't leave a stale nudge behind.
+    @MainActor private static var replacing: Task<Void, Never>?
+
+    @MainActor private static func replace(_ remove: @escaping (String) -> Bool, with nudges: [PlannedNudge]) {
+        let previous = replacing
+        replacing = Task {
+            await previous?.value
+            let center = UNUserNotificationCenter.current()
+            let ours = await center.pendingNotificationRequests().map(\.identifier).filter(remove)
             center.removePendingNotificationRequests(withIdentifiers: ours)
-            for n in nudges { add(center, n.id, content(n), at: n.at, sound: n.kind != .running) }
+            for n in nudges { add(center, n.id, content(n), at: n.at, silent: n.silent) }
         }
+    }
+
+    /// Replaces everything Productium scheduled (plan nudges, tracking prompts, intentions).
+    @MainActor static func schedule(_ nudges: [PlannedNudge], quietWhileWorking: Bool = false) {
+        replace({ id in NudgeID.ownedPrefixes.contains { id.hasPrefix($0) } || (quietWhileWorking && id.hasPrefix("snooze.")) },
+                with: nudges)
+    }
+
+    /// Notifications turned off in Settings: nothing of ours stays scheduled.
+    @MainActor static func clearScheduled() {
+        replace({ id in (NudgeID.ownedPrefixes + ["snooze.", "scroll.", "house."]).contains { id.hasPrefix($0) } }, with: [])
     }
 
     static func content(_ n: PlannedNudge) -> UNMutableNotificationContent {
@@ -79,10 +91,9 @@ enum NotificationService {
         if !n.actions.isEmpty { info["actions"] = n.actions }
         c.userInfo = info
         if let cat = n.kind.category { c.categoryIdentifier = cat.rawValue }
-        if n.kind == .question, (n.id.hasPrefix("q.plan") || n.id.hasPrefix("track.qplan.")) { c.categoryIdentifier = planQuestionCategory }
+        if n.kind == .question, n.id.hasPrefix("track.qplan.") { c.categoryIdentifier = planQuestionCategory }
         if let b = n.blockId { c.threadIdentifier = b.uuidString }
-        if n.kind == .running { c.threadIdentifier = "running" }
-        c.interruptionLevel = n.kind == .running ? .passive : .active
+        c.interruptionLevel = n.silent ? .passive : .active
         c.relevanceScore = n.urgent ? 0.9 : 0.4
         return c
     }
@@ -97,7 +108,7 @@ enum NotificationService {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "receipt.\(UUID().uuidString)", content: c, trigger: nil))
     }
 
-    /// Drops delivered tracking prompts and running notices (after an answer, a start or a stop).
+    /// Drops delivered tracking prompts (after an answer, a start or a stop).
     static func clearDelivered(prefixes: [String]) {
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { delivered in
@@ -153,25 +164,32 @@ enum NotificationService {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: (0..<4).map { "scroll.\($0)" })
     }
 
+    /// The weekly Screen Time screenshot reminder is retired; one an older build scheduled is removed.
     static func scheduleHousekeeping() {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: ["house.screenshot", "house.expiry"])
-        do {
-            let c = UNMutableNotificationContent()
-            c.title = "Screen Time screenshot"
-            c.body = "Settings → Screen Time → See All Activity → Week. Screenshot it and drop it in the box."
-            c.userInfo = ["deeplink": "productium://today"]
-            center.add(UNNotificationRequest(identifier: "house.screenshot", content: c,
-                                             trigger: UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: 19, weekday: 1), repeats: true)))
-        }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["house.screenshot"])
     }
 
     private static func add(_ center: UNUserNotificationCenter, _ id: String, _ content: UNMutableNotificationContent, at date: Date,
-                            sound: Bool = true) {
-        if sound { content.sound = .default }
-        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+                            silent: Bool = false) {
+        content.sound = silent ? nil : .default
+        let cal = Calendar.current
+        var comps = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        // The zone the plan was made in: after a zone change it still fires at the same moment (then it's replanned).
+        comps.timeZone = cal.timeZone
         center.add(UNNotificationRequest(identifier: id, content: content,
                                          trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
+    }
+
+    /// v2.0 §5.10: a group member's nudge: their name and the line they wrote.
+    static func groupNudge(from name: String, text: String, group: String, id: String) {
+        let c = UNMutableNotificationContent()
+        c.title = name
+        c.subtitle = group
+        c.body = text
+        c.sound = .default
+        c.threadIdentifier = "group"
+        c.userInfo = ["deeplink": "productium://group"]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
     }
 
     static func notify(_ title: String, _ body: String, deeplink: String? = nil, blockId: UUID? = nil) {

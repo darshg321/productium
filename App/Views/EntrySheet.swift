@@ -1,7 +1,7 @@
 import SwiftUI
 import ProductiumCore
 
-// v1.2 C4 / O11: one sheet for any stretch of time, wherever it was tapped (Today's ring, the schedule, Review, a
+// One sheet for any stretch of time, wherever it was tapped (Today's ring, the schedule, Review, a
 // drill-down). Editing one day of a series makes that day its own entry; a new category is a correction that teaches
 // the rules, with "also move similar".
 
@@ -12,15 +12,19 @@ struct EntrySheet: View {
     @State private var title = ""
     @State private var start = Date()
     @State private var end = Date()
-    @State private var category: CategoryID = CategoryTree.other
+    @State private var category: CategoryID = CategoryTree.free
     @State private var topics = ""
     @State private var note = ""
     @State private var askSimilar = false
 
     var body: some View {
         let tree = model.state.categories
+        let how = model.sessionHow(day)
         NavigationStack {
             Form {
+                if let how {
+                    Section("How to Do This Session") { Text(how).font(.subheadline) }
+                }
                 Section {
                     TextField("Title", text: $title)
                     DatePicker("Start", selection: $start)
@@ -65,7 +69,7 @@ struct EntrySheet: View {
                 end = day.end
                 category = day.category
                 topics = day.entry.topics.joined(separator: ", ")
-                note = day.entry.note ?? ""
+                note = planNote ? "" : day.entry.note ?? ""
             }
             .alert("Also move similar ones?", isPresented: $askSimilar) {
                 Button("Move \(model.similarCount(title, besides: day.entry.id, category: category))") {
@@ -79,13 +83,16 @@ struct EntrySheet: View {
         }
     }
 
+    /// A planned session's note is the planner's instruction (shown above), so the Note field starts empty.
+    private var planNote: Bool { day.source == .plan && day.taskId != nil }
+
     private var status: String {
         var parts: [String] = [day.source.label]
         if day.running { parts.append("running") }
         else if day.isPlannedSession { parts.append("planned, not started") }
         else if day.assumed { parts.append("assumed") }
         else if day.mark == .confirmed { parts.append("confirmed") }
-        if day.entry.repeats != nil { parts.append("repeats: \(day.entry.repeats!.days.text(.current)); changes apply to this day only") }
+        if day.entry.repeats != nil { parts.append("repeats: \(day.entry.repeats!.days.text(model.cal)); changes apply to this day only") }
         return parts.joined(separator: " · ")
     }
 
@@ -93,7 +100,7 @@ struct EntrySheet: View {
         let t = topics.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
         let moved = category != day.category
         model.save(day, title: title, start: start, end: day.running ? nil : end, category: category, topics: t,
-                   note: note.isEmpty ? nil : note)
+                   note: note.isEmpty ? (planNote ? day.entry.note : nil) : note)
         if moved, model.similarCount(title, besides: day.entry.id, category: category) > 0 { askSimilar = true } else { dismiss() }
     }
 }
@@ -120,7 +127,7 @@ struct CategoryPicker: View {
     var body: some View {
         let tree = model.state.categories
         Picker("Category", selection: $selection) {
-            ForEach(ordered(tree), id: \.id) { n in
+            ForEach(tree.ordered(), id: \.id) { n in
                 Text(String(repeating: "   ", count: tree.depth(n.id) - 1) + n.name).tag(n.id)
             }
         }
@@ -138,12 +145,4 @@ struct CategoryPicker: View {
             }
     }
 
-    private func ordered(_ tree: CategoryTree) -> [CategoryNode] {
-        var out: [CategoryNode] = []
-        func walk(_ p: CategoryID?) {
-            for n in tree.children(p).sorted(by: { $0.name < $1.name }) { out.append(n); walk(n.id) }
-        }
-        walk(nil)
-        return out
-    }
 }

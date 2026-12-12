@@ -4,42 +4,6 @@ import XCTest
 final class LeaderboardTests: XCTestCase {
     let cal = Fx.cal
 
-    func day(_ back: Int, score: Int, work: Int = 60, scroll: Int = 30, tracked: Int = 80) -> BoardDay {
-        BoardDay(d: DayKeys.key(Fx.mon(0, plusDays: -back), cal), score: score, tracked: tracked, work: work, met: 1, missed: 0, scroll: scroll)
-    }
-
-    var board: Board {
-        Board(members: [
-            BoardMember(id: "me", name: "Me", usual: 60, days: [day(0, score: 70), day(1, score: 70)]),
-            BoardMember(id: "ana", name: "Ana", usual: 85, days: [day(0, score: 80, work: 200, scroll: 10), day(1, score: 80, work: 100, scroll: 10)]),
-            BoardMember(id: "ben", name: "Ben", usual: nil, days: [day(0, score: 70, scroll: 90), day(9, score: 100)]),
-            BoardMember(id: "cy", name: "Cy", usual: 50, days: [day(20, score: 99)]),
-        ])
-    }
-
-    func testRanksByMetricOverTheWindow() {
-        let score = Leaderboard.rows(board, metric: .score, you: "me", today: Fx.mon(12), calendar: cal)
-        XCTAssertEqual(score.map(\.name), ["Ana", "Ben", "Me", "Cy"])
-        XCTAssertEqual(score.map(\.rank), [1, 2, 2, 0], "ties share a rank; no data in the window is unranked")
-        XCTAssertEqual(score[1].days, 1, "Ben's day 9 days ago is outside the week")
-        XCTAssertTrue(score[2].isYou)
-        let vs = Leaderboard.rows(board, metric: .vsUsual, you: "me", today: Fx.mon(12), calendar: cal)
-        XCTAssertEqual(vs.first?.name, "Me", "beating your own usual beats a higher score below theirs")
-        XCTAssertEqual(vs.first?.label, "+10")
-        XCTAssertEqual(vs.first { $0.name == "Ana" }?.label, "−5")
-        XCTAssertEqual(Leaderboard.rows(board, metric: .work, you: nil, today: Fx.mon(12), calendar: cal).first?.label, "5h")
-        XCTAssertEqual(Leaderboard.rows(board, metric: .scrolling, you: nil, today: Fx.mon(12), calendar: cal).map(\.name).prefix(3),
-                       ["Ana", "Me", "Ben"])
-    }
-
-    func testYourRowIsWhatYouLastSent() {
-        let p = BoardPost(name: "Me 2", usual: 61, days: [day(0, score: 90)])
-        let b = Leaderboard.withYou(board, you: "me", post: p)
-        XCTAssertEqual(b.members.count, 4)
-        XCTAssertEqual(b.members.first { $0.id == "me" }?.name, "Me 2")
-        XCTAssertEqual(Leaderboard.withYou(Board(members: []), you: "me", post: p).members.map(\.id), ["me"], "shown before the list catches up")
-    }
-
     func testInviteRoundTripsAndRejectsJunk() {
         let g = BoardGroup(id: Leaderboard.randomId(), name: "Study crew", server: "https://lb.example.workers.dev",
                            memberId: Leaderboard.randomId(), memberKey: Leaderboard.randomId(), joinedAt: Fx.mon(0))
@@ -59,14 +23,73 @@ final class LeaderboardTests: XCTestCase {
         XCTAssertEqual(ProductiumServer.current("https://other.example"), "https://other.example")
     }
 
-    func testPostSendsRecentDaysAndAUsualOnlyWithHistory() {
-        let s = DayScore(wakingMinutes: 900, untrackedMinutes: 90, workMinutes: 60, askedMinutes: 60, deadlinesDue: 1, deadlinesMet: 1, scrollingMinutes: 30)
-        let p = Leaderboard.post(name: "Me", today: Fx.mon(12), calendar: cal) { d in d < Fx.mon(0, plusDays: -20) ? nil : s }
-        XCTAssertEqual(p.days.count, 7)
-        XCTAssertEqual(p.days.last?.d, DayKeys.key(Fx.mon(0), cal))
-        XCTAssertEqual(p.days.last?.tracked, 90)
-        XCTAssertEqual(p.usual, s.score, "14 days of history before the week is enough")
-        let fresh = Leaderboard.post(name: "Me", today: Fx.mon(12), calendar: cal) { d in d < Fx.mon(0, plusDays: -8) ? nil : s }
-        XCTAssertNil(fresh.usual)
+    func testYourRowIsOnlyYourName() throws {
+        let post = BoardPost(name: String(repeating: "n", count: 60))
+        XCTAssertEqual(post.name.count, 40)
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(post)) as? [String: Any]
+        XCTAssertEqual(json.map { Set($0.keys) }, ["name"], "the score board is gone")
+        let old = #"{"members":[{"id":"m1","name":"Ana","activity":{"dayStart":1,"dayEnd":2,"schedule":[],"rings":{}},"picks":[]}]}"#
+        let board = try JSONDecoder().decode(GroupActivityBoard.self, from: Data(old.utf8))
+        XCTAssertNil(board.members[0].activity, "a day stored in an earlier shape reads as nothing shared")
+    }
+
+    func testANudgeCarriesAMessageAndAMutedPersonIsQuiet() {
+        XCTAssertEqual(GroupNudges.clean("  you   said 7pm  "), "you said 7pm")
+        XCTAssertNil(GroupNudges.clean("   "))
+        XCTAssertEqual(GroupNudges.clean(String(repeating: "x", count: 500))?.count, GroupNudges.maxLength)
+        var state = LeaderboardState()
+        let nudges = [GroupNudge(from: "fish", fromName: "Fish", text: "essay time", at: 100),
+                      GroupNudge(from: "ana", fromName: "Ana", text: "gym?", at: 200)]
+        XCTAssertEqual(GroupNudges.toShow(nudges, group: "g", state: state).map(\.text), ["essay time", "gym?"])
+        state.muted = ["ana"]
+        XCTAssertEqual(GroupNudges.toShow(nudges, group: "g", state: state).map(\.fromName), ["Fish"], "a mute per person")
+        GroupNudges.markSeen(nudges, group: "g", state: &state)
+        state.muted = []
+        XCTAssertTrue(GroupNudges.toShow(nudges, group: "g", state: state).isEmpty, "each is shown once; unmuting doesn't replay")
+        XCTAssertEqual(GroupNudges.toShow(nudges + [GroupNudge(from: "ana", fromName: "Ana", text: "now?", at: 300)], group: "g", state: state).map(\.text), ["now?"])
+    }
+
+    func testAPickIsARealItemThatLeadsTheQueueAndEarnsABonus() {
+        let essay = WorkItem(title: "Essay outline", kind: .essay, due: Fx.mon(23, plusDays: 4), estimateMinutes: 90)
+        let math = WorkItem(title: "Math set", kind: .assignment, due: Fx.mon(23, plusDays: 1), estimateMinutes: 60)
+        var items = [essay, math]
+        var stored: [GroupTask] = []
+        let today = DayKeys.key(Fx.mon(12), cal)
+        let pick = GroupPick(day: today, by: "fish", byName: "Fish", title: "essay outline", done: false)
+        XCTAssertEqual(GroupPicks.adopt(pick, group: "g", items: &items, stored: &stored, now: Fx.mon(9), calendar: cal), essay.id, "the task of that exact name")
+        XCTAssertEqual(GroupPicks.adopt(pick, group: "g", items: &items, stored: &stored, now: Fx.mon(10), calendar: cal), essay.id)
+        XCTAssertEqual(stored.count, 1, "stored once, not held in memory")
+        var input = Fx.input(now: Fx.mon(15, 30), items: items)
+        XCTAssertEqual(Planner.plan(input).days?[0].queue.first?.title, "Math set", "due first, without a pick")
+        input.first = GroupPicks.first(stored, items: items, now: Fx.mon(15, 30), calendar: cal)
+        XCTAssertEqual(Planner.plan(input).days?[0].queue.first?.title, "Essay outline", "the pick leads today's queue")
+
+        let other = GroupPick(day: today, by: "fish", byName: "Fish", title: "Call grandma", done: false)
+        var more = items
+        var kept: [GroupTask] = []
+        let made = GroupPicks.adopt(other, group: "g2", items: &more, stored: &kept, now: Fx.mon(9), calendar: cal)
+        XCTAssertEqual(more.last?.id, made)
+        XCTAssertEqual(more.last?.notes, "Picked by Fish", "no task of that name: it becomes one")
+
+        XCTAssertTrue(GroupPicks.finish(&stored, items: items).isEmpty)
+        items[0].isDone = true
+        XCTAssertEqual(GroupPicks.finish(&stored, items: items).map(\.title), ["essay outline"])
+        XCTAssertTrue(GroupPicks.finish(&stored, items: items).isEmpty, "once")
+        var ledger = DayLedger()
+        XCTAssertEqual(Levels.award(.pick, on: Fx.mon(16), goalId: nil, ledger: &ledger, calendar: cal)?.line, "+10 bonus · a group pick")
+    }
+
+    func testTheSharedStreakCountsDaysBothClosed() {
+        func keys(_ back: [Int]) -> Set<DayKey> { Set(back.map { DayKeys.key(Fx.mon(12, plusDays: -$0), cal) }) }
+        XCTAssertEqual(Streaks.shared(keys([1, 2, 3, 4]), keys([1, 2, 4]), today: Fx.mon(12), calendar: cal), 2)
+        XCTAssertEqual(Streaks.shared(keys([0, 1]), keys([0, 1, 2]), today: Fx.mon(22), calendar: cal), 2)
+        var state = AppState()
+        state.ledger.closed = keys([1, 2])
+        let progress = GroupProgress.make(state: state, now: Fx.mon(12), calendar: cal)
+        XCTAssertEqual(progress.closed.count, 2)
+        XCTAssertEqual(progress.streak, 2)
+        XCTAssertEqual(progress.budgetLine, "No budget today", "a tracking-only partner")
+        XCTAssertEqual(progress.levelLine, "Level 0 · 0 m")
+        XCTAssertFalse(progress.closedToday(Fx.mon(12), calendar: cal))
     }
 }

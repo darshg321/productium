@@ -175,7 +175,7 @@ struct Recipe: Identifiable {
     /// The ones to set up first, in order.
     static var essentials: [Recipe] { ["pause", "count", "messaging", "stop"].compactMap { id in scrolling.first { $0.id == id } } }
 
-    /// v1.7.4: one "is opened" and one "is closed" automation for a kind of app (Shortcut Input never passes the
+    /// One "is opened" and one "is closed" automation for a kind of app (Shortcut Input never passes the
     /// app's name, so time is counted per kind).
     static func kindParts(_ kind: String, apps: String) -> [Part] {
         [Part(title: "When they open", steps: start("Scroll down to **App** and tap it.") + [

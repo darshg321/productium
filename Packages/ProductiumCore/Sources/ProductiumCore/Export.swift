@@ -10,8 +10,11 @@ public struct ExportBundle: Codable, Sendable {
         public var systemVersion: String?
         public var model: String?
         public var timeZone: String
+        /// The bundle id of the build that wrote it.
+        public var appId: String?
         public init(appVersion: String? = nil, appBuild: String? = nil, systemVersion: String? = nil, model: String? = nil,
-                    timeZone: String = TimeZone.current.identifier) {
+                    timeZone: String = TimeZone.current.identifier, appId: String? = nil) {
+            self.appId = appId
             self.appVersion = appVersion
             self.appBuild = appBuild
             self.systemVersion = systemVersion
@@ -82,30 +85,34 @@ public struct ExportBundle: Codable, Sendable {
     /// so an older or partly damaged backup still restores its data.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? def }
         format = try c.decode(String.self, forKey: .format)
         version = try c.decode(Int.self, forKey: .version)
         state = try c.decode(AppState.self, forKey: .state)
-        exportedAt = v(.exportedAt, Date.distantPast)
-        device = v(.device, Device(timeZone: TimeZone.current.identifier))
-        aboutMe = v(.aboutMe, "")
-        callLog = v(.callLog, AICallLog())
-        sharedDefaults = v(.sharedDefaults, [:])
-        appDefaults = v(.appDefaults, [:])
-        files = v(.files, [:])
-        pendingNotifications = v(.pendingNotifications, [])
-        deliveredNotifications = v(.deliveredNotifications, [])
-        permissions = v(.permissions, [:])
-        serverSnapshots = v(.serverSnapshots, [:])
-        diagnostics = v(.diagnostics, [:])
+        exportedAt = c.lenient(.exportedAt, Date.distantPast)
+        device = c.lenient(.device, Device(timeZone: TimeZone.current.identifier))
+        aboutMe = c.lenient(.aboutMe, "")
+        callLog = c.lenient(.callLog, AICallLog())
+        sharedDefaults = c.lenient(.sharedDefaults, [:])
+        appDefaults = c.lenient(.appDefaults, [:])
+        files = c.lenient(.files, [:])
+        pendingNotifications = c.lenient(.pendingNotifications, [])
+        deliveredNotifications = c.lenient(.deliveredNotifications, [])
+        permissions = c.lenient(.permissions, [:])
+        serverSnapshots = c.lenient(.serverSnapshots, [:])
+        diagnostics = c.lenient(.diagnostics, [:])
     }
-
-    public static let nonStateStores = ["aboutMe", "callLog", "sharedDefaults", "appDefaults", "files"]
 
     public static func encoder() -> JSONEncoder {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601
         e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return e
+    }
+
+    /// `encoder()` without the pretty printing, for the files saved often.
+    public static func compactEncoder() -> JSONEncoder {
+        let e = encoder()
+        e.outputFormatting = []
         return e
     }
 
@@ -116,12 +123,13 @@ public struct ExportBundle: Codable, Sendable {
     }
 
     public enum ReadError: Error, CustomStringConvertible {
-        case notAnExport, oldFormat(Int), unreadable(String)
+        case notAnExport, oldFormat(Int), newerFormat(Int), unreadable(String)
         public var description: String {
             switch self {
             case .notAnExport: return "That file isn't a Productium export."
             case .unreadable(let why): return "Couldn't read that backup: \(why)"
             case .oldFormat: return BeforeBaseline(schema: 0).description
+            case .newerFormat(let schema): return NewerSchema(schema: schema).description
             }
         }
     }
@@ -135,6 +143,8 @@ public struct ExportBundle: Codable, Sendable {
             return try decoder().decode(ExportBundle.self, from: data)
         } catch is BeforeBaseline {
             throw ReadError.oldFormat(head.version ?? 0)
+        } catch let e as NewerSchema {
+            throw ReadError.newerFormat(e.schema)
         } catch let DecodingError.dataCorrupted(ctx), let DecodingError.keyNotFound(_, ctx),
                   let DecodingError.typeMismatch(_, ctx), let DecodingError.valueNotFound(_, ctx) {
             let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
@@ -151,11 +161,7 @@ public struct ExportBundle: Codable, Sendable {
 }
 
 public enum Exporter {
-    static func iso(_ d: Date) -> String {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f.string(from: d)
-    }
+    static func iso(_ d: Date) -> String { d.formatted(.iso8601) }
 
     static func iso(_ d: Date?) -> String { d.map { iso($0) } ?? "" }
 
@@ -192,9 +198,9 @@ public enum Exporter {
         return csv(header, rows)
     }
 
-    public static func itemsCSV(_ items: [WorkItem]) -> String {
-        csv(["title", "kind", "subject", "due", "estimate_min", "completed_min", "importance", "difficulty", "done", "done_at", "source"],
-            items.map { [$0.title, $0.kind.rawValue, $0.subject ?? "", iso($0.due), "\($0.estimateMinutes)", "\($0.completedMinutes)",
+    public static func itemsCSV(_ items: [WorkItem], entries: [Entry], now: Date) -> String {
+        csv(["title", "kind", "subject", "due", "estimate_min", "logged_min", "importance", "difficulty", "done", "done_at", "source"],
+            items.map { [$0.title, $0.kind.rawValue, $0.subject ?? "", iso($0.due), "\($0.estimateMinutes)", "\(TaskProgress.logged($0.id, entries: entries, now: now))",
                          "\($0.importance)", "\($0.difficulty)", $0.isDone ? "1" : "0", iso($0.doneAt), $0.source.rawValue] })
     }
 

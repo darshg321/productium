@@ -3,9 +3,9 @@ import Foundation
 public enum SleepPolicy {
     public static let maxBorrowPerNight = 60
     public static let maxNightsPerWeek = 2
-    public static let maxHoursAheadOfDeadline: TimeInterval = 72 * 3600
+    public static let maxAheadOfDeadline: TimeInterval = 72 * 3600
     public static let shortNightThreshold = 90
-    /// v1.8: no choice or setting plans a night shorter than 5.5 hours.
+    /// The planner never plans a night shorter than this, whatever is chosen (`Preferences.sleepFloorMinutes` only warns).
     public static let hardFloorMinutes = 330
 
     public struct NightContext: Sendable {
@@ -30,7 +30,7 @@ public enum SleepPolicy {
     /// v1.8: only what you chose for this task in a doesn't-fit decision; never automatic.
     public static func allowance(item: WorkItem, now: Date, night: NightContext, prefs: Preferences) -> Int {
         guard let chosen = item.sleepCutMinutes, chosen > 0 else { return 0 }
-        guard item.due.timeIntervalSince(now) <= maxHoursAheadOfDeadline else { return 0 }
+        guard item.due.timeIntervalSince(now) <= maxAheadOfDeadline else { return 0 }
         guard night.workEnd < item.due else { return 0 }
         guard !night.memoryDueNextDay else { return 0 }
         if night.dayIndex == 0 && night.lastNightDebtMinutes >= shortNightThreshold { return 0 }

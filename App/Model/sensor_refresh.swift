@@ -12,14 +12,13 @@ extension AppModel {
         let paths = tree.nodes.filter { !tree.isUnder($0.id, CategoryTree.school) }.map { tree.pathText($0.id) }
         guard let path = await OnDeviceModel.categorise(e.title, paths: paths),
               let node = tree.nodes.first(where: { tree.pathText($0.id) == path }),
-              let i = state.entries.firstIndex(where: { $0.id == id }), state.entries[i].category == CategoryTree.other else { return }
+              let i = state.entries.firstIndex(where: { $0.id == id }), state.entries[i].category == CategoryTree.unlabelled else { return }
         state.entries[i].category = node.id
         state.categoryRules.learn(e.title, node.id, byYou: false, at: Date())
         if let b = state.quickStarts.buttons.first(where: { $0.key == CategoryRules.key(e.title) }) {
             state.quickStarts.recategorise(b.id, to: node.id)
         }
-        log(.ai, "on_device_filed", ["title": e.title, "path": path])
-        save()
+        commit(.save, log: LogLine(.ai, "on_device_filed", ["title": e.title, "path": path]))
     }
 
     // MARK: Apps (the "Opened an App" / "Closed an App" automations)
@@ -92,7 +91,7 @@ extension AppModel {
         for app in ticked { state.scrollingApps[app] = true }
         state.screen = state.screen.map { $0.recomputed(state.scrollingApps) }
         state.screenAverages = state.screenAverages.map { $0.recomputed(state.scrollingApps) }
-        save()
+        commit(.save)
     }
 
     // MARK: The daily pipeline (called from refresh)
@@ -103,7 +102,7 @@ extension AppModel {
         let scrolled = rebuildAppEntries(save: false)
         let placed = EntryBuilder.places(&state.entries, visits: state.trace.visits, book: state.placeBook,
                                          since: now.addingTimeInterval(-3 * 86400), now: now, points: state.trace.points,
-                                         home: state.places.first { $0.id == "home" }, tree: state.categories, calendar: cal)
+                                         home: state.savedHome, tree: state.categories, calendar: cal)
         Task { await fillAddresses() }
         let named = state.placeBook.nameFromEntries(state.entries, tree: state.categories)
         mergeSameNamedPlaces()
@@ -112,5 +111,173 @@ extension AppModel {
             ["scroll": "\(scrolled.count)", "placed": "\(placed)", "named": "\(named.count)", "expired": "\(expired.count)"])
         await runInferences(forceSensors: forceSensors)
         await ReminderService.shared.sync(self)
+    }
+
+    /// A saved region's enter / exit is a visit's arrival / departure (Part E: places are visits, not check-ins).
+    func handleGeofence(_ place: String, entered: Bool) {
+        log(.sensor, "geofence", ["place": place, "entered": "\(entered)"])
+        guard let p = state.places.first(where: { $0.id == place }) else { return }
+        if entered {
+            noteVisit(PlaceVisit(latitude: p.latitude, longitude: p.longitude, arrival: Date()))
+        } else if let v = state.trace.visits.last(where: { $0.departure == nil
+            && PlaceTime.distance($0.latitude, $0.longitude, p.latitude, p.longitude) < max(150, p.radius) }) {
+            var closed = v
+            closed.departure = Date()
+            noteVisit(closed)
+        }
+        if place == "home" || place == "school" {
+            let now = Date()
+            if entered {
+                recordSchoolArrival(place, at: now)
+            } else {
+                LocalStore.defaults.set(now.timeIntervalSince1970, forKey: LocalStore.Key.commuteDeparture(place))
+            }
+        }
+        Task { await runInferences(); replan() }
+    }
+
+    func syncHealth() async {
+        // Health data is locked while the phone is; a read then fails and is retried at the next unlock.
+        guard state.integrations.health, UIApplication.shared.isProtectedDataAvailable else { return }
+        state.integrations.healthNeedsRequest = await HealthService.shared.requestNeeded()
+        let (days, report) = await HealthService.shared.days(back: 21, calendar: cal)
+        let now = Date()
+        log(.health, "read", level: report.error == nil ? .info : .warn,
+            ["days": "\(days.count)", "needsRequest": "\(state.integrations.healthNeedsRequest)",
+             "sleepSamples": "\(report.sleepSamples)", "nights": "\(days.filter { $0.sleepMinutes != nil }.count)",
+             "source": report.sleepSource ?? "none", "error": report.error ?? ""].filter { !$0.value.isEmpty })
+        if let e = report.error {
+            state.healthReads.lastError = e
+            state.healthReads.lastErrorAt = now
+        } else {
+            state.healthReads.lastSuccess = now
+            state.healthReads.lastSleepSamples = report.sleepSamples
+            if let src = report.sleepSource { state.healthReads.lastSleepSource = src }
+        }
+        guard !days.isEmpty else { return }
+        // A6: field by field, never clearing what an earlier read found.
+        state.health = state.health.merging(fresh: days, calendar: cal)
+        // Moods logged elsewhere (Apple Watch, the Health app) come in once, unless one is already there within 10 minutes.
+        for (at, mood) in await HealthService.shared.stateOfMind(back: 14)
+        where !state.moods.contains(where: { abs($0.at.timeIntervalSince(at)) < 600 }) {
+            state.moods.append(MoodEntry(at: at, mood: mood, note: "From Health"))
+        }
+        state.moods.sort { $0.at < $1.at }
+        let mids = HealthService.freeDayMidpoints(Array(state.health.suffix(28)), prefs: state.prefs, cal: cal)
+        if let c = LearnedModel.chronotype(fromFreeDaySleepMidpointsHours: mids) { state.learned.inferredChronotype = c }
+    }
+
+    func syncMotion() async {
+        guard state.integrations.motion else { return }
+        let now = Date()
+        let from = now.addingTimeInterval(-7 * 86400)
+        let samples = await MotionService.shared.samples(from: from, to: now)
+        log(.sensor, "motion_read", ["samples": "\(samples.count)"])
+        guard !samples.isEmpty else { return }
+        let fresh = MotionTimeline.spans(samples, until: now, previous: state.motion)
+        state.motion = MotionTimeline.merge(state.motion, with: fresh, from: samples.map(\.at).min() ?? from)
+        recordSchoolWalks(now: now)
+    }
+
+    func isSchoolDay(_ d: Date) -> Bool {
+        Days.isSchoolDay(d, entries: state.entries, tree: state.categories, prefs: state.prefs, book: state.dayRules, calendar: cal)
+    }
+
+    /// Moments the phone was in use: app opens, scrolling, and check-ins typed or tapped.
+    var phoneUse: [Date] {
+        state.appOpens + Friction.log.sessions.flatMap { [$0.openedAt] + ($0.endedAt.map { [$0] } ?? []) }
+            + state.entries.filter { $0.source == .you && $0.repeats == nil && $0.createdAt > Date().addingTimeInterval(-21 * 86400) }.map(\.createdAt)
+    }
+
+    /// v1.6 A5: when tracked time ended (you were up then), for the estimated night.
+    var trackedEnds: [Date] {
+        state.entries.filter { $0.source == .you && $0.repeats == nil && !Sessions.isUnworkedPlan($0)
+            && $0.start > Date().addingTimeInterval(-21 * 86400) && !$0.marks.values.contains(.skipped) }.map { $0.end ?? Date() }
+    }
+
+    var healthStatus: HealthStatus {
+        HealthStatus.resolve(wantsHealth: state.integrations.health, requestNeeded: state.integrations.healthNeedsRequest,
+                             days: state.health)
+    }
+
+    func estimateSleep() {
+        let today = cal.startOfDay(for: Date())
+        let days = (0..<14).compactMap { cal.date(byAdding: .day, value: -$0, to: today) }
+        let pickups = SleepMarkers.firstPickups(state.screen, calendar: cal)
+        let plugs = (LocalStore.defaults.array(forKey: LocalStore.Key.chargingTimes) as? [Double] ?? []).map { Date(timeIntervalSince1970: $0) }
+        let charging = SleepMarkers.charging(plugs, days: days, calendar: cal)
+        state.health = SleepEstimator.fill(state.health, days: days, markers: recentCheckIns(), motion: state.motion,
+                                           phoneUse: phoneUse, sleepNeedMinutes: state.prefs.sleepNeedMinutes, calendar: cal,
+                                           firstPickups: pickups, charging: charging, awake: trackedEnds,
+                                           yours: SleepEstimator.yours(state.entries, calendar: cal, now: Date()))
+        // A5 / B2: nights (measured or estimated) and naps are Sleep entries in the log.
+        let written = EntryBuilder.sleep(state.health, entries: &state.entries, now: Date(), calendar: cal)
+        if !written.isEmpty { log(.health, "sleep_entries", level: .debug, ["count": "\(written.count)"]) }
+    }
+
+    func syncCalendar() {
+        guard state.integrations.calendarImport, CalendarService.shared.authorized else { return }
+        let events = CalendarService.shared.events(days: 14)
+        let start = cal.startOfDay(for: Date())
+        let classify = CalendarEntries.classifier(rules: state.categoryRules, tree: state.categories, entries: state.entries,
+                                                  items: state.items, scrollingApps: state.scrollingApps)
+        CalendarEntries.merge(events, into: &state.entries,
+                              window: DateInterval(start: start, end: start.addingTimeInterval(14 * 86400)),
+                              book: state.dayRules, now: Date(), calendar: cal, classify: classify)
+        log(.sensor, "calendar_read", ["events": "\(events.count)"])
+        // v1.6 B1: a test in Calendar is the due date of one study task (yours, if you already made it).
+        let fresh = CalendarDeadlines.merge(CalendarService.shared.deadlineCandidates(days: 30), into: &state.items,
+                                            dismissed: state.dismissed)
+        for var cand in fresh {
+            let filed = classify(cand.title)
+            if filed != CategoryTree.unlabelled { cand.category = state.categories.studyNode(for: filed) }
+            if cand.kind.isMemoryBased && !cand.title.lowercased().hasPrefix("study") { cand.title = "Study for \(cand.title)" }
+            if let j = TaskMatch.twin(of: cand, in: state.items, calendar: cal) {
+                state.items[j].externalId = cand.externalId
+                if state.items[j].category == nil { state.items[j].category = cand.category }
+            } else {
+                insertNew(cand)
+            }
+        }
+    }
+
+    func syncScreen() {
+        let screen = state.screen, now = Date(), cal = self.cal
+        ScrollingApps.register(Friction.log.sessions.map { ($0.app, nil) }, into: &state.scrollingApps)
+        let measured = Friction.update { log in
+            log.resolve(now: now)
+            log.calibrate(with: screen, calendar: cal)
+            return log.screenDays(before: now, calendar: cal)
+        }
+        if !measured.isEmpty {
+            state.screen = state.screen.merging(measured: measured, calendar: cal).map { $0.recomputed(state.scrollingApps) }
+        }
+        Friction.update { $0.prune(now: now) }
+    }
+
+    func setScrolling(_ app: String, _ on: Bool) {
+        state.scrollingApps[app] = on
+        state.screen = state.screen.map { $0.recomputed(state.scrollingApps) }
+        state.screenAverages = state.screenAverages.map { $0.recomputed(state.scrollingApps) }
+        rebuildAppEntries(save: false)
+        commit(.replan)
+    }
+
+    /// F4: with Location only While Using there are no visits, so a fix each time the app comes to the front (at most
+    /// every 10 min) goes in the trace; a finished stay of 20 min or more becomes a visit, and places follow.
+    func foregroundFix() {
+        guard state.integrations.location, LocationService.shared.status == .authorizedWhenInUse,
+              Date().timeIntervalSince(state.trace.points.last?.at ?? .distantPast) > 10 * 60 else { return }
+        Task {
+            guard let loc = await LocationService.shared.currentLocation() else { return }
+            state.trace.add(TracePoint(at: Date(), latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude,
+                                       accuracy: loc.horizontalAccuracy))
+            let last = state.trace.points.last?.at
+            for v in state.trace.stays(since: Date().addingTimeInterval(-12 * 3600)) where v.departure != last
+                && !state.trace.visits.contains(where: { abs($0.arrival.timeIntervalSince(v.arrival)) < 60 }) {
+                noteVisit(v)
+            }
+            commit(.save)
+        }
     }
 }

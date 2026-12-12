@@ -11,30 +11,28 @@ enum RunningActivity {
     static var showing: Bool { enabled && !Activity<NowAttributes>.activities.isEmpty }
 
     private static var visibilityRetry: Task<Void, Never>?
-    static let startedKey = "now.activityStartedAt"
     /// iOS ends an activity after 8 hours; one older than this is replaced while the app is open.
     static let renewAfter: TimeInterval = 7 * 3600
 
     /// When the showing activity will be gone (8 hours after it started) unless the app is opened before then.
     static var showingUntil: Date? {
-        showing ? Date(timeIntervalSince1970: LocalStore.defaults.double(forKey: startedKey) + 8 * 3600) : nil
+        showing ? Date(timeIntervalSince1970: LocalStore.defaults.double(forKey: LocalStore.Key.activityStartedAt) + 8 * 3600) : nil
     }
 
     /// One activity for whatever's now: updated in place, started when there's none, ended when there's nothing to show.
-    static func sync(_ now: NowState?, rings: DayRings?, busy: String? = nil, streak: Int? = nil, foreground: Bool, retryVisibility: Bool) {
+    static func sync(_ now: NowState?, rings: DayRings?, busy: String? = nil, foreground: Bool, retryVisibility: Bool) {
         var current = Activity<NowAttributes>.activities
         guard enabled, let now else {
             for a in current { Task { await a.end(nil, dismissalPolicy: .immediate) } }
             return
         }
-        let state = NowAttributes.ContentState(card: card(now.card), then: now.then.map(card), rings: rings.map(mirror), busy: busy,
-                                                    streak: streak.flatMap { $0 > 0 ? $0 : nil })
+        let state = NowAttributes.ContentState(card: card(now.card), then: now.then.map(card), rings: rings.map(mirror), busy: busy)
         let content = ActivityContent(state: state, staleDate: now.until)
-        var started = LocalStore.defaults.double(forKey: startedKey)
+        var started = LocalStore.defaults.double(forKey: LocalStore.Key.activityStartedAt)
         // An activity from before this was saved (a restore, an older build) counts from now, not from 1970.
         if started == 0, !current.isEmpty {
             started = Date().timeIntervalSince1970
-            LocalStore.defaults.set(started, forKey: startedKey)
+            LocalStore.defaults.set(started, forKey: LocalStore.Key.activityStartedAt)
         }
         if foreground, !current.isEmpty, Date().timeIntervalSince1970 - started > renewAfter {
             for a in current { Task { await a.end(nil, dismissalPolicy: .immediate) } }
@@ -48,7 +46,7 @@ enum RunningActivity {
         guard foreground else { return }
         do {
             _ = try Activity.request(attributes: NowAttributes(), content: content, pushType: nil)
-            LocalStore.defaults.set(Date().timeIntervalSince1970, forKey: startedKey)
+            LocalStore.defaults.set(Date().timeIntervalSince1970, forKey: LocalStore.Key.activityStartedAt)
             AppModel.shared.log(.notification, "live_activity_started", ["kind": now.card.kind.rawValue])
         } catch {
             var retrying = false

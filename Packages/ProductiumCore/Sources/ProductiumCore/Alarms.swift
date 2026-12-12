@@ -11,12 +11,6 @@ public enum AlarmPlanner {
     /// The next wake alarms kept on the device. Three covers a weekend without the app being opened.
     public static let wakeCount = 3
 
-    /// `yyyy-MM-dd` in the app's calendar: keys name the day an alarm belongs to, not when it was planned.
-    public static func dayKey(_ d: Date, _ cal: Calendar) -> String {
-        let c = cal.dateComponents([.year, .month, .day], from: d)
-        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
-    }
-
     /// The whole wanted list: alarms Entries asked for (the wake alarm is the planned Sleep's `alert`, O4), plus
     /// bedtime / leave / missed-start (Alarms for the Important Ones). An off toggle means none of its alarms, so
     /// they get cancelled. Entries' alarms ring only once approved (Part J): `EntryAlerts.alarms` drops the rest.
@@ -35,7 +29,7 @@ public enum AlarmPlanner {
     /// The next `wakeCount` days of entry alarms (wake alarms and the ones you set), as the device should have them.
     public static func entryAlarms(_ entries: [Entry], now: Date, allowed: Bool, wake: Bool, book: DayRuleBook = DayRuleBook(),
                                    calendar cal: Calendar) -> [PlannedAlarm] {
-        let soon = DateInterval(start: now, duration: Double(wakeCount) * 86400)
+        let soon = DateInterval(start: now, end: cal.date(byAdding: .day, value: wakeCount, to: now) ?? now.addingTimeInterval(Double(wakeCount) * 86400))
         let wanted = entries.filter { wake || !($0.source == .plan && $0.category == CategoryTree.sleep) }
         return EntryAlerts.alarms(Days.expand(wanted, in: soon, now: now, book: book, calendar: cal), now: now, allowed: allowed)
     }

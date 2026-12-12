@@ -3,16 +3,26 @@
 // Edits and pasted images wait in IndexedDB until the server has them, so nothing is lost offline or on reload.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { CaptureUpdateAction, Excalidraw, MainMenu, reconcileElements } from "@excalidraw/excalidraw";
+import {
+  CaptureUpdateAction, Excalidraw, MainMenu, WelcomeScreen, convertToExcalidrawElements, getCommonBounds, getVisibleSceneBounds,
+  hashElementsVersion, reconcileElements,
+} from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import "./style.css";
-import { createStore, del, get, set, update } from "idb-keyval";
+import { createStore, del, get, keys, set, update } from "idb-keyval";
 
 window.EXCALIDRAW_ASSET_PATH = "/whiteboard/assets/";
 const native = window.__PRODUCTIUM__ || null;
 const AUTH_KEY = "productium.whiteboard.session";
 const notifyPhone = (event) => window.webkit?.messageHandlers?.whiteboard?.postMessage(event);
 const CLIENT_KEY = "productium.whiteboard.client";
+const THEME_KEY = "productium.whiteboard.theme";
+const POLL_MS = 5000;
+const POLL_MAX_MS = 120000;
+// Phones open on a locked text tool (a tap is a note) with a simpler menu; desktop and tablets are unchanged.
+const phone = window.matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 600;
+const bytesOf = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
+const shown = (refused) => Object.values(refused).filter((r) => !r.element.isDeleted).length;
 
 const randomId = (prefix) => `${prefix}-${crypto.getRandomValues(new Uint32Array(2)).join("").slice(0, 16)}`;
 const clientId = () => native?.client || localStorage.getItem(CLIENT_KEY) || (() => {
@@ -25,7 +35,8 @@ function api(token) {
   return async (path, options = {}) => {
     const r = await fetch(path, { ...options, headers: { ...(options.headers || {}), Authorization: `Bearer ${token}` } });
     if (r.status === 401) throw Object.assign(new Error("signed out"), { signedOut: true });
-    if (!r.ok && r.status !== 409) throw new Error(`${path} answered ${r.status}`);
+    // 400 / 413 (a push to split), 409 (already there) and 415 (an image the server won't keep): the caller handles.
+    if (!r.ok && ![400, 409, 413, 415].includes(r.status)) throw new Error(`${path} answered ${r.status}`);
     return r;
   };
 }
@@ -67,12 +78,18 @@ function Board({ session, onSignedOut }) {
   const [status, setStatus] = useState({ kind: "loading" });
   const [selection, setSelection] = useState([]);
   const [ops, setOps] = useState([]);
-  const [query, setQuery] = useState("");
+  const [dropped, setDropped] = useState(null);
+  const [kept, setKept] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [note, setNote] = useState(null);
+  const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) || "light");
+  const initialData = useMemo(() => ({ appState: { theme }, libraryItems: get("library", store).then((items) => items || []) }), [store]);
   const rev = useRef(0);
   const sent = useRef(new Map());      // element id → version the server has
   const uploaded = useRef(new Set());  // file ids the server has
   const pushing = useRef(null);
   const ready = useRef(false);
+  const limits = useRef({ element: 64 << 10, push: 1 << 20, elements: 200 });  // replaced by the server's on load
   const client = useMemo(clientId, []);
 
   const fail = useCallback((e) => {
@@ -107,36 +124,91 @@ function Board({ session, onSignedOut }) {
     rev.current = r.rev;
   }, [excalidraw, call, loadFiles]);
 
+  // Elements the server won't keep stay on this device ("refused") and aren't sent again until they change.
+  const refuse = useCallback(async (list, elements) => {
+    const byId = new Map(elements.map((e) => [e.id, e]));
+    const gone = list.filter((r) => byId.has(r.id));
+    if (!gone.length) return;
+    await update("refused", (current = {}) => {
+      for (const { id, reason } of gone) current[id] = { element: byId.get(id), reason };
+      return current;
+    }, store);
+    await update("pending", (current = {}) => {
+      for (const { id } of gone) {
+        if (current[id]?.version === byId.get(id).version && current[id]?.versionNonce === byId.get(id).versionNonce) delete current[id];
+      }
+      return current;
+    }, store);
+  }, [store]);
+
+  // The next push from what's queued, under the server's count and byte limits (`scale` shrinks them after a refusal).
+  const nextPush = (queued, scale) => {
+    const room = Math.max(1, Math.floor(limits.current.elements * scale));
+    const budget = limits.current.push * scale * 0.9;
+    const elements = [];
+    let bytes = 0;
+    for (const e of queued) {
+      const size = bytesOf(e) + 80;
+      if (elements.length && (elements.length >= room || bytes + size > budget)) break;
+      elements.push(e);
+      bytes += size;
+    }
+    return elements;
+  };
+
   const flush = useCallback(() => {
     if (pushing.current) return pushing.current;
     if (!ready.current) return Promise.resolve(false);
     const work = async () => {
-      const queued = (await get("pending", store)) || {};
       const files = (await get("pendingFiles", store)) || {};
-      let batch = await get("batch", store);
-      const waiting = Object.keys(queued).length + Object.keys(files).length;
-      if (waiting || batch) setStatus({ kind: "saving", waiting });
+      const waiting = Object.keys((await get("pending", store)) || {}).length + Object.keys(files).length;
+      if (waiting || (await get("batch", store))) setStatus({ kind: "saving", waiting });
       for (const [id, file] of Object.entries(files)) {
         const blob = await (await fetch(file.dataURL)).blob();
         const response = await call(`/v1/wb/files/${id}`, { method: "PUT", headers: { "content-type": file.mimeType }, body: blob });
+        if (response.status === 413 || response.status === 415) {
+          // Never accepted, so never retried: it would hold up every later edit from this device.
+          setDropped(response.status === 413 ? "An image over 12 MB wasn't saved." : `A ${file.mimeType || "file"} image wasn't saved: use PNG, JPEG, GIF or WebP.`);
+          await update("pendingFiles", (current = {}) => { delete current[id]; return current; }, store);
+          continue;
+        }
         if (!response.ok) throw new Error("A pasted image could not be synced.");
         uploaded.current.add(id);
         await update("pendingFiles", (current = {}) => { delete current[id]; return current; }, store);
       }
-      const elements = Object.values(queued);
-      if (!batch && elements.length) {
-        batch = { op: randomId("push"), elements, seen: Object.fromEntries(elements.map((e) => [e.id, sent.current.get(e.id) ?? 0])) };
-        await set("batch", batch, store);
-      }
-      if (batch) {
+      // One push at a time until the queue is empty; a push the server turns away whole is split smaller and resent.
+      let scale = 1;
+      for (let round = 0; round < 200; round++) {
+        let batch = await get("batch", store);
+        if (!batch) {
+          const queued = Object.values((await get("pending", store)) || {});
+          const tooBig = queued.filter((e) => bytesOf(e) > limits.current.element);
+          await refuse(tooBig.map((e) => ({ id: e.id, reason: "too big" })), tooBig);
+          const elements = nextPush(queued.filter((e) => !tooBig.includes(e)), scale);
+          if (!elements.length) break;
+          batch = { op: randomId("push"), elements, seen: Object.fromEntries(elements.map((e) => [e.id, sent.current.get(e.id) ?? 0])) };
+          await set("batch", batch, store);
+        }
         const response = await call("/v1/wb/scene", {
           method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(batch),
         });
+        if (response.status === 400 || response.status === 413) {
+          await del("batch", store);
+          if (batch.elements.length === 1) await refuse([{ id: batch.elements[0].id, reason: "too big" }], batch.elements);
+          scale /= 2;
+          continue;
+        }
         if (!response.ok) throw new Error("The board changes could not be synced.");
         const r = await response.json();
         if (r.rejected?.length || r.repeat || r.rev - rev.current > r.accepted.length) await pull();
         else rev.current = Math.max(rev.current, r.rev);
-        for (const e of batch.elements) sent.current.set(e.id, Math.max(sent.current.get(e.id) ?? 0, e.version));
+        const refused = r.refused || [];
+        const refusedIds = new Set(refused.map((x) => x.id));
+        for (const e of batch.elements) {
+          if (!refusedIds.has(e.id)) sent.current.set(e.id, Math.max(sent.current.get(e.id) ?? 0, e.version));
+        }
+        await refuse(refused, batch.elements);
+        if (r.accepted.length) await update("refused", (current = {}) => { for (const id of r.accepted) delete current[id]; return current; }, store);
         await update("pending", (current = {}) => {
           for (const e of batch.elements) {
             if (current[e.id]?.version === e.version && current[e.id]?.versionNonce === e.versionNonce) delete current[e.id];
@@ -145,55 +217,107 @@ function Board({ session, onSignedOut }) {
         }, store);
         await del("batch", store);
       }
+      setKept(shown((await get("refused", store)) || {}));
       const stillWaiting = Object.keys((await get("pending", store)) || {}).length + Object.keys((await get("pendingFiles", store)) || {}).length;
       setStatus(stillWaiting ? { kind: "saving", waiting: stillWaiting } : { kind: "synced" });
       return !stillWaiting;
     };
-    pushing.current = work().catch((e) => { fail(e); return false; }).finally(() => { pushing.current = null; });
+    pushing.current = work().finally(() => { pushing.current = null; });
     return pushing.current;
-  }, [call, fail, pull, store]);
+  }, [call, pull, refuse, store]);
+
+  // Polls only what's waiting; the full list when something left it (answered) or on first load. Selection keys of
+  // ops that are no longer waiting are dropped so the store doesn't grow.
+  const waitingOps = useRef(null);
+  const refreshOps = useCallback(async (full) => {
+    const pending = (await (await call("/v1/wb/ops?status=pending")).json()).ops;
+    const ids = pending.map((o) => o.id).sort().join(",");
+    if (!full && ids === waitingOps.current) return;
+    const changedSet = waitingOps.current !== null;
+    waitingOps.current = ids;
+    setOps(full || changedSet ? (await (await call("/v1/wb/ops")).json()).ops : pending);
+    const live = new Set(pending.map((o) => o.id));
+    for (const k of await keys(store)) {
+      if (String(k).startsWith("selection:") && !live.has(await get(k, store))) await del(k, store);
+    }
+  }, [call, store]);
 
   // First load: the whole scene, the files it uses, where you left the view; then what's still queued.
+  const load = useCallback(async () => {
+    const scene = await (await call("/v1/wb/scene?since=0")).json();
+    if (scene.limits) limits.current = scene.limits;
+    for (const e of scene.elements) sent.current.set(e.id, e.version);
+    const refused = (await get("refused", store)) || {};
+    const mine = new Map();
+    for (const e of [...Object.values(refused).map((r) => r.element), ...Object.values((await get("pending", store)) || {})]) {
+      if ((mine.get(e.id)?.version ?? -1) < e.version) mine.set(e.id, e);
+    }
+    const elements = reconcileElements(scene.elements, [...mine.values()], excalidraw.getAppState());
+    const view = (await (await call(`/v1/wb/view/${client}`)).json()).view;
+    excalidraw.updateScene({ elements, appState: view || {}, captureUpdate: CaptureUpdateAction.NEVER });
+    rev.current = scene.rev;
+    await loadFiles(excalidraw, elements);
+    const pendingFiles = (await get("pendingFiles", store)) || {};
+    if (Object.keys(pendingFiles).length) excalidraw.addFiles(Object.entries(pendingFiles).map(([id, f]) => ({ id, ...f })));
+    ready.current = true;
+    setLoaded(true);
+    setKept(shown(refused));
+    await flush();
+    await refreshOps(true);
+  }, [excalidraw, call, store, client, loadFiles, flush, refreshOps]);
+
+  // Syncs every POLL_MS while the page is visible (at once when it comes back); while the server can't be reached the
+  // wait doubles up to POLL_MAX_MS.
   useEffect(() => {
     if (!excalidraw) return;
-    (async () => {
+    let timer = null, running = false, stopped = false, delay = POLL_MS;
+    const tick = async () => {
+      clearTimeout(timer);
+      if (running || stopped) return;
+      running = true;
       try {
-        const scene = await (await call("/v1/wb/scene?since=0")).json();
-        for (const e of scene.elements) sent.current.set(e.id, e.version);
-        const queued = Object.values((await get("pending", store)) || {});
-        const elements = reconcileElements(scene.elements, queued, excalidraw.getAppState());
-        const view = (await (await call(`/v1/wb/view/${client}`)).json()).view;
-        excalidraw.updateScene({ elements, appState: view || {}, captureUpdate: CaptureUpdateAction.NEVER });
-        rev.current = scene.rev;
-        await loadFiles(excalidraw, elements);
-        const pendingFiles = (await get("pendingFiles", store)) || {};
-        if (Object.keys(pendingFiles).length) excalidraw.addFiles(Object.entries(pendingFiles).map(([id, f]) => ({ id, ...f })));
-        ready.current = true;
-        await flush();
-        setOps((await (await call("/v1/wb/ops")).json()).ops);
+        if (!ready.current) await load();
+        else {
+          await flush();
+          await pull();
+          await refreshOps(false);
+        }
+        delay = POLL_MS;
       } catch (e) {
         fail(e);
+        delay = Math.min(delay * 2, POLL_MAX_MS);
       }
-    })();
-  }, [excalidraw]);
+      running = false;
+      if (!stopped && document.visibilityState === "visible") timer = setTimeout(tick, delay);
+    };
+    const wake = () => {
+      if (document.visibilityState !== "visible") return clearTimeout(timer);
+      delay = POLL_MS;
+      tick();
+    };
+    tick();
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", wake);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("online", wake);
+    };
+  }, [excalidraw, load, flush, pull, refreshOps, fail]);
 
   useEffect(() => {
-    if (!excalidraw) return;
-    const tick = setInterval(async () => {
-      try {
-        await flush();
-        if (ready.current) await pull();
-        setOps((await (await call("/v1/wb/ops")).json()).ops);
-      } catch (e) { fail(e); }
-    }, 5000);
-    const online = () => flush();
-    window.addEventListener("online", online);
-    return () => { clearInterval(tick); window.removeEventListener("online", online); };
-  }, [excalidraw, flush, pull]);
+    if (loaded && phone) excalidraw.setActiveTool({ type: "text", locked: true });
+  }, [loaded, excalidraw]);
 
   const queue = useCallback(async (elements, files) => {
+    const refused = (await get("refused", store)) || {};
     await update("pending", (current = {}) => {
-      for (const e of elements) if ((sent.current.get(e.id) ?? -1) < e.version) current[e.id] = e;
+      for (const e of elements) {
+        const held = refused[e.id]?.element;
+        if (held && held.version === e.version && held.versionNonce === e.versionNonce) continue;
+        if ((sent.current.get(e.id) ?? -1) < e.version) current[e.id] = e;
+      }
       return current;
     }, store);
     await update("pendingFiles", (current = {}) => {
@@ -204,8 +328,16 @@ function Board({ session, onSignedOut }) {
     }, store);
   }, [store]);
   const changed = useRef(null);
+  const seen = useRef("");
+  useEffect(() => localStorage.setItem(THEME_KEY, theme), [theme]);
   const onChange = useCallback((elements, appState, files) => {
-    setSelection(Object.keys(appState.selectedElementIds || {}).filter((id) => appState.selectedElementIds[id]));
+    setTheme(appState.theme);
+    const selected = Object.keys(appState.selectedElementIds || {}).filter((id) => appState.selectedElementIds[id]);
+    // onChange fires on every Excalidraw render, so only real changes may set state or save.
+    setSelection((current) => (current.length === selected.length && current.every((id, i) => id === selected[i]) ? current : selected));
+    const mark = [hashElementsVersion(elements), Object.keys(files).length, appState.scrollX, appState.scrollY, appState.zoom.value].join(":");
+    if (mark === seen.current) return;
+    seen.current = mark;
     clearTimeout(changed.current);
     changed.current = setTimeout(async () => {
       if (!ready.current) return;
@@ -235,23 +367,54 @@ function Board({ session, onSignedOut }) {
     try {
       await queue(excalidraw.getSceneElementsIncludingDeleted(), excalidraw.getFiles());
       if (!(await flush()) && !(await flush())) throw new Error("Sync the selection before sending it to Tasks.");
+      // The same selection resends the same op id (a retry after a dropped connection isn't a second task), unless
+      // that op failed: then it's a new try.
       const key = `selection:${JSON.stringify(op)}`;
       let id = await get(key, store);
-      if (!id) { id = randomId("op"); await set(key, id, store); }
+      if (!id || ops.some((o) => o.id === id && o.status === "failed")) { id = randomId("op"); await set(key, id, store); }
       const response = await call("/v1/wb/ops", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...op, id }) });
       if (!response.ok) throw new Error("Select synced text or images, then try again.");
       const r = await response.json();
+      if (r.status !== "pending") await del(key, store);
       setOps((list) => [...list.filter((o) => o.id !== r.id), r]);
       if (native && r.status === "pending") notifyPhone("review");
     } catch (e) { fail(e); }
   };
 
-  const find = async (e) => {
-    e.preventDefault();
-    const { hits } = await (await call(`/v1/wb/search?q=${encodeURIComponent(query)}`)).json();
-    const target = hits.length && excalidraw.getSceneElements().find((el) => el.id === hits[0].id);
-    if (target) excalidraw.scrollToContent(target, { fitToContent: true, animate: true });
-    else setStatus((s) => ({ ...s, note: "Nothing found" }));
+  // Ends this browser's session on the server too, after saving what's queued.
+  const disconnect = async () => {
+    try {
+      await flush();
+      if (!(await (await call(`/v1/wb/sessions/${session.id}`, { method: "DELETE" })).json()).ok) throw new Error("not revoked");
+    } catch (e) {
+      if (!e.signedOut && !confirm("Couldn't reach Whiteboard to end this session. Disconnect anyway? You can revoke it on your phone under Use on Another Device.")) return;
+    }
+    onSignedOut();
+  };
+
+  // Phone: a note typed in a sheet lands in view, below whatever is already there, so notes never cover each other.
+  const addNote = () => {
+    const text = note.trim();
+    setNote(null);
+    if (!text) return;
+    const appState = excalidraw.getAppState();
+    const [left, top] = getVisibleSceneBounds(appState);
+    const gap = 16 / appState.zoom.value;
+    const [made] = convertToExcalidrawElements([{
+      type: "text", x: 0, y: 0, text, fontSize: appState.currentItemFontSize, fontFamily: appState.currentItemFontFamily,
+      strokeColor: appState.currentItemStrokeColor,
+    }]);
+    const boxes = excalidraw.getSceneElements().map((e) => getCommonBounds([e]));
+    let x = left + gap, y = top + gap;
+    for (let moved = true, i = 0; moved && i < 1000; i++) {
+      moved = false;
+      for (const [x1, y1, x2, y2] of boxes) {
+        if (x1 < x + made.width && x < x2 && y1 < y + made.height && y < y2) { y = y2 + gap; moved = true; }
+      }
+    }
+    const added = { ...made, x, y };
+    excalidraw.updateScene({ elements: [...excalidraw.getSceneElementsIncludingDeleted(), added], captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+    excalidraw.scrollToContent(added, { animate: true });
   };
 
   const label = { loading: "Loading…", synced: "Synced", saving: `Saving ${status.waiting || ""}`.trim(),
@@ -260,25 +423,50 @@ function Board({ session, onSignedOut }) {
   const recent = ops.filter((o) => o.status !== "pending").slice(-3);
 
   return (
-    <div className="board">
+    <div className={phone ? "board phone" : "board"}>
       <Excalidraw
         excalidrawAPI={setExcalidraw}
+        initialData={initialData}
         onChange={onChange}
-        viewModeEnabled={!ready.current}
+        onLibraryChange={(items) => set("library", items, store)}
+        viewModeEnabled={!loaded}
         UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: { saveFileToDisk: true } } }}
         renderTopRightUI={() => (
-          <div className={`status ${status.kind}`} role="status" aria-live="polite">{label}</div>
+          <div className={`status ${status.kind}`} role="status" aria-live="polite">
+            {label}{dropped ? ` · ${dropped}` : ""}{kept ? ` · ${kept} too big to sync (kept here)` : ""}
+          </div>
         )}
       >
         <MainMenu>
-          <MainMenu.DefaultItems.SaveAsImage />
-          <MainMenu.DefaultItems.Export />
+          {!phone && <MainMenu.DefaultItems.SaveAsImage />}
+          {!phone && <MainMenu.DefaultItems.Export />}
+          <MainMenu.DefaultItems.SearchMenu />
+          {!phone && <MainMenu.DefaultItems.Help />}
+          {!phone && <MainMenu.DefaultItems.ClearCanvas />}
+          {!native && <MainMenu.Item onSelect={disconnect}>Disconnect This Browser</MainMenu.Item>}
+          <MainMenu.Separator />
           <MainMenu.DefaultItems.ToggleTheme />
-          {!native && <MainMenu.Item onSelect={onSignedOut}>Disconnect This Browser</MainMenu.Item>}
+          {!phone && <MainMenu.DefaultItems.ChangeCanvasBackground />}
         </MainMenu>
+        <WelcomeScreen>
+          <WelcomeScreen.Hints.MenuHint />
+          <WelcomeScreen.Hints.ToolbarHint />
+          <WelcomeScreen.Hints.HelpHint />
+        </WelcomeScreen>
       </Excalidraw>
-      <div className="dock">
-        <form onSubmit={find}><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find on the board" /></form>
+      {note !== null && (
+        <form className={`note ${theme}`} onSubmit={(e) => { e.preventDefault(); addNote(); }}>
+          <textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note" autoFocus />
+          <div className="actions">
+            <button type="button" onClick={() => setNote(null)}>Cancel</button>
+            <button type="submit" disabled={!note.trim()}>Add</button>
+          </div>
+        </form>
+      )}
+      {phone && loaded && note === null && selection.length === 0 && (
+        <button className={`new-note ${theme}`} onClick={() => setNote("")} aria-label="New note">+</button>
+      )}
+      <div className={`dock ${theme}`}>
         {selection.length > 0 && (
           <div className="actions">
             <button onClick={() => approve("refine")}>Refine</button>

@@ -64,35 +64,16 @@ extension AppModel {
     func applyInference(_ i: Inference, answer: String?) {
         state.inference.done[i.id] = Date()
         let ops = answer.map { InferenceAnswers.ops(for: $0, i, calendar: cal) } ?? i.proposal
-        var rest: [BoxOp] = []
-        for (k, op) in ops.enumerated() {
-            if answer == nil, op.noun == .entry, op.verb == .add, let title = op.fields.title,
-               let s = op.fields.start.flatMap({ AIMapper.parseDate($0, timeZone: cal.timeZone) }),
-               let e = op.fields.end.flatMap({ AIMapper.parseDate($0, timeZone: cal.timeZone) }) {
-                var tree = state.categories
-                let cat = TimeQueryEngine.categoryId(op.fields.category ?? "", tree)
-                    ?? addPath(op.fields.category ?? CategoryTree.other, &tree)
-                state.categories = tree
-                guard e.timeIntervalSince(s) >= TimeLog.mistapSeconds else { continue }
-                let id = Entry.sensorId("inference|\(i.id)|\(k)")
-                guard !state.entries.contains(where: { $0.id == id }) else { continue }
-                state.entries.append(Entry(id: id, title: title, start: s, end: e, category: cat, note: i.evidence.joined(separator: "; "),
-                                           source: .sensor, createdAt: Date()))
-            } else {
-                rest.append(op)
-            }
+        var rest = ops
+        if answer == nil {
+            var tree = state.categories
+            let split = InferenceEntries.split(ops, of: i, tree: &tree, existing: state.entries, now: Date(), timeZone: cal.timeZone)
+            if tree != state.categories { state.categories = tree }
+            if !split.entries.isEmpty { state.entries += split.entries }
+            rest = split.rest
         }
         if !rest.isEmpty { applyUI(rest, what: "inference \(i.kind.rawValue)", quiet: answer == nil) }
-        log(.sensor, "inference_applied", ["kind": i.kind.rawValue, "answer": answer ?? "auto"])
-        save()
-    }
-
-    private func addPath(_ path: String, _ tree: inout CategoryTree) -> CategoryID {
-        var parent: CategoryID?
-        for n in path.components(separatedBy: "›").map({ $0.trimmingCharacters(in: .whitespaces) }) where !n.isEmpty {
-            parent = tree.find(n, under: parent)?.id ?? tree.add(n, under: parent)?.id ?? parent
-        }
-        return parent ?? CategoryTree.other
+        commit(.save, log: LogLine(.sensor, "inference_applied", ["kind": i.kind.rawValue, "answer": answer ?? "auto"]))
     }
 
     /// The question waiting now, as a notification (N7).
@@ -104,19 +85,19 @@ extension AppModel {
     }
 
     /// An answer from the card or the notification. "Something else" goes to the box as text.
-    func answerQuestion(action: String, id: String, text: String) {
+    func answerQuestion(_ action: NotificationAction, id: String, text: String) {
         guard let q = state.inference.pending.first(where: { id.hasSuffix(".\($0.id)") }) else { return }
         let reply: String
         switch action {
-        case "q.sick": reply = "Sick"
-        case "q.noSchool": reply = "No school today"
-        case "q.skipped": reply = "Skipped"
-        case "q.yes": reply = q.answers.first ?? "Yes"
-        case "q.reply" where !text.isEmpty: reply = "Something else"
+        case .questionSick: reply = "Sick"
+        case .questionNoSchool: reply = "No school today"
+        case .questionSkipped: reply = "Skipped"
+        case .questionYes: reply = q.answers.first ?? "Yes"
+        case .questionReply where !text.isEmpty: reply = "Something else"
         default: return
         }
         resolveQuestion(q, reply)
-        if action == "q.reply" && !text.isEmpty {
+        if action == .questionReply && !text.isEmpty {
             Task { await submit(text, source: .notification, context: q.questionText(now: Date(), calendar: cal)) }
         }
     }
@@ -136,7 +117,7 @@ extension AppModel {
         state.inference.pending.removeAll { $0.id == q.id }
         state.inference.done[q.id] = Date()
         state.inference.learner.answered(q.kind, yes: false)
-        replan()
+        commit(.replan)
     }
 
     /// N4: an alarm's stop button, or the Shortcuts "alarm stopped" automation.

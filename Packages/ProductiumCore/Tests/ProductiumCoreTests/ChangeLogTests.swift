@@ -6,11 +6,6 @@ final class ChangeLogTests: XCTestCase {
     let cal = Fx.cal
     let essay = WorkItem(title: "Waterloo AIF revision", kind: .application, due: Fx.mon(23, plusDays: 10))
 
-    func state() -> DumpState {
-        DumpState(items: [essay],
-                  moods: [], screen: [], prefs: Preferences())
-    }
-
     func draft(_ c: InsightChange, reason: String = "evidence") -> LoggedChange {
         LoggedChange(runId: UUID(), change: c, reason: reason, evidence: ["deferred 3×"], model: "sonnet", at: Fx.mon(9))
     }
@@ -18,7 +13,7 @@ final class ChangeLogTests: XCTestCase {
     func run(_ d: Int = 0) -> InsightRun { InsightRun(at: Fx.mon(9, plusDays: d), note: "", model: "sonnet") }
 
     func testAppliesAtOnceWithinRangesAndSteps() {
-        var s = state()
+        var s = Fx.state(items: [essay])
         var log = ChangeLog()
         let problems = log.apply(run(), [draft(.knob(key: "planner.maxBlockMinutes", to: 25)),
                                          draft(.knob(key: "planner.capacityMultiplier", to: 0.5)),
@@ -30,18 +25,14 @@ final class ChangeLogTests: XCTestCase {
         XCTAssertEqual(problems.count, 2, "\(problems)")
         XCTAssertEqual(s.policy.maxBlockMinutes, 45, "at most -10 a change")
         XCTAssertEqual(s.policy.capacityMultiplier, 0.9, "at most -0.1 a change")
-        XCTAssertEqual(s.policy.intentions.count, 1)
+        XCTAssertTrue(problems.contains("If-then reminders were removed in 2.0"), "a stored kind that 2.0 no longer makes")
         XCTAssertEqual(s.prefs.sleepNeedMinutes, 540)
         XCTAssertEqual(log.applied[0].from, "55")
         XCTAssertEqual(log.applied[0].to, "45")
-        let nudges = NudgePlanner.plan(NudgeInput(now: Fx.mon(18), calendar: cal, plan: .empty, items: [], settings: NudgeSettings(),
-                                                  policy: s.policy))
-        XCTAssertTrue(nudges.contains { $0.kind == .intention && $0.at == Fx.mon(15, 30, plusDays: 1) })
     }
 
-
     func testOncePerWeekRevertNoRetryAndPins() {
-        var s = state()
+        var s = Fx.state(items: [essay])
         var log = ChangeLog()
         log.apply(run(), [draft(.knob(key: "planner.maxBlockMinutes", to: 45))], to: &s, now: Fx.mon(9))
         let first = log.applied[0]
@@ -69,10 +60,10 @@ final class ChangeLogTests: XCTestCase {
     }
 
     func testStarterStepBeliefGroupAndAboutMeRevert() {
-        var s = state()
+        var s = Fx.state(items: [essay])
         var log = ChangeLog()
         let problems = log.apply(run(), [
-            draft(.starterStep(parent: essay.id, title: "Open the doc and fix one paragraph", minutes: 15, due: Fx.mon(17))),
+            draft(.starterStep(parent: essay.id, title: "Open the doc and fix one paragraph", minutes: 15)),
             draft(.beliefGroup(BeliefGroup(id: "slump", title: "After-school slump 3–4 pm"), evidence: ["Mon", "Tue"])),
             draft(.aboutMe(section: .patterns, text: "puts off university essays")),
         ], to: &s, now: Fx.mon(9))
@@ -89,8 +80,22 @@ final class ChangeLogTests: XCTestCase {
         XCTAssertTrue(s.aboutMe[.patterns].isEmpty)
     }
 
+    func testPinsAndWaitsApplyToAboutMeAndEachBeliefGroupApart() {
+        var s = Fx.state(items: [essay])
+        var log = ChangeLog()
+        let line = InsightChange.aboutMe(section: .patterns, text: "puts off university essays")
+        log.apply(run(), [draft(line)], to: &s, now: Fx.mon(9))
+        log.neverChange(log.applied[0].id, in: &s, now: Fx.mon(10))
+        XCTAssertEqual(log.apply(run(40), [draft(line)], to: &s, now: Fx.mon(9, plusDays: 40)), ["\(line.target) is pinned"])
+        let evidence = ["Mon", "Tue", "Thu"]
+        log.apply(run(1), [draft(.beliefGroup(BeliefGroup(id: "slump", title: "Slump"), evidence: evidence))], to: &s, now: Fx.mon(9, plusDays: 1))
+        XCTAssertTrue(log.revert(log.applied.last!.id, in: &s, now: Fx.mon(10, plusDays: 1)))
+        XCTAssertEqual(log.apply(run(9), [draft(.beliefGroup(BeliefGroup(id: "sunday", title: "Sunday catch-up"), evidence: evidence))],
+                                 to: &s, now: Fx.mon(9, plusDays: 9)), [], "undoing one group doesn't block another")
+    }
+
     func testStudentLinesAreNeverTouched() {
-        var s = state()
+        var s = Fx.state(items: [essay])
         s.aboutMe[.patterns] = [AboutMe.Line("puts off essays", byStudent: true)]
         var log = ChangeLog()
         XCTAssertEqual(log.apply(run(), [draft(.aboutMe(section: .patterns, text: "Puts off essays"))], to: &s, now: Fx.mon(9)).count, 1)
@@ -99,6 +104,3 @@ final class ChangeLogTests: XCTestCase {
     }
 }
 
-final class KnowledgeSummaryTests: XCTestCase {
-
-}

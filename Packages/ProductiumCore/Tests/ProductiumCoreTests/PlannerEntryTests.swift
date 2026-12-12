@@ -7,15 +7,11 @@ final class PlannerEntryTests: XCTestCase {
 
     var timetable: [Entry] { Fx.timetable }
 
-    func input(now: Date, items: [WorkItem], entries: [Entry], rules: [Rule] = [], horizon: Int = 7) -> PlannerInput {
-        PlannerInput(now: now, calendar: cal, items: items, routines: [], horizonDays: horizon, entries: entries, rules: rules)
-    }
-
     func overlaps(_ a: PlannedBlock, _ d: DayEntry) -> Bool { a.start < d.end && d.start < a.end }
 
     func testStudyNeverLandsOnFixedEntries() {
         let essay = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(9, plusDays: 4), estimateMinutes: 300)
-        let plan = Planner.plan(input(now: Fx.mon(7), items: [essay], entries: timetable))
+        let plan = Planner.plan(Fx.input(now: Fx.mon(7), items: [essay], entries: timetable))
         let study = plan.study(for: essay.id)
         XCTAssertFalse(study.isEmpty)
         let fixed = Days.expand(timetable, in: DateInterval(start: Fx.mon(0), end: Fx.mon(0, plusDays: 7)), now: Fx.mon(7), calendar: cal)
@@ -26,7 +22,7 @@ final class PlannerEntryTests: XCTestCase {
     func testSchoolDayComesFromEntries() {
         var tt = timetable
         tt[0].marks["2026-11-17"] = .skipped
-        let inputs = input(now: Fx.mon(5), items: [], entries: tt)
+        let inputs = Fx.input(now: Fx.mon(5), items: [], entries: tt)
         let plan = Planner.plan(inputs)
         let tue = plan.wakePlans.first { cal.isDate($0.day, inSameDayAs: Fx.mon(0, plusDays: 1)) }
         let wed = plan.wakePlans.first { cal.isDate($0.day, inSameDayAs: Fx.mon(0, plusDays: 2)) }
@@ -42,12 +38,12 @@ final class PlannerEntryTests: XCTestCase {
         let reading = WorkItem(title: "Reading", kind: .reading, due: Fx.mon(20, plusDays: 4), estimateMinutes: 150)
         let pin = Entry(title: "Reading", start: Fx.mon(18, plusDays: 1), end: Fx.mon(18, 45, plusDays: 1),
                         category: CategoryTree.studying, taskId: reading.id, source: .you, createdAt: Fx.mon(7))
-        let plan = Planner.plan(input(now: Fx.mon(7), items: [reading], entries: timetable + [pin]))
+        let plan = Planner.plan(Fx.input(now: Fx.mon(7), items: [reading], entries: timetable + [pin]))
         let study = plan.study(for: reading.id).sorted { $0.start < $1.start }
         XCTAssertTrue(study.contains { $0.start == pin.start }, "the pinned session is in the plan")
         let titles = study.map(\.title)
         XCTAssertEqual(Set(titles), ["Reading"], "v1.5 C1: no part numbers")
-        let without = Planner.plan(input(now: Fx.mon(7), items: [reading], entries: timetable))
+        let without = Planner.plan(Fx.input(now: Fx.mon(7), items: [reading], entries: timetable))
         XCTAssertEqual(Double(plan.minutes(for: reading.id)), Double(without.minutes(for: reading.id)), accuracy: 15,
                        "the pin counts toward the task, it isn't scheduled on top")
     }
@@ -57,9 +53,8 @@ final class PlannerEntryTests: XCTestCase {
         var reading = WorkItem(title: "Reading", kind: .reading, due: Fx.mon(20, plusDays: 5), estimateMinutes: 180)
         let done = Entry(title: "Reading", start: Fx.mon(8), end: Fx.mon(8, 40), category: CategoryTree.studying,
                          taskId: reading.id, source: .you, createdAt: Fx.mon(8))
-        reading.completedMinutes = 40
         reading.notBefore = cal.startOfDay(for: Fx.mon(0, plusDays: 1))
-        let plan = Planner.plan(input(now: Fx.mon(16), items: [reading], entries: timetable + [done]))
+        let plan = Planner.plan(Fx.input(now: Fx.mon(16), items: [reading], entries: timetable + [done]))
         let study = plan.study(for: reading.id).sorted { $0.start < $1.start }
         XCTAssertFalse(study.isEmpty)
         XCTAssertTrue(study.allSatisfy { $0.start >= reading.notBefore! }, "nothing today")
@@ -68,7 +63,7 @@ final class PlannerEntryTests: XCTestCase {
 
     func testFewerLongerSessions() {
         let bib = WorkItem(title: "Annotated bibliography", kind: .assignment, due: Fx.mon(9, plusDays: 2), estimateMinutes: 90)
-        let plan = Planner.plan(input(now: Fx.mon(7), items: [bib], entries: timetable))
+        let plan = Planner.plan(Fx.input(now: Fx.mon(7), items: [bib], entries: timetable))
         let study = plan.study(for: bib.id)
         XCTAssertLessThanOrEqual(study.count, 3, study.map { "\($0.start) \($0.minutes)" }.description)
         XCTAssertTrue(study.allSatisfy { $0.minutes >= 30 }, study.map(\.minutes).description)
@@ -78,7 +73,7 @@ final class PlannerEntryTests: XCTestCase {
     func testRuleLimitsShapeTheDay() {
         let essay = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(9, plusDays: 5), estimateMinutes: 400)
         let rule = Rule(text: "No study after 8, 30 minute blocks", limits: PlannerLimits(maxBlockMinutes: 30, noStudyAfter: TimeOfDay(20)))
-        let plan = Planner.plan(input(now: Fx.mon(7), items: [essay], entries: timetable, rules: [rule]))
+        let plan = Planner.plan(Fx.input(now: Fx.mon(7), items: [essay], entries: timetable, rules: [rule]))
         let study = plan.study(for: essay.id)
         XCTAssertFalse(study.isEmpty)
         for b in study {
@@ -87,18 +82,20 @@ final class PlannerEntryTests: XCTestCase {
             XCTAssertLessThanOrEqual(end.hour! * 60 + end.minute!, 20 * 60, "\(b.title) ends \(b.end)")
         }
         let mute = Rule(text: "No reminders Tuesday", days: .weekdays([3]), limits: PlannerLimits(muteAll: true))
-        let p2 = Planner.plan(input(now: Fx.mon(7), items: [], entries: timetable, rules: [mute]))
+        let p2 = Planner.plan(Fx.input(now: Fx.mon(7), items: [], entries: timetable, rules: [mute]))
         XCTAssertTrue(p2.isMuted(.start, at: Fx.mon(12, plusDays: 1), calendar: cal))
         XCTAssertFalse(p2.isMuted(.start, at: Fx.mon(12), calendar: cal))
     }
 
     func testPlanBecomesEntries() {
         let essay = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(9, plusDays: 4), estimateMinutes: 120)
-        let plan = Planner.plan(input(now: Fx.mon(7), items: [essay], entries: timetable))
+        let plan = Planner.plan(Fx.input(now: Fx.mon(7), items: [essay], entries: timetable))
         let entries = PlanEntries.from(plan, items: [essay], now: Fx.mon(7))
         XCTAssertTrue(entries.allSatisfy { $0.source == .plan })
         XCTAssertFalse(entries.contains { $0.title == "School" }, "fixed entries aren't copied")
-        XCTAssertTrue(entries.contains { $0.taskId == essay.id && $0.category == CategoryTree.studying })
+        XCTAssertFalse(entries.contains { $0.taskId != nil }, "work has no clock time: its forecast never becomes entries")
+        XCTAssertEqual(plan.days?.reduce(0) { $0 + ($1.asks[essay.id] ?? 0) }, 120, "it is in the days' budgets")
+        XCTAssertEqual(CategoryTree().taskCategory(essay), CategoryTree.projects, "an essay is a project, not Studying")
         XCTAssertTrue(entries.contains { $0.category == CategoryTree.sleep && $0.alert == .wake })
         XCTAssertFalse(entries.contains { $0.title == "Free" })
     }
@@ -114,7 +111,7 @@ final class PlannerEntryTests: XCTestCase {
         var reading = WorkItem(title: "Frankenstein", kind: .reading, due: Fx.mon(23, plusDays: 5), estimateMinutes: 225, difficulty: 1)
         reading.maxMinutesPerDay = 45
         let essay = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(23, plusDays: 5), estimateMinutes: 240, difficulty: 3)
-        let plan = Planner.plan(input(now: Fx.mon(6), items: [reading, essay], entries: [classes, spare, rest]))
+        let plan = Planner.plan(Fx.input(now: Fx.mon(6), items: [reading, essay], entries: [classes, spare, rest]))
         let inSpare = { (b: PlannedBlock) in
             Days.expand([spare], in: DateInterval(start: Fx.mon(0), end: Fx.mon(0, plusDays: 7)), now: Fx.mon(6), calendar: self.cal)
                 .contains { $0.start < b.end && b.start < $0.end }

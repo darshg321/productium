@@ -28,7 +28,6 @@ public struct InsightInput {
     public var items: [WorkItem]
     public var plan: Plan
     public var moods: [MoodEntry]
-    public var taper: ScreenTaper
     public var learned: LearnedModel
     public var dayRules: DayRuleBook
     /// `MetricsExport.summary` (G6).
@@ -37,21 +36,24 @@ public struct InsightInput {
     public var patterns: [Pattern] = []
     /// v1.2 H6: how tasks of each kind and hour ended (`TaskHistory.summary`).
     public var trackRecord: [String] = []
-    /// v1.2 I5: goals with this week's progress, first in the note. `aiGoals` may be moved ±10%.
+    /// v1.2 I5: goals with this week's progress.
     public var goals: [String] = []
-    public var aiGoals: [Goal] = []
     /// v1.2 N3: what the student answered when plan and reality disagreed ("No school today" Tue).
     public var answers: [String] = []
     /// v1.3 A4: the activity grid and what's typed with no tile (`GridTidy.summary`).
-    public var grid: [String] = []
     /// v1.5: how focused rated work was (`TimeLog.FocusStats.line`).
     public var focus: String?
+    /// The log, for the time logged on each task.
+    public var entries: [Entry] = []
+    /// v2.0 §5.7: what they wrote at Close the Day ("what got in the way?"), newest last.
+    public var reflections: [String] = []
+    public var goalList: [Goal] = []
 
     public init(now: Date, calendar: Calendar, trigger: InsightTrigger, question: String? = nil, aboutMe: AboutMe = .empty,
                 beliefs: Beliefs = Beliefs(), routines: [Routine] = Routine.defaults, deferrals: [Deferral] = [], days: [DayRecord] = [],
                 summary: PeriodSummary? = nil, policy: BehaviourPolicy = BehaviourPolicy(), feedback: [String] = [],
                 changes: String? = nil, conversations: [String] = [], items: [WorkItem] = [], plan: Plan = .empty,
-                moods: [MoodEntry] = [], taper: ScreenTaper = ScreenTaper(), learned: LearnedModel = LearnedModel(),
+                moods: [MoodEntry] = [], learned: LearnedModel = LearnedModel(),
                 dayRules: DayRuleBook = DayRuleBook(), metrics: String? = nil) {
         self.metrics = metrics
         self.dayRules = dayRules
@@ -72,14 +74,12 @@ public struct InsightInput {
         self.items = items
         self.plan = plan
         self.moods = moods
-        self.taper = taper
         self.learned = learned
     }
 }
 
-/// v1.1 D.2: one Sonnet call that writes the Weekly Note (the only visible output) and quietly applies small
-/// changes to how Productium behaves (`ChangeLog.apply`). Replaces the approval-gated Opus reflection and the
-/// separate weekly review.
+/// v1.1 D.2, reshaped in v2.0 §5.8: one call (`AIFeature.review.route`: Opus, medium effort) that reads the week and
+/// returns at most three findings, each with one change to apply, and what it learned about the student (About You).
 public enum InsightPass {
     public static func deferrals(items: [WorkItem], since: Date) -> [Deferral] {
         items.filter { $0.isOpen }.compactMap { item in
@@ -91,67 +91,62 @@ public enum InsightPass {
     }
 
     /// Runs with the weekly note, or at most once a day when something needs a look (a task put off 3+ times,
-    /// under half the plan done 3 days running), or when the student asks.
+    /// under half the plan done 3 days running), or when the student asks. `lastRun` is the last attempt: a weekly
+    /// note that failed today waits for tomorrow unless `forced` (pull to refresh).
     public static func trigger(now: Date, lastRun: Date?, deferrals: [Deferral], days: [DayRecord], weeklyDue: Bool,
-                               asked: Bool, budgetAllows: Bool, calendar cal: Calendar) -> InsightTrigger? {
+                               asked: Bool, forced: Bool = false, lastNote: Date? = nil, budgetAllows: Bool,
+                               calendar cal: Calendar) -> InsightTrigger? {
         guard budgetAllows else { return nil }
         if asked { return .asked }
-        if weeklyDue { return .weekly }
-        if let l = lastRun, cal.isDate(l, inSameDayAs: now) { return nil }
+        let ranToday = lastRun.map { cal.isDate($0, inSameDayAs: now) } ?? false
+        let failedToday = ranToday && lastNote.map { $0 < lastRun! } ?? true
+        if weeklyDue && (forced || !failedToday) { return .weekly }
+        if ranToday { return nil }
         if deferrals.contains(where: { $0.count >= 3 }) { return .deferrals }
         let last3 = days.sorted { $0.day < $1.day }.suffix(3)
         if last3.count == 3, last3.allSatisfy({ $0.planned > 0 && Double($0.done) < 0.5 * Double($0.planned) }) { return .lowFollowThrough }
         return nil
     }
 
+    /// v2.0 §5.8: no note. At most three findings, each with its evidence and one change the app makes when they tap
+    /// Apply, and the About You lines every later call starts from (§5.5).
     public static func system() -> String {
-        (Prompts.persona + """
+        Prompts.persona + """
 
-        You read the student's week and do two things.
+        You read the student's week. You write no note and give no general advice.
 
-        1. The Weekly Note they see: headline (under 10 words), wins (1-2 short sentences, specific), suggestions         (at most 2 small tweaks backed by research: sleep regularity, spacing, self-testing, shorter blocks, phone         out of the room). Kind about misses. If they asked a question, answer it in the suggestions. "Focus ratings" \
-        are their own sense of how focused work was: weigh minutes by it, and the part of day they focus best is \
-        evidence for when to plan hard work.
-
-        2. changes: up to 3 small changes to how the app behaves, applied at once without asking. Only make one         when the data shows a clear pattern; none is a fine answer. Never mention them in the note.
+        1. findings: at most 3 things their own numbers show that are worth acting on. Each has text (one plain \
+        sentence, with their numbers exactly as given), evidence (2-4 short lines of the data it rests on) and \
+        exactly one change the app makes only if they tap Apply:
         - knob: one of the listed behaviour knobs, value = the new number (the app limits each step).
-        - starter_step: for a task put off often, a 5-20 min concrete first step: task (id), title, minutes, due.
-        - intention: an if-then reminder: trigger time (weekdays 1=Sun..7=Sat, time HH:mm) or arrive_home; text;         task (id) if it's about one.
-        - belief_group: a pattern worth tracking: group_id, group_title, 3+ evidence lines. At most one.
-        - alarm: only proposed, the student taps Allow first: alarm_kind clock (time HH:mm, scope days, label) or \
-        before_due (task, minutes before). For example an alarm 5 minutes before the time they keep missing. At most one.
+        - starter_step: for a task put off often, a 5-20 min concrete first step: task (id), title, minutes.
+        - belief_group: a pattern worth tracking: group_id, group_title.
+        - goal: a weekly target for one of their goals: goal (id), target (minutes a week).
+        No finding without a change. Nothing about sleep, phones or breaks unless their data shows it. None is a \
+        fine answer. Don't redo anything under "Undone before". If they asked a question, the first finding answers it.
+        alarm (optional): only proposed, they tap Allow first: alarm_kind clock (time HH:mm, scope days, label) or \
+        before_due (task, minutes before); reason in one sentence.
         \(DayRuleText.grammar)
-        Each has reason (one sentence of evidence) and evidence (short lines). Don't redo anything under "Undone         before".
-        Goals come first in the note: which closed, which moved, one suggestion. goal_changes: you may move a goal marked \
-        [ai] by at most 10% (goal id, target minutes); never one of theirs.
-        patterns: from "Patterns found", pick at most 2 that matter and word each in one plain sentence (keep its numbers \
-        exactly). Shown in Review; none is fine.
-        grid: keep the activity grid tidy (up to 5, applied at once): add a tile for something typed often with no tile \
-        (title, category id, SF Symbol), merge a duplicate (from, into), rename a vague one (from, to), hide one unused \
-        30+ days. Never touch tiles marked (theirs). None is fine.
-        about_me: up to 3 lines, section Inferred ("text — evidence: …, confidence: low|med|high, since YYYY-MM-DD")         or Patterns ("puts off university essays: deferred 3× this week").
-        """).replacingOccurrences(of: #" {2,}"#, with: " ", options: .regularExpression)
+        2. about_me: what a later reader needs to know to help this student: how they work, what gets in the way, \
+        what they care about. Up to 3 lines whenever there is evidence, section Inferred ("text — evidence: …, \
+        confidence: low|med|high, since YYYY-MM-DD") or Patterns ("puts off university essays: deferred 3× this \
+        week"). Their own words under "What got in the way" come first.
+        """
     }
 
     public static let schema: JSONValue = {
         let s = Schemas.str, i = Schemas.int, n: JSONValue = .object(["type": .string("number")])
         let change = Schemas.obj([
-            "type": Schemas.strEnum(["knob", "starter_step", "intention", "belief_group", "alarm"]),
-            "alarm_kind": s, "alarm_target": s, "label": s,
-            "said": s, "scope": s, "effects": Schemas.arr(s), "expires": s,
-            "knob": s, "value": n, "task": s, "title": s, "minutes": i, "due": s,
-            "trigger": Schemas.strEnum(["time", "arrive_home"]), "weekdays": Schemas.arr(i), "time": s, "text": s,
-            "group_id": s, "group_title": s, "reason": s, "evidence": Schemas.arr(s),
-        ], required: ["type", "reason"])
-        return Schemas.obj(["headline": s, "wins": Schemas.arr(s), "suggestions": Schemas.arr(s),
-                            "changes": Schemas.arr(change),
-                            "patterns": Schemas.arr(Schemas.obj(["id": s, "text": s], required: ["id", "text"])),
-                            "goal_changes": Schemas.arr(Schemas.obj(["goal": s, "target": i], required: ["goal", "target"])),
-                            "grid": Schemas.arr(Schemas.obj(["action": Schemas.strEnum(["add", "merge", "rename", "hide"]), "title": s,
-                                                             "to": s, "category": s, "symbol": s, "reason": s],
-                                                            required: ["action", "title", "reason"])),
+            "type": Schemas.strEnum(["knob", "starter_step", "belief_group", "goal"]),
+            "knob": s, "value": n, "task": s, "title": s, "minutes": i, "group_id": s, "group_title": s, "goal": s, "target": i,
+        ], required: ["type"])
+        let alarm = Schemas.obj(["alarm_kind": s, "label": s, "scope": s, "time": s, "task": s, "minutes": i, "reason": s],
+                                required: ["alarm_kind", "reason"])
+        return Schemas.obj(["findings": Schemas.arr(Schemas.obj(["text": s, "evidence": Schemas.arr(s), "change": change],
+                                                                required: ["text", "evidence", "change"])),
+                            "alarm": alarm,
                             "about_me": Schemas.arr(Schemas.obj(["section": s, "text": s], required: ["section", "text"]))],
-                           required: ["headline", "wins", "suggestions", "changes"])
+                           required: ["findings", "about_me"])
     }()
 
     public struct Output: Codable, Hashable, Sendable {
@@ -162,55 +157,37 @@ public enum InsightPass {
             public var task: String?
             public var title: String?
             public var minutes: Int?
-            public var due: String?
-            public var trigger: String?
-            public var weekdays: [Int]?
-            public var time: String?
-            public var text: String?
             public var group_id: String?
             public var group_title: String?
-            public var alarm_kind: String?
-            public var alarm_target: String?
-            public var label: String?
-            public var said: String?
-            public var scope: String?
-            public var effects: [String]?
-            public var expires: String?
-            public var reason: String
+            public var goal: String?
+            public var target: Int?
+        }
+        public struct Finding: Codable, Hashable, Sendable {
+            public var text: String
             public var evidence: [String]?
+            public var change: Change
+        }
+        public struct Alarm: Codable, Hashable, Sendable {
+            public var alarm_kind: String?
+            public var label: String?
+            public var scope: String?
+            public var time: String?
+            public var task: String?
+            public var minutes: Int?
+            public var reason: String
         }
         public struct Line: Codable, Hashable, Sendable { public var section: String; public var text: String }
-        public struct PatternLine: Codable, Hashable, Sendable { public var id: String; public var text: String }
-        public struct GoalChange: Codable, Hashable, Sendable { public var goal: String; public var target: Int }
-        public struct GridLine: Codable, Hashable, Sendable {
-            public var action: String
-            public var title: String
-            public var to: String?
-            public var category: String?
-            public var symbol: String?
-            public var reason: String
-        }
-        public var headline: String
-        public var wins: [String]
-        public var suggestions: [String]
-        public var changes: [Change]
+        public var findings: [Finding]
+        public var alarm: Alarm?
         public var about_me: [Line]?
-        public var patterns: [PatternLine]?
-        public var goal_changes: [GoalChange]?
-        public var grid: [GridLine]?
-
-        public var review: WeeklyReview {
-            let review = WeeklyReview(headline: headline, wins: wins, suggestions: suggestions).cleaned
-            return WeeklyReview(headline: review.headline, wins: review.wins, suggestions: Array(review.suggestions.prefix(2)))
-        }
     }
 
     public static func request(_ x: InsightInput) -> String {
         let cal = x.calendar
         let df = DateFormatter.local("EEE yyyy-MM-dd HH:mm", cal), short = DateFormatter.local("EEE MM-dd", cal)
-        var l = [Prompts.context(now: x.now, items: x.items, plan: x.plan, summary: x.summary, moods: x.moods, taper: x.taper,
+        var l = [Prompts.context(now: x.now, items: x.items, plan: x.plan, summary: x.summary, moods: x.moods,
                                  learned: x.learned, calendar: cal, aboutMe: x.aboutMe,
-                                 beliefs: x.beliefs.summary(routines: x.routines), changes: x.changes)]
+                                 beliefs: x.beliefs.summary(routines: x.routines), changes: x.changes, entries: x.entries)]
         l.append("Why now: \(x.trigger.rawValue)" + (x.question.map { ". They asked: \($0)" } ?? "") + " (\(df.string(from: x.now)))")
         l.append("Put off: " + (x.deferrals.isEmpty ? "nothing" : x.deferrals.prefix(8).map { d in
             "\(Ref.task(d.itemId)) \"\(d.title)\" \(d.count)×" + (d.lastAt.map { " (last \(short.string(from: $0)))" } ?? "")
@@ -230,44 +207,20 @@ public enum InsightPass {
         }
         l.append("Behaviour knobs now: " + knobs.joined(separator: "; "))
         if !x.goals.isEmpty { l.append("Goals this week: " + x.goals.joined(separator: "; ")) }
-        if !x.aiGoals.isEmpty { l.append("Goals you set [ai]: " + x.aiGoals.map { "\($0.ref) \($0.title) \(minutesLabel($0.target))/\($0.period.rawValue)" }.joined(separator: "; ")) }
+        if !x.goalList.isEmpty { l.append("Goal ids: " + x.goalList.map { "\($0.ref) \($0.title) \(minutesLabel($0.target))/\($0.period.rawValue)" }.joined(separator: "; ")) }
+        if !x.reflections.isEmpty { l.append("What got in the way (their words at Close the Day): " + x.reflections.suffix(7).joined(separator: " | ")) }
         if let m = x.metrics { l.append(m) }
         if !x.trackRecord.isEmpty { l.append("How tasks ended (track record): " + x.trackRecord.joined(separator: "; ")) }
-        l += x.grid
         if let f = x.focus { l.append(f) }
         if !x.answers.isEmpty { l.append("When plan and reality disagreed, they said: " + x.answers.joined(separator: "; ")) }
         if !x.patterns.isEmpty {
-            l.append("Patterns found (id: text · evidence):")
-            for p in x.patterns.prefix(6) { l.append("- \(p.id): \(p.text) · " + p.evidence.prefix(4).joined(separator: ", ")) }
+            l.append("Patterns code found (text · evidence):")
+            for p in x.patterns.prefix(6) { l.append("- \(p.text) · " + p.evidence.prefix(4).joined(separator: ", ")) }
         }
         if !x.dayRules.sequences.isEmpty { l.append("Day sequences: " + x.dayRules.sequences.map(\.name).joined(separator: ", ")) }
-        if !x.policy.intentions.isEmpty { l.append("Reminders already: " + x.policy.intentions.map(\.text).joined(separator: "; ")) }
         if !x.feedback.isEmpty { l.append("Undone before (don't redo): " + x.feedback.joined(separator: " | ")) }
         if !x.conversations.isEmpty { l.append("Recent conversations: " + x.conversations.suffix(6).joined(separator: " | ")) }
         return l.joined(separator: "\n")
-    }
-
-    /// P2: the patterns it chose (only ids it was given; the text is the model's wording of code's numbers).
-    public static func patterns(_ o: Output, candidates: [Pattern]) -> [Pattern] {
-        var seen = Set<String>()
-        return Array((o.patterns ?? []).compactMap { line -> Pattern? in
-            guard seen.insert(line.id).inserted, var p = candidates.first(where: { $0.id == line.id }) else { return nil }
-            // Numbers in the wording must be the code's: any number not in the candidate's text keeps the code's text.
-            let nums = { (s: String) in Set(s.split(whereSeparator: { !$0.isNumber }).map(String.init)) }
-            if nums(line.text).isSubset(of: nums(p.text + " " + p.evidence.joined(separator: " "))) { p.text = line.text }
-            return p
-        }.prefix(2))
-    }
-
-    /// I2: moves only goals the AI suggested, by at most 10% (`Goals.nudge`). Returns the lines for the Changes list.
-    public static func goalChanges(_ o: Output, goals: inout [Goal]) -> [String] {
-        var out: [String] = []
-        for c in o.goal_changes ?? [] {
-            guard let i = goals.firstIndex(where: { Ref.matches(c.goal, prefix: "g", full: $0.id.uuidString) }) else { continue }
-            let old = goals[i].target
-            if Goals.nudge(&goals[i], to: c.target) { out.append("\(goals[i].title) goal: \(minutesLabel(old)) → \(minutesLabel(goals[i].target))") }
-        }
-        return out
     }
 
     /// J4: the insight pass can't add alarms; an `alarm` change becomes one Approve / Decline row in the Weekly Note.
@@ -275,9 +228,9 @@ public enum InsightPass {
         func task(_ ref: String?) -> WorkItem? { ref.flatMap { r in items.first { Ref.matches(r, prefix: "t", full: $0.id.uuidString) } } }
         let hm = DateFormatter.local("yyyy-MM-dd HH:mm", cal)
         var out: [Approval] = []
-        for p in o.changes where p.type.lowercased().filter(\.isLetter) == "alarm" {
+        for p in [o.alarm].compactMap({ $0 }) {
             let kind = (p.alarm_kind ?? "clock").lowercased().filter(\.isLetter)
-            var f = BoxFields(category: CategoryTree.other, alert: "alarm")
+            var f = BoxFields(category: CategoryTree.unlabelled, alert: "alarm")
             if kind == "beforedue", let t = task(p.task), t.isOpen {
                 let at = t.due.addingTimeInterval(-Double(max(0, p.minutes ?? 30)) * 60)
                 guard at > now else { continue }
@@ -300,52 +253,107 @@ public enum InsightPass {
         return out
     }
 
-    public static func drafts(_ o: Output, runId: UUID, items: [WorkItem], now: Date, model: String,
-                              calendar cal: Calendar) -> [LoggedChange] {
-        func make(_ c: InsightChange, _ reason: String, _ ev: [String]) -> LoggedChange {
-            LoggedChange(runId: runId, change: c, reason: reason, evidence: ev, model: model, at: now)
-        }
+    /// The findings to keep: at most three, each with a change the app can really make.
+    public static func findings(_ o: Output, items: [WorkItem], goals: [Goal], now: Date) -> [ReviewFinding] {
         func task(_ ref: String?) -> WorkItem? { ref.flatMap { r in items.first { Ref.matches(r, prefix: "t", full: $0.id.uuidString) } } }
-        var out: [LoggedChange] = []
-        for p in o.changes {
-            let ev = p.evidence ?? []
-            switch p.type.lowercased().filter(\.isLetter) {
+        return Array(o.findings.compactMap { f -> ReviewFinding? in
+            let text = ModelText.clean(f.text), c = f.change
+            let evidence = ModelText.bullets(f.evidence ?? []).prefix(4).map { String($0.prefix(160)) }
+            guard !text.isEmpty else { return nil }
+            let change: FindingChange
+            switch c.type.lowercased().filter(\.isLetter) {
             case "knob":
-                guard let k = p.knob, let v = p.value else { continue }
-                out.append(make(.knob(key: k, to: v), p.reason, ev))
+                guard let k = c.knob, let v = c.value, Registry.knobs.contains(where: { $0.key == k && $0.tier == .behaviour && !$0.reflectionForbidden })
+                else { return nil }
+                change = .insight(.knob(key: k, to: v))
             case "starterstep":
-                guard let t = task(p.task), let title = p.title else { continue }
-                let due = p.due.flatMap { AIMapper.parseDate($0, timeZone: cal.timeZone) } ?? now.addingTimeInterval(2 * 86400)
-                out.append(make(.starterStep(parent: t.id, title: title, minutes: p.minutes ?? 15, due: due), p.reason, ev))
-            case "intention":
-                guard let text = p.text else { continue }
-                let home = p.trigger?.lowercased().contains("home") ?? false
-                out.append(make(.intention(IntentionNudge(trigger: home ? .arriveHome : .time, weekdays: p.weekdays ?? [],
-                                                          time: ClockText.timeOfDay(p.time), text: text, itemId: task(p.task)?.id)),
-                                p.reason, ev))
-            case "alarm": continue
+                guard let t = task(c.task), t.isOpen, let title = c.title, !title.isEmpty else { return nil }
+                change = .insight(.starterStep(parent: t.id, title: String(title.prefix(120)), minutes: min(20, max(5, c.minutes ?? 15))))
             case "beliefgroup":
-                guard let id = p.group_id ?? p.group_title, let title = p.group_title ?? p.group_id else { continue }
+                guard let id = c.group_id ?? c.group_title, let title = c.group_title ?? c.group_id, evidence.count >= 3 else { return nil }
                 let slug = id.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "_" }
-                out.append(make(.beliefGroup(BeliefGroup(id: slug, title: title), evidence: ev), p.reason, ev))
-            default: continue
+                change = .insight(.beliefGroup(BeliefGroup(id: slug, title: title), evidence: evidence))
+            case "goal":
+                guard let g = goals.first(where: { Ref.matches(c.goal ?? "", prefix: "g", full: $0.id.uuidString) }), let target = c.target,
+                      (15...6000).contains(target), target != g.target * (g.period == .day ? 7 : 1) else { return nil }
+                change = .goal(id: g.id, weeklyMinutes: target)
+            default: return nil
             }
+            return ReviewFinding(at: now, text: String(text.prefix(240)), evidence: evidence, change: change)
+        }.prefix(3))
+    }
+
+    /// The About You lines, applied at once (the pass is what writes About You).
+    public static func aboutMe(_ o: Output, runId: UUID, now: Date, model: String) -> [LoggedChange] {
+        (o.about_me ?? []).prefix(3).compactMap { line in
+            guard let s = AboutMeSection(loose: line.section) else { return nil }
+            return LoggedChange(runId: runId, change: .aboutMe(section: s, text: line.text), reason: "Noticed this week", model: model, at: now)
         }
-        for g in o.grid ?? [] {
-            let change: GridChange
-            switch g.action.lowercased() {
-            case "add": change = .add(title: g.title, category: g.category ?? CategoryTree.other, symbol: g.symbol)
-            case "merge": guard let to = g.to else { continue }; change = .merge(from: g.title, into: to)
-            case "rename": guard let to = g.to else { continue }; change = .rename(from: g.title, to: to)
-            case "hide": change = .hide(title: g.title)
-            default: continue
-            }
-            out.append(make(.grid(change), g.reason, []))
+    }
+}
+
+/// v2.0 §5.8 #3: one thing the weekly review found: the sentence, the data it rests on, and the one change Apply
+/// makes. An applied change is listed in What Productium Thinks and can be reverted there.
+public struct ReviewFinding: Codable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    public var at: Date
+    public var text: String
+    public var evidence: [String]
+    public var change: FindingChange
+    public var appliedAt: Date?
+    /// The logged change it became.
+    public var changeId: UUID?
+    public var dismissed: Bool?
+
+    public init(id: UUID = UUID(), at: Date, text: String, evidence: [String], change: FindingChange) {
+        self.id = id
+        self.at = at
+        self.text = text
+        self.evidence = evidence
+        self.change = change
+    }
+
+    public var isOpen: Bool { appliedAt == nil && dismissed != true }
+}
+
+public enum FindingChange: Codable, Hashable, Sendable {
+    case insight(InsightChange)
+    case goal(id: UUID, weeklyMinutes: Int)
+}
+
+public enum ReviewFindings {
+    /// What the Apply button says: the named setting and its new value.
+    public static func applyTitle(_ f: ReviewFinding, goals: [Goal], items: [WorkItem]) -> String {
+        switch f.change {
+        case .goal(let id, let minutes):
+            return "Set \(goals.first { $0.id == id }?.title ?? "the goal") to \(minutesLabel(minutes, .long)) a week"
+        case .insight(.knob(let key, let to)): return "Set \(Registry.knobs.first { $0.key == key }?.note ?? key) to \(Knobs.format(to))"
+        case .insight(.starterStep(let parent, let title, let minutes)):
+            return "First step for \(items.first { $0.id == parent }?.title ?? "it"): \(title) (\(minutes) min)"
+        case .insight(.beliefGroup(let g, _)): return "Track \(g.title)"
+        case .insight: return "Apply"
         }
-        for line in o.about_me ?? [] {
-            guard let s = AboutMeSection(loose: line.section) else { continue }
-            out.append(make(.aboutMe(section: s, text: line.text), "Noticed this week", []))
+    }
+
+    /// Apply: makes the change and records it. Returns why not, when it can't.
+    @discardableResult
+    public static func apply(_ id: UUID, in state: inout AppState, now: Date) -> String? {
+        guard let i = state.findings.firstIndex(where: { $0.id == id }), state.findings[i].isOpen else { return "Already handled" }
+        let f = state.findings[i]
+        switch f.change {
+        case .goal(let goal, let minutes):
+            guard let g = state.goals.firstIndex(where: { $0.id == goal }) else { return "That goal is gone" }
+            state.goals[g].period = .week
+            state.goals[g].target = minutes
+        case .insight(let change):
+            let run = InsightRun(at: now, note: f.text, model: AIFeature.review.route.model)
+            let draft = LoggedChange(runId: run.id, change: change, reason: f.text, evidence: f.evidence, model: run.model, at: now)
+            var ds = state.dumpState
+            if let why = state.changes.apply(run, [draft], to: &ds, now: now).first { return why }
+            state.dumpState = ds
+            state.findings[i].changeId = state.changes.changes.last?.id
         }
-        return out
+        state.findings[i].appliedAt = now
+        return nil
     }
 }

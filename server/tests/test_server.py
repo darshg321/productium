@@ -13,24 +13,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from productium_server.app import Settings, create_app  # noqa: E402
 from productium_server.backups import BackupStore  # noqa: E402
 
-GOOD = "cs_good-key"
-
-
-def upstream(request: httpx.Request) -> httpx.Response:
-    assert request.url.path == "/v1/usage"
-    return httpx.Response(200 if request.headers.get("x-api-key") == GOOD else 401, json={})
-
-
-@pytest.fixture()
-def client(tmp_path):
-    s = Settings(data_dir=tmp_path, max_backup_bytes=1000, backups_kept=2)
-    with TestClient(create_app(s, transport=httpx.MockTransport(upstream))) as c:
-        yield c
+from conftest import GOOD, upstream  # noqa: E402
 
 
 G, M, K = "group-abcdefgh", "member-abcdefgh", "memberkey-abcdefgh"
-POST = {"name": " Sam ", "usual": 70, "days": [{"d": "2026-11-27", "score": 140, "tracked": 88, "work": 200,
-                                                 "met": 1, "missed": 0, "scroll": 30}]}
+POST = {"name": " Sam "}
+PROGRESS = {"share": 135, "done": 60, "level": 7, "minutes": 2480, "streak": 4, "closed": ["2026-12-09", "2026-12-10"]}
 
 
 def test_backup_proposal_is_separate_from_automatic_uploads(client, tmp_path):
@@ -53,12 +41,12 @@ def test_leaderboard_rows(client):
     auth = {"Authorization": f"Bearer {K}"}
     assert client.put(f"/v1/g/{G}/m/{M}", json=POST, headers=auth).json() == {"ok": True}
     [m] = client.get(f"/v1/g/{G}").json()["members"]
-    assert m["id"] == M and m["name"] == "Sam" and m["days"][0]["score"] == 100 and m["at"] > 0
+    assert m == {"id": M, "name": "Sam", "at": m["at"]} and m["at"] > 0
     assert "key_hash" not in m and "keyHash" not in m
     other = {"Authorization": "Bearer someone-elses-key"}
     assert client.put(f"/v1/g/{G}/m/{M}", json=POST, headers=other).status_code == 403
     assert client.delete(f"/v1/g/{G}/m/{M}", headers=other).status_code == 403
-    assert client.put(f"/v1/g/{G}/m/{M}", json={"name": "x", "days": [{"d": "bad"}]}, headers=auth).status_code == 400
+    assert client.put(f"/v1/g/{G}/m/{M}", json={"name": "   "}, headers=auth).status_code == 400
     assert client.put(f"/v1/g/{G}/m/{M}", content=b"{", headers=auth).status_code == 400
     assert client.put(f"/v1/g/{G}/m/{M}", content=b"x" * 5000, headers=auth).status_code == 413
     assert client.get("/v1/g/short").status_code == 404
@@ -76,10 +64,8 @@ def test_group_activity_is_members_only_and_expires(client, monkeypatch):
     viewer_auth = {"Authorization": "Bearer viewer-key"}
     now = int(time.time())
     block = {"title": "Editing", "category": "Work", "start": now - 180, "end": now - 60, "note": "private"}
-    rings = {"workMinutes": 2, "workGoal": 60, "wakingMinutes": 4, "trackedMinutes": 3, "gaps": 0,
-             "limitMinutes": 0, "limitGoal": 30}
-    activity = {"dayStart": now - 240, "dayEnd": now - 240 + 86400, "schedule": [block], "last": block,
-                "current": {"title": "Drawing", "category": "Work", "start": now - 60}, "rings": rings}
+    activity = {"dayStart": now - 240, "dayEnd": now - 240 + 86400, "schedule": [block], "last": block, "planned": [],
+                "current": {"title": "Drawing", "category": "Work", "start": now - 60}, "progress": PROGRESS}
     assert client.get(live).status_code == 401
     assert client.put(live, json=activity, headers=auth).status_code == 403
     assert client.put(member, json=POST, headers=auth).status_code == 200
@@ -93,7 +79,7 @@ def test_group_activity_is_members_only_and_expires(client, monkeypatch):
     assert client.put(live, json=activity, headers=auth).status_code == 429
     members = client.get(viewer + "/activity", headers=viewer_auth).json()["members"]
     saved = next(row["activity"] for row in members if row["id"] == M)
-    assert saved["rings"] == rings and saved["current"]["title"] == "Drawing"
+    assert saved["progress"] == PROGRESS and saved["current"]["title"] == "Drawing"
     assert "note" not in saved["schedule"][0] and "note" not in saved["last"]
     assert saved["planned"] == [{"title": "Essay", "category": "Work", "start": block["start"], "end": block["end"]}]
     assert all("activity" not in row for row in client.get(f"/v1/g/{G}").json()["members"])
@@ -120,13 +106,10 @@ def test_group_activity_keeps_past_days(client, monkeypatch):
     auth = {"Authorization": f"Bearer {K}"}
     assert client.put(member, json=POST, headers=auth).status_code == 200
     now = int(time.time())
-    rings = {"workMinutes": 2, "workGoal": 60, "wakingMinutes": 4, "trackedMinutes": 3, "gaps": 0,
-             "limitMinutes": 0, "limitGoal": 30}
-
     def day(start: int, title: str) -> dict:
         block = {"title": title, "category": "Work", "start": start + 60, "end": start + 120}
-        return {"dayStart": start, "dayEnd": start + 86400, "schedule": [block], "last": block,
-                "current": {"title": "Drawing", "category": "Work", "start": start + 130}, "rings": rings}
+        return {"dayStart": start, "dayEnd": start + 86400, "schedule": [block], "last": block, "planned": [],
+                "current": {"title": "Drawing", "category": "Work", "start": start + 130}, "progress": PROGRESS}
 
     yesterday = now - 86400 - 300
     from productium_server import app as server_app
@@ -199,3 +182,123 @@ def test_group_picks_are_binding_and_one_a_day(client):
     assert client.delete(friend, headers=friend_auth).status_code == 200
     rows = client.get(me + "/activity", headers=auth).json()["members"]
     assert next(r for r in rows if r["id"] == M)["picks"] == []
+
+
+def test_a_nudge_carries_a_message_and_is_limited_per_sender(client):
+    from productium_server import board
+
+    me, friend = f"/v1/g/{G}/m/{M}", f"/v1/g/{G}/m/member-friend"
+    auth, friend_auth = {"Authorization": f"Bearer {K}"}, {"Authorization": "Bearer friend-key"}
+    assert client.put(me, json={"name": "Darsh"}, headers=auth).status_code == 200
+    assert client.put(friend, json={**POST, "name": "Fish"}, headers=friend_auth).status_code == 200
+    send = {"to": M, "text": "  you   said 7pm for the essay  "}
+    assert client.post(friend + "/nudge", json=send, headers=auth).status_code == 403
+    assert client.post(friend + "/nudge", json={**send, "to": "member-friend"}, headers=friend_auth).status_code == 400, "not yourself"
+    assert client.post(friend + "/nudge", json={**send, "to": "member-nobody"}, headers=friend_auth).status_code == 400
+    assert client.post(friend + "/nudge", json={**send, "text": "   "}, headers=friend_auth).status_code == 400
+    assert client.post(friend + "/nudge", json=send, headers=friend_auth).json() == {"ok": True}
+    assert client.get(me + "/nudges", headers=friend_auth).status_code == 403
+    [n] = client.get(me + "/nudges", headers=auth).json()["nudges"]
+    assert (n["from"], n["fromName"], n["text"]) == ("member-friend", "Fish", "you said 7pm for the essay")
+    assert client.get(me + "/nudges", params={"after": n["at"]}, headers=auth).json() == {"nudges": []}
+    assert client.get(me + "/nudges", params={"after": "soon"}, headers=auth).status_code == 400
+    long = {"to": M, "text": "x" * 500}
+    for _ in range(board.Board.NUDGES_PER_DAY - 1):
+        assert client.post(friend + "/nudge", json=long, headers=friend_auth).status_code == 200
+    assert client.post(friend + "/nudge", json=send, headers=friend_auth).status_code == 429, "a few a day per sender"
+    assert client.post(me + "/nudge", json={"to": "member-friend", "text": "back at you"}, headers=auth).status_code == 200
+    assert len(client.get(me + "/nudges", headers=auth).json()["nudges"][-1]["text"]) == board.Board.MAX_NUDGE_CHARS
+    assert client.delete(friend, headers=friend_auth).status_code == 200
+    assert client.get(me + "/nudges", headers=auth).json() == {"nudges": []}
+
+
+def test_the_live_day_carries_budget_progress_and_closed_days(client):
+    me = f"/v1/g/{G}/m/{M}"
+    auth = {"Authorization": f"Bearer {K}"}
+    assert client.put(me, json=POST, headers=auth).status_code == 200
+    now = int(time.time())
+    day = {"dayStart": now - 240, "dayEnd": now - 240 + 86400, "schedule": [], "planned": []}
+    assert client.put(me + "/activity", json=day, headers=auth).status_code == 400, "progress is part of the day"
+    assert client.put(me + "/activity", json={**day, "progress": {**PROGRESS, "closed": ["tuesday"]}}, headers=auth).status_code == 400
+    sent = {**PROGRESS, "closed": ["2026-12-10", "2026-12-09", "2026-12-10"]}
+    assert client.put(me + "/activity", json={**day, "progress": sent}, headers=auth).status_code == 200
+    [row] = client.get(me + "/activity", headers=auth).json()["members"]
+    assert row["activity"]["progress"] == PROGRESS
+
+
+def test_a_failed_write_leaves_nothing_behind(tmp_path):
+    store = BackupStore(tmp_path, keep=2)
+    owner = hashlib.sha256(b"k").hexdigest()
+    folder = tmp_path / owner
+    folder.mkdir()
+    (folder / ".123.tmp").write_bytes(b"half a backup")
+    store.put(owner, b"sealed")
+    assert [p.name for p in folder.iterdir() if p.name.endswith(".tmp")] == []
+    assert store.newest(owner)[1] == b"sealed"
+
+
+def test_every_group_route_reads_the_key_the_same_way(client):
+    from productium_server.app import bearer
+    from starlette.requests import Request
+
+    def req(auth: str) -> Request:
+        return Request({"type": "http", "headers": [(b"authorization", auth.encode())]})
+
+    assert bearer(req(f"Bearer {K}")) == bearer(req(f"bearer  {K} ")) == bearer(req(K)) == K
+    assert bearer(req("")) is None and bearer(req("Bearer ")) is None
+    assert client.put(f"/v1/g/{G}/m/{M}", json=POST, headers={"Authorization": f"bearer {K}"}).status_code == 200
+    for path in ("", "/activity", "/pick"):
+        url = f"/v1/g/{G}/m/{M}{path}"
+        assert client.put(url, json={}).json() == {"error": "missing key"}
+        assert client.put(url, json={}, headers={"Authorization": "Bearer no"}).status_code == 401, "not a valid id"
+        assert client.put(f"/v1/g/short/m/{M}{path}", json={}, headers={"Authorization": K}).status_code == 404
+    assert client.get(f"/v1/g/{G}/m/{M}/activity", headers={"Authorization": K}).status_code == 200
+
+
+def test_bodies_are_capped_and_parsed_in_one_place(client):
+    from productium_server.board import Board
+    auth = {"Authorization": f"Bearer {K}"}
+    pick = f"/v1/g/{G}/m/{M}/pick"
+    big = b"x" * (Board.MAX_PICK_BODY + 1)
+    assert client.put(pick, content=big, headers=auth).json() == {"error": "too big"}
+    assert client.put(pick, content=b"{", headers=auth).json() == {"error": "bad json"}
+    assert client.put(f"/v1/g/{G}/m/{M}/activity", content=b"{", headers=auth).status_code == 403, "members first"
+    assert client.put("/v1/backup", content=b"x" * 1001, headers={"x-api-key": GOOD}).json() == {"error": "too big"}
+    assert client.get("/v1/backup/list").json() == {"error": "invalid or missing API key"}
+
+
+def test_caddy_limits_never_undercut_the_server():
+    from productium_server import defaults
+    from productium_server.whiteboard import Whiteboard
+    upstream, backup, wb = defaults.site("PRODUCTIUM_SERVER_PORT=8791\n# PRODUCTIUM_SERVER_MAX_BACKUP=1\n")
+    assert (upstream, backup) == ("127.0.0.1:8787", "40MiB")
+    assert wb == "12MiB" and max(Whiteboard.MAX_FILE_BYTES, Whiteboard.MAX_PUSH_BYTES) == 12 << 20
+    assert defaults.site("PRODUCTIUM_SERVER_MAX_BACKUP=1000")[1] == "1000"
+
+
+def render_site(target: str) -> str:
+    """deploy/site.caddy filled the way install.sh fills it."""
+    import subprocess
+    other = "preview" if target == "prod" else "prod"
+    script = ["s|@HOSTS@|example.test|", "s|@LOG@|test|", "s|@PORT@|8790|", "s|@UPSTREAM@|127.0.0.1:8787|",
+              "s|@MAX_BACKUP@|40MiB|", "s|@MAX_WB@|12MiB|", f"/^@{other}\\b/d", f"s|^@{target}||"]
+    site = Path(__file__).resolve().parents[1] / "deploy" / "site.caddy"
+    args = [a for e in script for a in ("-e", e)]
+    return subprocess.run(["sed", *args, str(site)], check=True, capture_output=True, text=True).stdout
+
+
+@pytest.mark.parametrize("target", ["prod", "preview"])
+def test_caddy_logs_never_keep_keys(target):
+    import shutil
+    import subprocess
+    caddyfile = render_site(target)
+    start = caddyfile.index("\tlog {")
+    log = caddyfile[start:caddyfile.index("\n\t}\n", start)]
+    assert "format filter {" in log and "wrap json" in log
+    for header in ("X-Api-Key", "Authorization", "Cookie"):
+        assert f"request>headers>{header} delete" in log
+    assert "request>uri query {" in log
+    if shutil.which("caddy"):
+        adapted = subprocess.run(["caddy", "adapt", "--adapter", "caddyfile", "--config", "/dev/stdin"],
+                                 input=caddyfile, capture_output=True, text=True)
+        assert adapted.returncode == 0, adapted.stderr

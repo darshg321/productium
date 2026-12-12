@@ -1,5 +1,6 @@
 import Foundation
 import HealthKit
+import UIKit
 import ProductiumCore
 
 final class HealthService {
@@ -10,8 +11,7 @@ final class HealthService {
 
     private var readTypes: Set<HKObjectType> {
         var types: Set<HKObjectType> = [HKQuantityType(.stepCount), HKCategoryType(.sleepAnalysis), HKQuantityType(.timeInDaylight),
-                                        HKQuantityType(.restingHeartRate), HKQuantityType(.appleExerciseTime), HKObjectType.workoutType(),
-                                        HKQuantityType(.heartRateVariabilitySDNN)]
+                                        HKQuantityType(.restingHeartRate), HKQuantityType(.appleExerciseTime), HKObjectType.workoutType()]
         if #available(iOS 18.0, *) { types.insert(HKObjectType.stateOfMindType()) }
         return types
     }
@@ -45,12 +45,11 @@ final class HealthService {
         async let steps = dailySum(.stepCount, unit: .count(), from: start, to: end, cal: cal)
         async let daylight = dailySum(.timeInDaylight, unit: .minute(), from: start, to: end, cal: cal)
         async let rhr = dailyAverage(.restingHeartRate, unit: HKUnit.count().unitDivided(by: .minute()), from: start, to: end, cal: cal)
-        async let hrv = dailyAverage(.heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), from: start, to: end, cal: cal)
         async let nights = sleepNights(from: start, to: end, cal: cal)
         async let exercise = dailySum(.appleExerciseTime, unit: .minute(), from: start, to: end, cal: cal)
         async let workouts = workoutMinutes(from: start, to: end, cal: cal)
         var (s, d, r, sl) = await (steps, daylight, rhr, nights)
-        let (ex, wo, hv) = await (exercise, workouts, hrv)
+        let (ex, wo) = await (exercise, workouts)
         // No Health permission for steps? The phone's own pedometer has the last 7 days.
         if s.isEmpty {
             for (day, n) in await MotionService.shared.stepsByDay(back: min(n, 7), calendar: cal) { s[day] = Double(n) }
@@ -64,7 +63,7 @@ final class HealthService {
                                  bedtime: night?.bed, wake: night?.wake, daylightMinutes: d[day].map { Int($0) },
                                  restingHeartRate: r[day], sleepSource: night == nil ? nil : .health,
                                  exerciseMinutes: ex[day].map { Int($0) }, workoutMinutes: wo[day].map { Int($0) },
-                                 sleepDevice: device, naps: night.map { $0.naps }, hrv: hv[day]))
+                                 sleepDevice: device, naps: night.map { $0.naps }))
             day = cal.date(byAdding: .day, value: 1, to: day)!
         }
         let last = sl.nights.max { $0.key < $1.key }?.value
@@ -184,25 +183,25 @@ final class HealthService {
         return (out, samples.count, nil)
     }
 
-    func observeSleep(_ handler: @escaping () -> Void) {
-        guard available else { return }
+    private var observingSleep = false
+
+    /// Once per launch: turning Health on later starts it too. HealthKit is told it's done after `handler` (skipped while
+    /// the phone is locked: Health can't be read, and the unlock read in `launch` catches up).
+    func observeSleep(_ handler: @escaping @MainActor () async -> Void) {
+        guard available, !observingSleep else { return }
+        observingSleep = true
         let type = HKCategoryType(.sleepAnalysis)
         let q = HKObserverQuery(sampleType: type, predicate: nil) { _, completion, _ in
-            handler()
-            completion()
+            Task { @MainActor in
+                if UIApplication.shared.isProtectedDataAvailable { await handler() }
+                completion()
+            }
         }
         store.execute(q)
         store.enableBackgroundDelivery(for: type, frequency: .immediate) { _, _ in }
     }
 
     static func freeDayMidpoints(_ days: [HealthDay], prefs: Preferences, cal: Calendar) -> [Double] {
-        days.compactMap { d in
-            guard let bed = d.bedtime, let wake = d.wake, !prefs.schoolDays.contains(cal.component(.weekday, from: d.day)) else { return nil }
-            let mid = bed.addingTimeInterval(wake.timeIntervalSince(bed) / 2)
-            let comps = cal.dateComponents([.hour, .minute], from: mid)
-            var h = Double(comps.hour ?? 0) + Double(comps.minute ?? 0) / 60
-            if h > 18 { h -= 24 }
-            return h
-        }
+        LearnedModel.freeDaySleepMidpoints(days, schoolDays: prefs.schoolDays, calendar: cal)
     }
 }

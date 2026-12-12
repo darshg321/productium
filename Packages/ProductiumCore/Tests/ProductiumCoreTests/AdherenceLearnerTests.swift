@@ -25,27 +25,41 @@ final class AdherenceLearnerTests: XCTestCase {
     func testJudgedFromTheLog() {
         let d = AdherenceLearner.judge(day: Fx.mon(0), blocks: blocks, entries: entries, items: [], tree: CategoryTree(),
                                        now: Fx.mon(9, 0, plusDays: 1), calendar: cal)
-        XCTAssertEqual(d.sessions.map(\.status), [.done, .done, .skipped], "done in any order still counts as done")
-        XCTAssertEqual(d.sessions[0].onTimeScore ?? 0, 1, accuracy: 0.01)
-        XCTAssertEqual(d.sessions[1].onTimeScore ?? 1, 0, accuracy: 0.01, "math happened after its hour")
+        func status(_ id: UUID) -> OutcomeStatus? { d.sessions.first { $0.itemId == id }?.status }
+        XCTAssertEqual([status(essay), status(math), status(reading)], [.done, .done, .skipped], "done at any hour, in any order, is done")
+        XCTAssertTrue(d.sessions.allSatisfy { $0.onTimeScore == nil }, "no hour is marked down for a forecast")
         XCTAssertEqual(d.offPlan[7], 40)
         XCTAssertEqual(d.offPlan[23], 50)
         XCTAssertNil(d.offPlan[22])
-        XCTAssertNil(d.offPlan[16], "on-plan work isn't counted twice")
+        XCTAssertEqual(d.offPlan[16], 50, "the hours work happened in")
+        XCTAssertEqual(d.asked, 150)
+        XCTAssertEqual(d.did, 140)
+    }
+
+    func testTheDayIsJudgedByMinutesNotSessions() {
+        let asked = [essay: 60]
+        let late = [worked(math, 21, 0, 22, 0)]
+        let d = AdherenceLearner.judge(day: Fx.mon(0), blocks: Array(blocks.prefix(1)), asked: asked, entries: late, items: [],
+                                       tree: CategoryTree(), now: Fx.mon(9, 0, plusDays: 1), calendar: cal)
+        XCTAssertEqual(d.score, 1, "an hour was asked and an hour was done, on another task and at another time")
+        var learned = LearnedModel()
+        for _ in 0..<20 { learned.recordDay(score: 1) }
+        XCTAssertGreaterThanOrEqual(learned.loadFactor, 1)
     }
 
     func testEachDayIsLearnedOnceAndGoodHoursFollowTheWork() {
         var learned = LearnedModel()
         let now = Fx.mon(9, 0, plusDays: 1)
-        let history = [CapacityLearner.dayKey(Fx.mon(0), cal): blocks]
+        let history = [DayKeys.key(Fx.mon(0), cal): blocks]
         let first = AdherenceLearner.learn(&learned, history: history, entries: entries, items: [], tree: CategoryTree(), now: now, calendar: cal)
         XCTAssertEqual(first.count, 3)
-        XCTAssertEqual(learned.adherenceSamples, 3)
-        XCTAssertEqual(learned.learnedThrough, CapacityLearner.dayKey(Fx.mon(0), cal))
+        XCTAssertEqual(learned.adherenceSamples, 1, "one finished day is one sample")
+        XCTAssertEqual(learned.learnedThrough, DayKeys.key(Fx.mon(0), cal))
         let again = AdherenceLearner.learn(&learned, history: history, entries: entries, items: [], tree: CategoryTree(), now: now, calendar: cal)
         XCTAssertTrue(again.isEmpty)
-        XCTAssertEqual(learned.adherenceSamples, 3)
-        XCTAssertGreaterThan(learned.hourReliability(16), learned.hourReliability(19), "16:00 was kept, 19:00 wasn't")
+        XCTAssertEqual(learned.adherenceSamples, 1)
+        XCTAssertGreaterThan(learned.hourReliability(16), learned.hourReliability(19), "work happened at 16:00, none at 19:00")
+        XCTAssertEqual(learned.hourReliability(19), LearnedModel().hourReliability(19), "and 19:00 isn't marked down for it")
         XCTAssertGreaterThan(learned.hourReliability(7), LearnedModel().hourReliability(7), "unplanned work teaches the hour too")
     }
 

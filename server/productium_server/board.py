@@ -22,23 +22,10 @@ def _int(v, lo: int, hi: int) -> int | None:
 
 def clean(p) -> dict | None:
     """Only known fields, clamped; None when the body isn't a valid post."""
-    if not isinstance(p, dict) or not isinstance(p.get("name"), str) or not isinstance(p.get("days"), list):
+    if not isinstance(p, dict) or not isinstance(p.get("name"), str):
         return None
     name = p["name"].strip()[:40]
-    if not name:
-        return None
-    days = []
-    for d in p["days"][-Board.MAX_DAYS:]:
-        if not isinstance(d, dict) or not isinstance(d.get("d"), str) or not DAY.match(d["d"]):
-            return None
-        row = {"d": d["d"], "score": _int(d.get("score"), 0, 100), "tracked": _int(d.get("tracked"), 0, 100),
-               "work": _int(d.get("work"), 0, 1440), "met": _int(d.get("met"), 0, 50),
-               "missed": _int(d.get("missed"), 0, 50), "scroll": _int(d.get("scroll"), 0, 1440)}
-        if any(v is None for v in row.values()):
-            return None
-        days.append(row)
-    usual = None if p.get("usual") is None else _int(p.get("usual"), 0, 100)
-    return {"name": name, "usual": usual, "days": days}
+    return {"name": name} if name else None
 
 
 def clean_activity(p, now: float) -> dict | None:
@@ -66,23 +53,22 @@ def clean_activity(p, now: float) -> dict | None:
         row = {"title": title, "category": category, "start": since}
         return {**row, "end": until} if timed else row
 
-    rows, rings = p.get("schedule"), p.get("rings")
-    if not isinstance(rows, list) or len(rows) > Board.MAX_SLICES or not isinstance(rings, dict):
+    rows = p.get("schedule")
+    if not isinstance(rows, list) or len(rows) > Board.MAX_SLICES:
         return None
     schedule = [activity(row, True) for row in rows]
     if any(row is None for row in schedule):
         return None
     if any(a["end"] > b["start"] for a, b in zip(schedule, schedule[1:])):
         return None
-    planned_rows = p.get("planned") or []
+    planned_rows = p.get("planned")
     if not isinstance(planned_rows, list) or len(planned_rows) > Board.MAX_SLICES:
         return None
     planned = [activity(row, True) for row in planned_rows]
     if any(row is None for row in planned) or any(a["end"] > b["start"] for a, b in zip(planned, planned[1:])):
         return None
-    fields = ("workMinutes", "workGoal", "wakingMinutes", "trackedMinutes", "gaps", "limitMinutes", "limitGoal")
-    ring = {k: _int(rings.get(k), 0, 26 * 60) for k in fields}
-    if any(v is None for v in ring.values()) or ring["trackedMinutes"] > ring["wakingMinutes"]:
+    progress = clean_progress(p.get("progress"))
+    if progress is None:
         return None
     running = activity(p.get("current"), False)
     last = activity(p.get("last"), True)
@@ -90,17 +76,42 @@ def clean_activity(p, now: float) -> dict | None:
         return None
     if (running is not None and running["start"] > now + 60) or (last is not None and last["end"] > now + 60):
         return None
-    return {"dayStart": start, "dayEnd": end, "current": running, "last": last, "schedule": schedule, "rings": ring,
-            "planned": planned}
+    return {"dayStart": start, "dayEnd": end, "current": running, "last": last, "schedule": schedule, "planned": planned,
+            "progress": progress}
+
+
+def clean_progress(p) -> dict | None:
+    """v2.0: budget progress, level, hours and closed days, for the group view and the shared streak."""
+    if not isinstance(p, dict):
+        return None
+    numbers = {"share": 26 * 60, "done": 26 * 60, "level": 10_000, "minutes": 10_000_000, "streak": 100_000}
+    out = {k: _int(p.get(k), 0, hi) for k, hi in numbers.items()}
+    closed = p.get("closed")
+    if any(v is None for v in out.values()) or not isinstance(closed, list) or len(closed) > 31:
+        return None
+    if any(not isinstance(d, str) or not DAY.match(d) for d in closed):
+        return None
+    return {**out, "closed": sorted(set(closed))}
+
+
+def clean_nudge(text) -> str | None:
+    """A nudge's line: something to read, short enough for a notification."""
+    if not isinstance(text, str):
+        return None
+    line = " ".join(text.split())[:Board.MAX_NUDGE_CHARS].encode("utf-8", errors="replace").decode()
+    return line or None
 
 
 class Board:
-    MAX_DAYS, MAX_MEMBERS, MAX_BODY, TTL = 8, 50, 4096, 60 * 86400
-    MAX_SLICES, MAX_ACTIVITY_BODY, ACTIVITY_INTERVAL = 120, 160 * 1024, 30
+    MAX_MEMBERS, MAX_BODY, TTL = 50, 4096, 60 * 86400
+    MAX_SLICES, MAX_ACTIVITY_BODY, MAX_PICK_BODY, ACTIVITY_INTERVAL = 120, 160 * 1024, 2048, 30
     HISTORY_DAYS = 14
+    # v2.0: a nudge carries a message; a few a day per sender, so it stays a nudge.
+    MAX_NUDGE_CHARS, NUDGES_PER_DAY, MAX_NUDGE_BODY = 140, 3, 2048
 
     def __init__(self, path: Path):
-        self._lock = threading.Lock()
+        # The app runs these in worker threads (`asyncio.to_thread`): one connection, one lock.
+        self._lock = threading.RLock()
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("""CREATE TABLE IF NOT EXISTS members (
@@ -113,10 +124,13 @@ class Board:
         self._db.execute("""CREATE TABLE IF NOT EXISTS group_activity_days (
             grp TEXT NOT NULL, member TEXT NOT NULL, day_start INTEGER NOT NULL, day_end INTEGER NOT NULL,
             row TEXT NOT NULL, updated REAL NOT NULL, expires REAL NOT NULL, PRIMARY KEY (grp, member, day_start))""")
-        # v1.8: one task a day another member picks for you; binding for the group's shared quest.
+        # One task a day another member picks for you; binding for the group's shared quest.
         self._db.execute("""CREATE TABLE IF NOT EXISTS group_picks (
             grp TEXT NOT NULL, member TEXT NOT NULL, day TEXT NOT NULL, by_member TEXT NOT NULL, title TEXT NOT NULL,
             done INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL, PRIMARY KEY (grp, member, day))""")
+        self._db.execute("""CREATE TABLE IF NOT EXISTS group_nudges (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, grp TEXT NOT NULL, member TEXT NOT NULL, by_member TEXT NOT NULL,
+            text TEXT NOT NULL, at REAL NOT NULL)""")
         self._db.commit()
 
     def _prune(self) -> None:
@@ -125,6 +139,7 @@ class Board:
         self._db.execute("DELETE FROM group_activity WHERE expires <= ?", (now,))
         self._db.execute("DELETE FROM group_activity_days WHERE expires <= ?", (now,))
         self._db.execute("DELETE FROM group_picks WHERE at < ?", (now - self.HISTORY_DAYS * 86400,))
+        self._db.execute("DELETE FROM group_nudges WHERE at < ?", (now - self.HISTORY_DAYS * 86400,))
 
     def members(self, group: str) -> list[dict]:
         with self._lock, self._db:
@@ -133,23 +148,30 @@ class Board:
                                     (group, self.MAX_MEMBERS)).fetchall()
         return [{"id": m, **json.loads(r)} for m, r in rows]
 
-    def owner(self, group: str, member: str) -> str | None:
-        with self._lock, self._db:
-            self._prune()
-            row = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
+    def _key_hash(self, group: str, member: str) -> str | None:
+        """The member's key hash, or None for no such row; callers hold the lock and transaction."""
+        row = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
         return row[0] if row else None
 
-    def count(self, group: str) -> int:
-        with self._lock:
-            return self._db.execute("SELECT COUNT(*) FROM members WHERE grp=? AND expires >= ?",
-                                    (group, time.time())).fetchone()[0]
-
-    def put(self, group: str, member: str, key_hash: str, post: dict) -> None:
+    def put(self, group: str, member: str, key_hash: str, post: dict) -> int:
+        """Your row: the first write claims it with your key. The check and the write are one transaction."""
         row = {**post, "at": int(time.time() * 1000)}
-        with self._lock:
+        with self._lock, self._db:
+            self._prune()
+            owner = self._key_hash(group, member)
+            if owner and owner != key_hash:
+                return 403
+            if not owner and self._db.execute("SELECT COUNT(*) FROM members WHERE grp=?", (group,)).fetchone()[0] >= self.MAX_MEMBERS:
+                return 409
             self._db.execute("INSERT OR REPLACE INTO members VALUES (?,?,?,?,?)",
                              (group, member, key_hash, json.dumps(row), time.time() + self.TTL))
-            self._db.commit()
+        return 200
+
+    def is_member(self, group: str, member: str, key_hash: str) -> bool:
+        with self._lock, self._db:
+            self._prune()
+            owner = self._key_hash(group, member)
+        return owner == key_hash
 
     def activity_members(self, group: str, at: int | None = None) -> list[dict]:
         """Each member's live day, or with `at` (epoch seconds) the day of theirs that contains it."""
@@ -185,8 +207,7 @@ class Board:
         """`by` picks `target`'s task for `day`. The first pick stands; its picker can change it until it's done."""
         with self._lock, self._db:
             self._prune()
-            owner = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, by)).fetchone()
-            if not owner or owner[0] != key_hash:
+            if self._key_hash(group, by) != key_hash:
                 return 403
             if by == target or not self._db.execute("SELECT 1 FROM members WHERE grp=? AND member=?", (group, target)).fetchone():
                 return 400
@@ -199,19 +220,46 @@ class Board:
 
     def pick_done(self, group: str, member: str, key_hash: str, day: str, done: bool) -> int:
         with self._lock, self._db:
-            owner = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
-            if not owner or owner[0] != key_hash:
+            if self._key_hash(group, member) != key_hash:
                 return 403
             cur = self._db.execute("UPDATE group_picks SET done=? WHERE grp=? AND member=? AND day=?",
                                    (1 if done else 0, group, member, day))
             return 200 if cur.rowcount else 404
 
+    def nudge(self, group: str, by: str, key_hash: str, target: str, text: str) -> int:
+        """`by` sends `target` a line. 429 past the day's few; 400 for yourself or someone not in the group."""
+        with self._lock, self._db:
+            self._prune()
+            now = time.time()
+            if self._key_hash(group, by) != key_hash:
+                return 403
+            if by == target or not self._db.execute("SELECT 1 FROM members WHERE grp=? AND member=?", (group, target)).fetchone():
+                return 400
+            sent = self._db.execute("SELECT COUNT(*) FROM group_nudges WHERE grp=? AND by_member=? AND at > ?",
+                                    (group, by, now - 86400)).fetchone()[0]
+            if sent >= self.NUDGES_PER_DAY:
+                return 429
+            self._db.execute("INSERT INTO group_nudges (grp, member, by_member, text, at) VALUES (?,?,?,?,?)",
+                             (group, target, by, text, now))
+        return 200
+
+    def nudges(self, group: str, member: str, key_hash: str, after: float) -> list[dict] | None:
+        """The lines sent to `member` after `after` (epoch seconds), oldest first; None when it isn't their row."""
+        with self._lock, self._db:
+            self._prune()
+            if self._key_hash(group, member) != key_hash:
+                return None
+            rows = self._db.execute("SELECT by_member, text, at FROM group_nudges WHERE grp=? AND member=? AND at > ? ORDER BY at LIMIT 50",
+                                    (group, member, after)).fetchall()
+            names = dict(self._db.execute("SELECT member, row FROM members WHERE grp=?", (group,)).fetchall())
+        return [{"from": by, "fromName": json.loads(names[by])["name"] if by in names else "A former member", "text": text, "at": at}
+                for by, text, at in rows]
+
     def put_activity(self, group: str, member: str, key_hash: str, post: dict) -> int:
         with self._lock, self._db:
             self._prune()
             now = time.time()
-            owner = self._db.execute("SELECT key_hash FROM members WHERE grp=? AND member=?", (group, member)).fetchone()
-            if not owner or owner[0] != key_hash:
+            if self._key_hash(group, member) != key_hash:
                 return 403
             recent = self._db.execute("SELECT updated FROM group_activity WHERE grp=? AND member=?", (group, member)).fetchone()
             if recent and now - recent[0] < self.ACTIVITY_INTERVAL:
@@ -226,10 +274,13 @@ class Board:
                               post["dayEnd"] + self.HISTORY_DAYS * 86400))
         return 200
 
-    def delete(self, group: str, member: str) -> None:
-        with self._lock:
+    def delete(self, group: str, member: str, key_hash: str) -> int:
+        with self._lock, self._db:
+            if self._key_hash(group, member) not in (None, key_hash):
+                return 403
             self._db.execute("DELETE FROM members WHERE grp=? AND member=?", (group, member))
             self._db.execute("DELETE FROM group_activity WHERE grp=? AND member=?", (group, member))
             self._db.execute("DELETE FROM group_activity_days WHERE grp=? AND member=?", (group, member))
             self._db.execute("DELETE FROM group_picks WHERE grp=? AND (member=? OR by_member=?)", (group, member, member))
-            self._db.commit()
+            self._db.execute("DELETE FROM group_nudges WHERE grp=? AND (member=? OR by_member=?)", (group, member, member))
+        return 200

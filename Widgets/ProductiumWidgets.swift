@@ -20,7 +20,7 @@ struct ProductiumWidgets: WidgetBundle {
 struct NowLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: NowAttributes.self) { context in
-            NowLockScreen(card: shown(context), rings: context.state.rings, busy: context.state.busy, streak: context.state.streak)
+            NowLockScreen(card: shown(context), rings: context.state.rings, busy: context.state.busy)
                 .padding(16)
                 .widgetURL(link(shown(context)))
         } dynamicIsland: { context in
@@ -128,10 +128,12 @@ enum NowLook {
         }
     }
 
-    static func buttonTint(_ action: String) -> Color {
-        if action.hasPrefix("done") { return .green }
-        if action == "stop" || action.hasPrefix("no:") { return .red }
-        return .orange
+    static func buttonTint(_ button: NowAttributes.Button) -> Color {
+        switch button.verb {
+        case .done?: return .green
+        case .stop?, .no?: return .red
+        default: return .orange
+        }
     }
 }
 
@@ -139,7 +141,6 @@ private struct NowLockScreen: View {
     let card: NowAttributes.Card
     let rings: NowAttributes.Rings?
     let busy: String?
-    let streak: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -175,14 +176,8 @@ private struct NowLockScreen: View {
         } else if card.mood == true {
             MoodButtons()
         } else if let rings {
-            VStack(spacing: 4) {
-                MiniRings(rings: rings).frame(width: 36, height: 36)
-                    .accessibilityLabel("Work \(rings.workLabel), tracked \(rings.trackedLabel), limit \(rings.limitLabel)")
-                if let streak {
-                    Label("\(streak)", systemImage: "flame.fill").font(.caption2.weight(.semibold)).foregroundStyle(.orange)
-                        .accessibilityLabel("\(streak)-day streak")
-                }
-            }
+            MiniRings(rings: rings).frame(width: 36, height: 36)
+                .accessibilityLabel("Work \(rings.workLabel), tracked \(rings.trackedLabel), limit \(rings.limitLabel)")
         }
     }
 }
@@ -195,7 +190,7 @@ private struct CircleControls: View {
     var body: some View {
         HStack(spacing: 10) {
             ForEach(buttons, id: \.action) { b in
-                let tint = NowLook.buttonTint(b.action)
+                let tint = NowLook.buttonTint(b)
                 Button(intent: NowActionIntent(action: b.action)) {
                     Image(systemName: b.symbol ?? "circle")
                         .font(.system(size: size * 0.38, weight: .semibold))
@@ -225,7 +220,7 @@ private struct ControlRow: View {
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.roundedRectangle(radius: 10))
                     .tint(.primary)
-                    .accessibilityLabel(b.action.hasPrefix("start:") || b.action.hasPrefix("task:") ? "Start \(b.label)" : b.label)
+                    .accessibilityLabel(b.verb == .start || b.verb == .task ? "Start \(b.label)" : b.label)
                 }
             }
             .font(.subheadline.weight(.semibold))
@@ -238,7 +233,7 @@ private struct MoodButtons: View {
     var body: some View {
         HStack(spacing: 4) {
             ForEach([(1, "😔", "Rough"), (3, "😐", "Okay"), (5, "😊", "Good")], id: \.0) { m in
-                Button(intent: NowActionIntent(action: "mood:\(m.0)")) { Text(m.1).font(.title3) }
+                Button(intent: NowActionIntent(action: NowAttributes.Button.action(.mood, "\(m.0)"))) { Text(m.1).font(.title3) }
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.circle)
                     .controlSize(.small)

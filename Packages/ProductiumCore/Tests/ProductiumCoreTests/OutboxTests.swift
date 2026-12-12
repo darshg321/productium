@@ -75,4 +75,12 @@ final class OutboxTests: XCTestCase {
         deferred.deferUntil(t0.addingTimeInterval(3600), error: "Busy", for: d)
         XCTAssertEqual(deferred.pending(now: t0).map(\.id), [d])
     }
+
+    func testAnOldReplyIsntSentByItself() {
+        var box = Outbox()
+        box.add("delet last annotated bibliography session", source: .app, at: Fx.mon(17, 47))
+        XCTAssertEqual(box.due(now: Fx.mon(18)).count, 1)
+        XCTAssertTrue(box.due(now: Fx.mon(12, plusDays: 2)).isEmpty)
+        XCTAssertEqual(box.pending(now: Fx.mon(12, plusDays: 2)).count, 1)
+    }
 }

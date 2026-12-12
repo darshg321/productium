@@ -6,19 +6,18 @@ import ProductiumCore
 final class ReminderService {
     static let shared = ReminderService()
     private let store = EKEventStore()
-    private static let listKey = "reminders.listId"
 
     var authorized: Bool { EKEventStore.authorizationStatus(for: .reminder) == .fullAccess }
 
     func requestAccess() async -> Bool { (try? await store.requestFullAccessToReminders()) ?? false }
 
     private func list() -> EKCalendar? {
-        if let id = UserDefaults.standard.string(forKey: Self.listKey), let c = store.calendar(withIdentifier: id) { return c }
+        if let id = LocalStore.defaults.string(forKey: LocalStore.Key.reminderList), let c = store.calendar(withIdentifier: id) { return c }
         let c = EKCalendar(for: .reminder, eventStore: store)
         c.title = AppInfo.name
         c.source = store.defaultCalendarForNewReminders()?.source ?? store.sources.first { $0.sourceType == .local }
         guard (try? store.saveCalendar(c, commit: true)) != nil else { return nil }
-        UserDefaults.standard.set(c.calendarIdentifier, forKey: Self.listKey)
+        LocalStore.defaults.set(c.calendarIdentifier, forKey: LocalStore.Key.reminderList)
         return c
     }
 

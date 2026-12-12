@@ -112,17 +112,45 @@ public struct Conversation: Codable, Hashable, Identifiable, Sendable {
         if !turn.failed { lastRequestAt = turn.at }
     }
 
+    /// v2.0 §5.5: once the cache has expired, replaying the whole conversation cold costs more than it gives. It is
+    /// archived (Past Prompts keeps it) and the next message starts a new one with the full context. True if it did.
+    @discardableResult
+    public mutating func startFreshIfCold(archive: inout ConversationArchive, now: Date) -> Bool {
+        guard cacheExpired(now: now) else { return false }
+        archive.archive(self, now: now)
+        self = Conversation(startedAt: now)
+        return true
+    }
+
+    /// v2.0 §5.5: a message the Box handled without a model. It shows as the latest receipt (with Undo) but is no
+    /// part of what the model is sent, and doesn't count as a request (the cache clock is untouched).
+    @discardableResult
+    public mutating func addLocal(text: String, reply: String, receipt: BoxReceipt, at: Date) -> UUID {
+        let turn = ConversationTurn(at: at, text: text, userContent: .string(text), reply: reply,
+                                    applied: AppliedReport(changes: receipt.lines, problems: receipt.problems))
+        turns.append(turn)
+        return turn.id
+    }
+
     public func request(system: String, tool: AITool, userContent: JSONValue, maxTokens: Int,
-                        model: String = AIModel.sonnet, effort: String? = nil) -> AIRequest {
-        AIRequest(model: model, system: system, messages: messages + [AIMessage(role: "user", raw: userContent)],
+                        model: String = AIModel.sonnet, effort: String? = nil, now: Date? = nil) -> AIRequest {
+        AIRequest(model: model, system: system, messages: messages(now: now) + [AIMessage(role: "user", raw: userContent)],
                   tool: tool, maxTokens: maxTokens, effort: effort)
     }
 
     public var history: [ConversationTurn] { turns.filter(\.isInHistory) }
 
-    public var messages: [AIMessage] {
-        history.flatMap { t -> [AIMessage] in
-            [AIMessage(role: "user", raw: t.userContent), AIMessage(role: "assistant", raw: t.assistantContent ?? .array([]))]
+    public var messages: [AIMessage] { messages(now: nil) }
+
+    /// Screenshots before the newest cache gap (one at `now` included) are sent as "[image]": nothing cached reads
+    /// them, and the turns after a gap were sent that way, so a live session still gets its history byte for byte.
+    public func messages(now: Date?) -> [AIMessage] {
+        let h = history
+        var cut = h.indices.dropFirst().last { h[$0].at.timeIntervalSince(h[$0 - 1].at) >= ConversationPolicy.cacheTTL } ?? 0
+        if let now, cacheExpired(now: now) { cut = h.count }
+        return h.enumerated().flatMap { i, t -> [AIMessage] in
+            [AIMessage(role: "user", raw: i < cut ? ConversationArchive.withoutImages(t.userContent) : t.userContent),
+             AIMessage(role: "assistant", raw: t.assistantContent ?? .array([]))]
         }
     }
 
@@ -226,8 +254,9 @@ public enum ConversationPolicy {
         return "Student:\n" + (t.isEmpty ? (images.isEmpty ? "(empty)" : "(screenshots only)") : t)
     }
 
+    /// `live`: the server may still hold the session; only then are screenshots also put in the tool result.
     public static func userContent(for c: Conversation, text: String, images: [AIImage],
-                                   fullContext: String) -> JSONValue {
+                                   fullContext: String, live: Bool = true) -> JSONValue {
         let student = textBlock(studentText(text, images: images))
         let pics = images.map(image)
         guard let last = c.history.last else {
@@ -237,7 +266,7 @@ public enum ConversationPolicy {
         if let toolId = last.toolUseId {
             // Images go in the tool result (read by a live session) and top-level (read when history is replayed).
             blocks.append(.object(["type": .string("tool_result"), "tool_use_id": .string(toolId),
-                                   "content": .array([textBlock(last.applied.toolResultText)] + pics)]))
+                                   "content": .array([textBlock(last.applied.toolResultText)] + (live ? pics : []))]))
         } else {
             blocks.append(textBlock("[Your last answer: \(last.applied.toolResultText)]"))
         }

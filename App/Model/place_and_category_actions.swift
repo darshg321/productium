@@ -10,10 +10,9 @@ extension AppModel {
     func noteVisit(_ v: PlaceVisit) {
         state.trace.add(v)
         state.visits = Array(state.trace.visits.suffix(200))
-        if LocationService.shared.status == .authorizedAlways,
-           let place = state.places.first(where: { p in
+        if let place = state.places.first(where: { p in
                (p.id == "home" || p.id == "school")
-                   && PlaceSuggester.meters(p.latitude, p.longitude, v.latitude, v.longitude) <= p.radius
+                   && PlaceTime.distance(p.latitude, p.longitude, v.latitude, v.longitude) <= p.radius
            }) {
             recordSchoolArrival(place.id, at: v.arrival)
         }
@@ -21,7 +20,8 @@ extension AppModel {
         if let p = made.first { Task { await nameFromMap(p) } }
         log(.sensor, "visit", ["arrival": "\(v.arrival)", "departure": v.departure.map { "\($0)" } ?? "open",
                                "place": state.placeBook.place(for: v)?.title ?? "new"])
-        save()
+        commit(.save)
+        applyLocationNeed()
     }
 
     /// E2: the address names a new place when nothing better does (a school, "12 Oak St").
@@ -38,7 +38,7 @@ extension AppModel {
             mergePlace(p.id, into: same.id)
         }
         mergeSameNamedPlaces()
-        save()
+        commit(.save)
     }
 
     /// Places with the same name close together are one place (time there moves with it).
@@ -51,12 +51,17 @@ extension AppModel {
     }
 
     private static var lookingUp = false
+    /// When each place was last looked up: one that fails waits a day, so the others get their turn.
+    private static var lookedUp: [UUID: Date] = [:]
     /// Every place gets its street address (a few per refresh: the geocoder is rate-limited).
     func fillAddresses() async {
         guard !Self.lookingUp else { return }
         Self.lookingUp = true
         defer { Self.lookingUp = false }
-        for p in state.placeBook.places.filter({ $0.address == nil }).sorted(by: { $0.visits > $1.visits }).prefix(8) {
+        let dayAgo = Date().addingTimeInterval(-86400)
+        let due = state.placeBook.places.filter { $0.address == nil && (Self.lookedUp[$0.id] ?? .distantPast) < dayAgo }
+        for p in due.sorted(by: { $0.visits > $1.visits }).prefix(8) {
+            Self.lookedUp[p.id] = Date()
             await nameFromMap(p)
             try? await Task.sleep(nanoseconds: 1_200_000_000)
         }
@@ -67,43 +72,32 @@ extension AppModel {
         state.places.append(SavedPlace(id: "school", name: place.title, latitude: place.latitude,
                                        longitude: place.longitude, radius: place.radius))
         if state.integrations.location { LocationService.shared.monitor(state.places) }
-        save()
+        commit(.save)
     }
 
+    /// v2.0 §5.1: one commute detector. An arrival at school or home (a geofence, a visit, a stay) makes the trip from
+    /// when you really left; the walks (`recordSchoolWalks`) and then the usual length fill in when nothing saw it.
     func recordSchoolArrival(_ place: String, at arrival: Date) {
-        guard state.integrations.location, LocationService.shared.status == .authorizedAlways, isSchoolDay(arrival) else { return }
+        guard state.integrations.location, isSchoolDay(arrival) else { return }
         let towardSchool = place == "school"
         let origin = towardSchool ? "home" : "school"
-        let saved = state.places.first { $0.id == origin }
-        let geofence = LocalStore.defaults.double(forKey: "commute.departure.\(origin)")
-        let visit = saved.flatMap { p in
-            state.trace.visits.compactMap { v -> Date? in
-                guard let end = v.departure, end < arrival,
-                      PlaceSuggester.meters(p.latitude, p.longitude, v.latitude, v.longitude) <= p.radius else { return nil }
-                return end
-            }.max()
-        }
-        let observed = Date(timeIntervalSince1970: geofence)
-        let departure = max(observed < arrival ? observed : .distantPast, visit ?? .distantPast)
+        let geofence = LocalStore.defaults.double(forKey: LocalStore.Key.commuteDeparture(origin))
+        let departure = SchoolCommute.departure(from: state.places.first { $0.id == origin }, visits: state.trace.visits,
+                                                geofenceExit: geofence > 0 ? Date(timeIntervalSince1970: geofence) : nil, arrival: arrival)
         guard cal.isDate(departure, inSameDayAs: arrival), !towardSchool || isSchoolLeaveTime(departure) else { return }
         SchoolCommute.record(from: departure, to: arrival, towardSchool: towardSchool, entries: &state.entries)
     }
 
     func isSchoolLeaveTime(_ at: Date) -> Bool {
-        if let window = state.prefs.schoolLeaveWindow { return window.contains(at, calendar: cal) }
-        if let planned = state.entries.first(where: { $0.source == .plan && $0.title.plainKey == "walktoschool"
-            && cal.isDate($0.start, inSameDayAs: at) }) {
-            return abs(at.timeIntervalSince(planned.start)) <= 30 * 60
-        }
-        return SchoolLeaveWindow().contains(at, calendar: cal)
+        SchoolCommute.isLeaveTime(at, window: state.prefs.schoolLeaveWindow, entries: state.entries, calendar: cal)
     }
 
     func recordSchoolWalks(now: Date) {
-        guard state.integrations.location, LocationService.shared.status == .authorizedWhenInUse else { return }
         let today = Days.dayInterval(now, cal)
         guard isSchoolDay(now) else { return }
-        let schoolEnd = Days.expand(state.entries, in: today, now: now, book: state.dayRules, calendar: cal)
-            .filter { $0.entry.source != .plan && state.categories.isUnder($0.category, CategoryTree.school) }.map(\.end).max()
+        let classes = Days.expand(state.entries, in: today, now: now, book: state.dayRules, calendar: cal)
+            .filter { $0.entry.source != .plan && state.categories.isUnder($0.category, CategoryTree.school) }
+        let schoolEnd = classes.map(\.end).max()
         let rs = routines
         let walks = SchoolCommute.walks(state.motion, day: today, now: now, schoolEnd: schoolEnd, leaving: isSchoolLeaveTime,
                                         usual: (rs.first { $0.id == "to_school" }?.range, rs.first { $0.id == "from_school" }?.range))
@@ -113,23 +107,26 @@ extension AppModel {
         if let walk = walks.home {
             SchoolCommute.record(from: walk.start, to: walk.end, towardSchool: false, entries: &state.entries)
         }
-    }
-
-    /// Places you go to that you haven't named yet, most visited first (Today asks one at a time).
-    var placesToName: [Place] {
-        state.placeBook.places.filter { !$0.confirmed && $0.visits >= 2 && !state.dismissed.contains("place:\($0.id)") }
-            .sorted { $0.visits > $1.visits }
-    }
-
-    func skipNaming(_ id: UUID) {
-        state.dismissed.insert("place:\(id)")
-        save()
+        // The last fallback: nothing saw the trip, so it is the usual length from when you really left (the
+        // geofence's exit that day, else the first class or the last one's end). `record` keeps one each way.
+        func exit(_ place: String) -> Date? {
+            let at = LocalStore.defaults.double(forKey: LocalStore.Key.commuteDeparture(place))
+            return at > 0 && cal.isDate(Date(timeIntervalSince1970: at), inSameDayAs: now) ? Date(timeIntervalSince1970: at) : nil
+        }
+        if let first = classes.map(\.start).min(), first <= now, let usual = rs.first(where: { $0.id == "to_school" && $0.enabled })?.minutes {
+            let left = exit("home").flatMap { isSchoolLeaveTime($0) && $0 < first ? $0 : nil } ?? first.addingTimeInterval(-Double(usual) * 60)
+            SchoolCommute.estimate(departure: left, towardSchool: true, usualMinutes: usual, now: now, entries: &state.entries)
+        }
+        if let end = schoolEnd, end <= now, let usual = rs.first(where: { $0.id == "from_school" && $0.enabled })?.minutes {
+            let left = exit("school").flatMap { $0 >= end.addingTimeInterval(-30 * 60) ? $0 : nil } ?? end
+            SchoolCommute.estimate(departure: left, towardSchool: false, usualMinutes: usual, now: now, entries: &state.entries)
+        }
     }
 
     func renamePlace(_ id: UUID, _ name: String) {
         state.placeBook.name(id, name)
         mergeSameNamedPlaces()
-        save()
+        commit(.save)
     }
 
     /// H2: two places that are the same spot become one (the first keeps its name; time there moves with it).
@@ -137,8 +134,7 @@ extension AppModel {
         var es = state.entries
         state.placeBook.merge(keep, gone, entries: &es)
         state.entries = es
-        log(.sensor, "places_merged")
-        save()
+        commit(.save, log: LogLine(.sensor, "places_merged"))
     }
 
     func placeName(_ id: UUID?) -> String? { id.flatMap { pid in state.placeBook.places.first { $0.id == pid }?.title } }
@@ -161,7 +157,9 @@ extension AppModel {
     /// The taxonomy pass (C5): at most daily, when new leaves filled up or weekly.
     func taxonomyPass() async {
         let now = Date()
-        guard TaxonomyPass.due(tree: state.categories, entries: state.entries, log: state.taxonomy, now: now), aiAllowed(.taxonomy) else { return }
+        // v2.0 §5.5: background passes wait while the Box is busy (they share the server's few slots).
+        guard !busy.contains(.dump), TaxonomyPass.due(tree: state.categories, entries: state.entries, log: state.taxonomy, now: now),
+              aiAllowed(.taxonomy) else { return }
         state.taxonomy.lastRun = now
         aiWorking = "Sorting categories"
         defer { aiWorking = nil }
@@ -176,20 +174,22 @@ extension AppModel {
         state.categories = tree
         state.entries = es
         state.categoryRules = rules
+        state.remapCategories(run.merged ?? [:])
         state.taxonomy.runs.append(run)
         state.taxonomy.runs = Array(state.taxonomy.runs.suffix(30))
-        toast = run.lines.count == 1 ? run.lines[0] : "Tidied categories: \(run.lines.prefix(2).joined(separator: ", "))…"
-        save()
+        commit(.save, toast: run.lines.count == 1 ? run.lines[0] : "Tidied categories: \(run.lines.prefix(2).joined(separator: ", "))…")
     }
 
     func revertTaxonomy(_ id: UUID) {
-        guard let i = state.taxonomy.runs.firstIndex(where: { $0.id == id && !$0.reverted }) else { return }
-        var tree = state.categories, es = state.entries
-        TaxonomyPass.revert(state.taxonomy.runs[i], tree: &tree, entries: &es)
+        guard state.taxonomy.revertible == id, let i = state.taxonomy.runs.firstIndex(where: { $0.id == id }) else { return }
+        var tree = state.categories, es = state.entries, rules = state.categoryRules
+        let gone = TaxonomyPass.revert(state.taxonomy.runs[i], tree: &tree, entries: &es, rules: &rules)
         state.categories = tree
         state.entries = es
+        state.categoryRules = rules
+        state.remapCategories(gone)
         state.taxonomy.runs[i].reverted = true
-        replan()
+        commit(.replan)
     }
 
     /// "Never change this": the node becomes yours, so the pass leaves it alone.
@@ -212,19 +212,16 @@ extension AppModel {
 extension AppModel {
     func mergeActivities(_ s: MergeSuggestion) {
         guard ActivityIdentity.merge(s.from.id, into: s.into.id, in: &state.quickStarts, at: Date()) else { return }
-        log(.log, "activities_merged", ["from": s.from.title, "into": s.into.title])
-        toast = "Merged \(s.from.title) into \(s.into.title)."
-        save()
+        commit(.save, log: LogLine(.log, "activities_merged", ["from": s.from.title, "into": s.into.title]), toast: "Merged \(s.from.title) into \(s.into.title).")
     }
 
     func undoMerge(_ m: ActivityMerge) {
         ActivityIdentity.undo(m, in: &state.quickStarts)
-        log(.log, "activities_unmerged")
-        save()
+        commit(.save, log: LogLine(.log, "activities_unmerged"))
     }
 
     func keepApart(_ s: MergeSuggestion) {
         ActivityIdentity.keepApart(s, in: &state.quickStarts)
-        save()
+        commit(.save)
     }
 }

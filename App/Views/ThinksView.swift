@@ -18,18 +18,6 @@ struct ThinksView: View {
             } footer: {
                 Text("What Productium adjusted about how it plans and reminds you, from how your weeks went. Each one can be undone.")
             }
-            let reminders = model.state.policy.intentions.filter { $0.byStudent == true }
-            if !reminders.isEmpty {
-                Section("Your Reminders") {
-                    ForEach(reminders) { r in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(r.text)
-                            Text(r.trigger == IntentionNudge.Trigger.arriveHome ? "When you get home" : (r.time?.label ?? "")).font(.caption).foregroundStyle(.secondary)
-                        }
-                        .swipeActions { Button("Remove", role: .destructive) { model.removeReminder(r.id) } }
-                    }
-                }
-            }
             let gaps = model.state.telemetry.events.filter { $0.area == .gap && $0.name == "cant_do" }.suffix(30).reversed()
             if !gaps.isEmpty {
                 Section {
@@ -69,7 +57,7 @@ struct ThinksView: View {
                 let apps = Set(log.sessions.map(\.app)).sorted()
                 if apps.isEmpty { Text("Nothing counted yet.").foregroundStyle(.secondary) }
                 ForEach(apps, id: \.self) { a in
-                    LabeledContent(a, value: "usually \(log.typicalMinutes(a)) min a session")
+                    LabeledContent(a, value: "usually \(minutesLabel(log.typicalMinutes(a), .long)) a session")
                 }
                 ForEach(log.calibrationNotes, id: \.self) { Text($0).font(.footnote).foregroundStyle(.secondary) }
             }
@@ -163,7 +151,7 @@ struct ChangesView: View {
                 }
             }
             Section {
-                if model.busy.contains("review") {
+                if model.busy.contains(.review) {
                     HStack(spacing: 10) { ProgressView(); Text("Thinking about your week…").foregroundStyle(.secondary) }
                 } else {
                     Button("Why Do I Keep Putting Things Off?") {
@@ -196,7 +184,6 @@ struct ChangeRow: View {
         switch change.status {
         case .applied: return "Changed \(change.at.formatted(date: .abbreviated, time: .omitted))"
         case .reverted: return "Undone \((change.revertedAt ?? change.at).formatted(date: .abbreviated, time: .omitted))"
-        case .declined: return "You turned this down"
         }
     }
 

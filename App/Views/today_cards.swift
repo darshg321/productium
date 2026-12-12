@@ -1,0 +1,547 @@
+import SwiftUI
+import Charts
+import UniformTypeIdentifiers
+import ProductiumCore
+
+// MARK: - A paused session (in the running row's place)
+
+struct PausedCard: View {
+    @Environment(AppModel.self) private var model
+    let paused: PausedSession
+    let now: Date
+
+    var body: some View {
+        Card(padding: 14) {
+            HStack(spacing: 12) {
+                Image(systemName: "pause.fill")
+                    .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 40, height: 40).background(Color.orange, in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(paused.title).font(.headline).lineLimit(1)
+                    Text("Paused \(minutesLabel(max(0, Int(now.timeIntervalSince(paused.pausedAt) / 60))))")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 6)
+                RoundControl("Resume", "play.fill", .orange) { model.resumePaused(source: "home") }
+                RoundControl("Stop", "stop.fill", .red) { model.clearPause() }
+            }
+        }
+    }
+}
+
+// MARK: - What's running (one row above the box)
+
+struct RunningCard: View {
+    @Environment(AppModel.self) private var model
+    let entry: Entry
+    @State private var movingStart = false
+
+    var body: some View {
+        let tree = model.state.categories
+        let color = Theme.color(category: entry.category, tree: tree)
+        Card(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Image(systemName: Theme.symbol(category: entry.category, tree: tree))
+                        .font(.title2)
+                        .foregroundStyle(color)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(entry.title).font(.headline).lineLimit(2)
+                        if let goal = model.goalLine(for: entry) {
+                            Text(goal).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(timerInterval: entry.start...Date.distantFuture, countsDown: false)
+                            .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                        Button { movingStart = true } label: {
+                            Text("Started \(entry.start.hm)").font(.subheadline)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityHint("Changes when this started")
+                    }
+                    Spacer(minLength: 0)
+                    if let t = entry.taskId, model.state.items.contains(where: { $0.id == t && $0.isOpen }) {
+                        RoundControl("Done", "checkmark", .green) { model.complete(t) }
+                    }
+                    RoundControl("Pause", "pause.fill", .orange) { model.pauseRunning(source: "home") }
+                    RoundControl("Stop", "stop.fill", .red) { model.stopRunning(source: "home") }
+                }
+        }
+        }
+        .sheet(isPresented: $movingStart) {
+            StartTimeSheet(title: "\(entry.title) Started", initial: entry.start) { model.moveRunningStart(to: $0) }
+        }
+    }
+}
+
+// MARK: - Start / Switch To as a list, filtered by group
+
+struct StartList: View {
+    @Environment(AppModel.self) private var model
+    let now: Date
+    @State private var filter = Filter.suggested
+    @State private var showMore = false
+    @State private var editing: QuickStart?
+    @State private var picking: QuickStart?
+
+    enum Filter: String, CaseIterable, Identifiable {
+        case suggested = "Suggested", work = "Work", essentials = "Essentials", free = "Free"
+        var id: String { rawValue }
+    }
+
+    var body: some View {
+        let ranked = model.startButtons(now: now)
+        let running = model.running.map { CategoryRules.key($0.title) }
+        let all = (ranked.row + ranked.more).filter { !$0.keys.contains(running ?? "") }
+        let shown = rows(all)
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeader(model.running == nil ? "Start" : "Switch To", action: "All") { showMore = true }
+            if all.isEmpty {
+                Card {
+                    Text("Say “starting …” in the box once, and it shows up here.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            } else {
+                Picker("Show", selection: $filter) {
+                    ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Card(padding: 0) {
+                    VStack(spacing: 0) {
+                        if shown.isEmpty {
+                            Text("Nothing here yet").font(.subheadline).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                        }
+                        ForEach(Array(shown.enumerated()), id: \.element.id) { i, b in
+                            if i > 0 { Divider().padding(.leading, 58) }
+                            row(b, usual: filter == .suggested && i == 0)
+                        }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showMore) { MoreButtonsSheet(buttons: ranked.row + ranked.more) }
+        .sheet(item: $editing) { b in ButtonEditor(button: b) }
+        .sheet(item: $picking) { b in
+            StartTimeSheet(title: "Start \(b.title)", initial: Date().addingTimeInterval(-15 * 60)) { model.start(b, at: $0) }
+        }
+    }
+
+    private func rows(_ all: [QuickStart]) -> [QuickStart] {
+        let tree = model.state.categories
+        switch filter {
+        case .suggested: return Array(all.filter { tree.group($0.category) == .productive }.prefix(4))
+        case .work: return Array(all.filter { tree.group($0.category) == .productive }.prefix(6))
+        case .essentials: return Array(all.filter { tree.group($0.category) == .essential }.prefix(6))
+        case .free: return Array(all.filter { [.rest, .unproductive].contains(tree.group($0.category)) }.prefix(6))
+        }
+    }
+
+    private func row(_ b: QuickStart, usual: Bool) -> some View {
+        let tree = model.state.categories
+        return Button { model.start(b) } label: {
+            HStack(spacing: 14) {
+                IconTile(symbol: b.symbol ?? Theme.symbol(category: b.category, tree: tree),
+                         color: Theme.color(category: b.category, tree: tree), size: 30)
+                Text(b.title).foregroundStyle(.primary).lineLimit(1)
+                Spacer(minLength: 8)
+                if usual { Text("Usual now").font(.subheadline).foregroundStyle(.secondary) }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 50)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Start \(b.title)")
+        .contextMenu {
+            Section("Started Earlier") {
+                ForEach([5, 10, 15, 30], id: \.self) { m in
+                    Button("\(m) min ago", systemImage: "clock.arrow.circlepath") { model.start(b, at: Date().addingTimeInterval(-Double(m) * 60)) }
+                }
+                Button("Pick a Time…", systemImage: "clock") { picking = b }
+            }
+            Button("Rename or Change Category", systemImage: "pencil") { editing = b }
+            Button("Hide", systemImage: "eye.slash", role: .destructive) { model.hideTile(b) }
+        }
+    }
+}
+
+/// A Home Screen icon: the category's colour, its symbol in white, the name under it (onboarding's activity picker).
+struct TileLabel: View {
+    let title: String
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 58, height: 58)
+                .background(color, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .padding(4)
+            Text(title)
+                .font(.caption)
+                .lineLimit(1).minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Icons shrink a little under the finger, like the Home Screen.
+struct TilePress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
+    }
+}
+
+struct MoreButtonsSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let buttons: [QuickStart]
+
+    var body: some View {
+        let hidden = model.state.quickStarts.buttons.filter(\.removed).sorted { $0.title < $1.title }
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(buttons) { b in
+                        Button { model.start(b); dismiss() } label: {
+                            SettingsLabel(title: b.title, symbol: b.symbol ?? Theme.symbol(category: b.category, tree: model.state.categories),
+                                          color: Theme.color(category: b.category, tree: model.state.categories))
+                        }
+                        .foregroundStyle(.primary)
+                        .swipeActions { Button("Hide", role: .destructive) { model.hideTile(b) } }
+                    }
+                }
+                if !hidden.isEmpty {
+                    Section("Hidden") {
+                        ForEach(hidden) { b in
+                            Button { model.state.quickStarts.unhide(b.id); model.save() } label: {
+                                Label("Show \(b.title)", systemImage: "eye")
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Start")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+struct ButtonEditor: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let button: QuickStart
+    @State private var title = ""
+    @State private var category: CategoryID = CategoryTree.free
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Name", text: $title)
+                CategoryPicker(selection: $category)
+            }
+            .navigationTitle("Start Button")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        model.state.quickStarts.rename(button.id, to: title)
+                        model.state.quickStarts.recategorise(button.id, to: category)
+                        model.state.categoryRules.correct(title, from: button.category, to: category, at: Date())
+                        model.save()
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear { title = button.title; category = button.category }
+        }
+    }
+}
+
+// MARK: - Mood buttons
+
+struct MoodButtons: View {
+    @Environment(AppModel.self) private var model
+    let now: Date
+    static let faces: [(Int, String)] = [(1, "😞"), (2, "🙁"), (3, "😐"), (4, "🙂"), (5, "😄")]
+
+    var body: some View {
+        // Logged in the last 2 hours: nothing to ask (Review shows it).
+        if model.todayMood.map({ now.timeIntervalSince($0.at) >= 2 * 3600 }) ?? true {
+            Card {
+                HStack {
+                    Text("How are you feeling?").font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 4)
+                    ForEach(Self.faces, id: \.0) { m, face in
+                        Button(face) { withAnimation { model.logMood(m, energy: nil, note: model.running?.title) } }
+                            .font(.title2).buttonStyle(TilePress())
+                            .accessibilityLabel("Mood \(m) of 5")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// After you stop unfinished task work, once: how much is done, or how long is left.
+struct ProgressAskCard: View {
+    @Environment(AppModel.self) private var model
+    let item: WorkItem
+    @State private var editing = false
+    @State private var left = 30
+
+    var body: some View {
+        Card {
+            HStack {
+                Text("How far along is \(item.title)?").font(.subheadline.weight(.semibold)).lineLimit(2)
+                Spacer(minLength: 4)
+                Button { withAnimation { model.answerProgress(item.id) } } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless).foregroundStyle(.secondary).accessibilityLabel("Skip")
+            }
+            HStack(spacing: 8) {
+                ForEach(TaskProgress.Choice.allCases, id: \.self) { c in
+                    Button(c.title) { withAnimation { model.answerProgress(item.id, choice: c) } }
+                        .buttonStyle(.bordered).frame(maxWidth: .infinity)
+                }
+            }
+            .font(.subheadline.weight(.medium))
+            HStack(spacing: 16) {
+                Button("Done") { withAnimation { model.complete(item.id) } }
+                Button(editing ? "Cancel" : "Set Time Left") { editing.toggle() }
+            }
+            .font(.subheadline)
+            .buttonStyle(.borderless)
+            if editing {
+                Stepper(value: $left, in: 5...600, step: 5) { LabeledContent("Time Left", value: minutesLabel(left)) }
+                Button("Save") { withAnimation { model.answerProgress(item.id, left: left) } }.buttonStyle(.borderedProminent)
+            }
+        }
+        .onAppear { left = max(5, (TaskProgress.remaining(item, entries: model.state.entries, now: Date()) + 4) / 5 * 5) }
+    }
+}
+
+// MARK: - One question at a time
+
+struct QuestionCard: View {
+    @Environment(AppModel.self) private var model
+    let question: Inference
+    @State private var other = ""
+    @State private var typing = false
+    private var isTyping: Bool { typing || model.questionReplyID == question.id }
+
+    var body: some View {
+        Card {
+            CardHeader(title: question.questionText(now: Date(), calendar: model.cal) ?? "", symbol: "questionmark.bubble.fill", color: .purple)
+            ForEach(question.evidence, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+            HStack {
+                ForEach(question.answers.filter { $0.plainKey != "somethingelse" }, id: \.self) { a in
+                    Button(a) { withAnimation { model.resolveQuestion(question, a) } }.buttonStyle(.bordered)
+                }
+                Button("Something Else") {
+                    typing = !isTyping
+                    model.questionReplyID = nil
+                }.buttonStyle(.borderless)
+            }
+            .font(.subheadline)
+            if isTyping {
+                HStack {
+                    TextField("What happened?", text: $other).textFieldStyle(.roundedBorder)
+                    Button("Send") {
+                        let t = other
+                        other = ""
+                        typing = false
+                        model.resolveQuestion(question, "Something else")
+                        Task { await model.submit(t, source: .app, context: question.questionText(now: Date(), calendar: model.cal)) }
+                    }
+                    .disabled(other.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            Button("Not now") { model.dismissQuestion(question) }.font(.caption).buttonStyle(.borderless).foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: - Catch Up's two parts: what were you doing, and assumed time to confirm
+
+struct AssumedCard: View {
+    @Environment(AppModel.self) private var model
+    let now: Date
+    @State private var editing: DayEntry?
+
+    /// A queue, oldest first: answer the front one and the next slides up.
+    var body: some View {
+        let assumed = model.state.confirmationQueue(model.todaySlices(now), now: now, calendar: model.cal)
+        if let d = assumed.first {
+            let tree = model.state.categories
+            let next = assumed.dropFirst().first
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeader("Did These Happen?", action: assumed.count > 1 ? "Yes to All" : nil) {
+                    model.confirmAll(assumed)
+                }
+                PeekStack(remaining: assumed.count, next: next.map { "\($0.title) \($0.start.hm)" },
+                          onLeft: { model.reject(d) }, onRight: { model.confirm(d) }) {
+                    HStack(spacing: 12) {
+                        IconTile(symbol: Theme.symbol(category: d.category, tree: tree), color: Theme.color(category: d.category, tree: tree))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(d.title).font(.body).lineLimit(1)
+                            Text("\(d.start.hm) – \(d.end.hm)").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { editing = d }
+                        Spacer(minLength: 4)
+                        Button { model.confirm(d) } label: { Image(systemName: "checkmark.circle.fill") }.foregroundStyle(.green)
+                            .accessibilityLabel("Yes, \(d.title) happened")
+                        Button { model.reject(d) } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(Color(.systemGray3))
+                            .accessibilityLabel("No, \(d.title) didn't happen")
+                    }
+                    .font(.title2).buttonStyle(.borderless)
+                    .id(d.id)
+                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+                }
+                if assumed.count >= 3 {
+                    Button("None of These") { withAnimation { model.rejectAll(assumed) } }
+                        .font(.subheadline).buttonStyle(.borderless).foregroundStyle(.secondary).padding(.horizontal, 4)
+                }
+            }
+            .sheet(item: $editing) { EntrySheet(day: $0) }
+        }
+    }
+}
+
+/// When something started, on a wheel (the last 12 hours), with one-tap offsets.
+struct StartTimeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let onPick: (Date) -> Void
+    @State private var time: Date
+
+    init(title: String, initial: Date, onPick: @escaping (Date) -> Void) {
+        self.title = title
+        self.onPick = onPick
+        _time = State(initialValue: initial)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    DatePicker("Started", selection: $time, in: Date().addingTimeInterval(-12 * 3600)...Date(), displayedComponents: .hourAndMinute)
+                        .datePickerStyle(.wheel).labelsHidden().frame(maxWidth: .infinity)
+                }
+                Section {
+                    ForEach([5, 10, 15, 30], id: \.self) { m in
+                        Button("\(m) Minutes Ago") { time = Date().addingTimeInterval(-Double(m) * 60) }
+                    }
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { onPick(time); dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// Alerts, most urgent first, as a queue: setup problems, the free build about to stop opening, then one decision per
+/// deadline that doesn't fit. Planner notes without an action are in Settings, not here.
+struct AlertCard: View {
+    @Environment(AppModel.self) private var model
+    let now: Date
+
+    var body: some View {
+        let decisions = model.fitDecisions
+        let setup = model.setupProblems
+        if let p = setup.first {
+            PeekStack(remaining: setup.count + decisions.count, next: setup.dropFirst().first?.title ?? decisions.first?.title,
+                      onLeft: { model.dismissSetup(p) }, onRight: { model.fix(p) }) {
+                VStack(alignment: .leading, spacing: 10) {
+                    CardHeader(title: p.title, symbol: "exclamationmark.triangle.fill", color: .orange)
+                    Text(p.message).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 16) {
+                        Button(p.fixTitle) { model.fix(p) }
+                        Button("Not Now") { withAnimation { model.dismissSetup(p) } }
+                    }
+                    .font(.subheadline)
+                    .buttonStyle(.borderless)
+                }
+                .id(p.id)
+            }
+        } else if let expiry = model.signatureExpiry, expiry.timeIntervalSince(now) < 2 * 86400 {
+            PeekStack(remaining: 1 + decisions.count, next: decisions.first?.title) {
+                CardHeader(title: "Refresh Needed", symbol: "exclamationmark.triangle.fill", color: Theme.alert)
+                Text("This build stops opening \(expiry.relativeDay) at \(expiry.hm). Refresh or reinstall it before then.")
+                    .font(.subheadline)
+            }
+        } else if let d = decisions.first {
+            PeekStack(remaining: decisions.count, next: decisions.dropFirst().first?.title, onLeft: { model.snooze(d) }) {
+                FitDecisionView(decision: d, now: now)
+                    .id(d.acknowledgeKey)
+                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+            }
+        }
+    }
+}
+
+/// How short a deadline is, and the options in order, each saying whether it makes the work fit.
+struct FitDecisionView: View {
+    @Environment(AppModel.self) private var model
+    let decision: FitDecision
+    let now: Date
+    @State private var outcomes: [FitDecisions.Outcome]?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            CardHeader(title: "Doesn't Fit", symbol: "exclamationmark.triangle.fill", color: decision.critical ? Theme.alert : .orange)
+            Text(decision.message(now: now, calendar: model.cal)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            Text("Your free time is already counted. Pick what to give up, or keep the plan as it is.")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            // The assumption this rests on, with Correct / Pin / Undo one tap away.
+            if let cap = model.state.beliefs["study.schoolDayCapacity"] {
+                NavigationLink { BeliefDetail(id: cap.id, fallback: cap) } label: {
+                    Text("Assumes up to \(cap.display) of work on a school day (\(cap.confidence.title.lowercased())).")
+                        .font(.footnote).multilineTextAlignment(.leading)
+                }
+                .buttonStyle(.borderless)
+            }
+            if let outcomes {
+                ForEach(outcomes, id: \.option) { o in
+                    Button { model.choose(o.option, for: decision) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(o.option.title).font(.subheadline.weight(.semibold))
+                            Text(o.detail).font(.caption).foregroundStyle(o.restores ? Color.secondary : Color.orange)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityHint(o.detail)
+                }
+            } else {
+                ProgressView().controlSize(.small)
+            }
+            HStack(spacing: 16) {
+                Button("Keep Plan") { withAnimation { model.acknowledge(decision) } }
+                Button("Not Today") { withAnimation { model.snooze(decision) } }
+            }
+            .font(.subheadline)
+            .buttonStyle(.borderless)
+        }
+        .task(id: decision) { outcomes = await model.fitOutcomes(decision) }
+    }
+}

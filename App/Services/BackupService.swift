@@ -27,7 +27,7 @@ enum BackupService {
 
     /// Without a picked folder the backups go to Files → On My iPhone → Productium → Backups. That survives a bad
     /// update or a broken state, but not deleting the app; a folder in iCloud Drive survives that too.
-    static let defaultFolderName = "Backups"
+    nonisolated static let defaultFolderName = "Backups"
     static var defaultFolder: URL {
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(defaultFolderName, isDirectory: true)
@@ -44,8 +44,6 @@ enum BackupService {
         return url.lastPathComponent
     }
 
-    static func forget() { bookmark = nil }
-
     /// The folder, with access started (call `stopAccessingSecurityScopedResource` when done). No folder picked: the
     /// app's own Backups folder.
     static func open() throws -> URL {
@@ -61,97 +59,67 @@ enum BackupService {
     }
 
     /// Writes today's file and deletes all but the newest `BackupFiles.keep`. Returns the file's name.
-    static func write(_ data: Data, now: Date, calendar: Calendar) throws -> String {
+    static func write(_ data: Data, now: Date, calendar: Calendar) async throws -> String {
         let dir = try open()
         defer { dir.stopAccessingSecurityScopedResource() }
-        let name = BackupFiles.name(for: now, calendar: calendar)
-        var coordinated: NSError?
-        var failed: Error?
-        NSFileCoordinator().coordinate(writingItemAt: dir.appendingPathComponent(name), options: .forReplacing, error: &coordinated) { url in
-            do { try data.write(to: url, options: .atomic) } catch { failed = error }
-        }
-        if let e = coordinated ?? failed { throw e }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        for old in BackupFiles.toDelete(names) { try? FileManager.default.removeItem(at: dir.appendingPathComponent(old)) }
-        return name
+        return try await store(data, in: dir, name: BackupFiles.name(for: now, calendar: calendar, dev: AppInfo.isDev), dev: AppInfo.isDev)
     }
 
-    /// The newest backup in the folder (H2: offered before onboarding on a fresh install).
-    static func newest() -> ExportBundle? {
+    /// The app's own Backups folder, for when the picked folder can't be written.
+    static func writeDefault(_ data: Data, now: Date, calendar: Calendar) async throws -> String {
+        try await store(data, in: defaultFolder, name: BackupFiles.name(for: now, calendar: calendar, dev: AppInfo.isDev), dev: AppInfo.isDev)
+    }
+
+    /// Off the main actor: a folder in iCloud Drive can wait on a download.
+    nonisolated private static func store(_ data: Data, in dir: URL, name: String, dev: Bool) async throws -> String {
+        try await Task.detached(priority: .utility) {
+            var coordinated: NSError?
+            var failed: Error?
+            NSFileCoordinator().coordinate(writingItemAt: dir.appendingPathComponent(name), options: .forReplacing, error: &coordinated) { url in
+                do { try data.write(to: url, options: .atomic) } catch { failed = error }
+            }
+            if let e = coordinated ?? failed { throw e }
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            for old in BackupFiles.toDelete(names, dev: dev) { try? FileManager.default.removeItem(at: dir.appendingPathComponent(old)) }
+            return name
+        }.value
+    }
+
+    /// The newest backup of this build in the folder (H2: offered before onboarding on a fresh install).
+    static func newest() async -> ExportBundle? {
         guard let dir = try? open() else { return nil }
         defer { dir.stopAccessingSecurityScopedResource() }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        for name in BackupFiles.ours(names) {
+        let dev = AppInfo.isDev, appId = Bundle.main.bundleIdentifier
+        return await Task.detached(priority: .userInitiated) { () -> ExportBundle? in
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            for name in BackupFiles.ours(names, dev: dev) {
+                var coordinated: NSError?
+                var data: Data?
+                NSFileCoordinator().coordinate(readingItemAt: dir.appendingPathComponent(name), options: [], error: &coordinated) { url in
+                    data = try? Data(contentsOf: url)
+                }
+                if let data, let b = try? ExportBundle.read(data), BackupFiles.isOurs(b, appId: appId) { return b }
+            }
+            return nil
+        }.value
+    }
+
+    /// A picked file, read off the main actor (coordinated, so one in iCloud Drive is downloaded first).
+    nonisolated static func read(_ url: URL) async throws -> ExportBundle {
+        try await Task.detached(priority: .userInitiated) {
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
             var coordinated: NSError?
-            var data: Data?
-            NSFileCoordinator().coordinate(readingItemAt: dir.appendingPathComponent(name), options: [], error: &coordinated) { url in
-                data = try? Data(contentsOf: url)
+            var read: Result<Data, Error> = .failure(ExportBundle.ReadError.unreadable("the file couldn't be opened"))
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinated) { u in
+                read = Result { try Data(contentsOf: u, options: .mappedIfSafe) }
             }
-            if let data, let b = try? ExportBundle.read(data) { return b }
-        }
-        return nil
-    }
-}
-
-extension AppModel {
-    /// H1: twice a day (background refresh, and on launch if the last is over 12 h old); v1.6.1: also to the server.
-    func backupIfDue(force: Bool = false) async {
-        // v1.6 G2: one write at a time; taps while it writes are the same backup.
-        guard !backingUp, state.onboarded else { return }
-        let now = Date()
-        let localDue = force || BackupFiles.isDue(last: state.backup.lastWrite, now: now)
-        let serverDue = ClaudeClient.shared.serverConfigured
-            && (force || BackupFiles.isDue(last: ServerBackup.lastAt, now: now))
-        guard localDue || serverDue else { return }
-        backingUp = true
-        defer { backingUp = false }
-        let data: Data
-        do {
-            data = try await backupData()
-        } catch {
-            recordBackupError(error)
-            save()
-            return
-        }
-        if localDue {
-            do {
-                let name = try BackupService.write(data, now: Date(), calendar: cal)
-                lastBackupBytes = data.count
-                state.backup.lastWrite = Date()
-                state.backup.lastFile = name
-                state.backup.lastError = nil
-                log(.storage, "backup_written", ["file": name, "bytes": "\(data.count)"])
-            } catch {
-                recordBackupError(error)
+            if let coordinated { throw ExportBundle.ReadError.unreadable(coordinated.localizedDescription) }
+            let data: Data
+            do { data = try read.get() } catch let e as ExportBundle.ReadError { throw e } catch {
+                throw ExportBundle.ReadError.unreadable(error.localizedDescription)
             }
-        }
-        if serverDue { await uploadServerBackup(data) }
-        save()
-    }
-
-    private func recordBackupError(_ error: Error) {
-        state.backup.lastError = error.localizedDescription
-        state.backup.lastErrorAt = Date()
-        log(.storage, "backup_failed", level: .error, ["error": "\(error)"])
-    }
-
-    /// Settings → Backup and onboarding: the folder the daily file goes to.
-    func chooseBackupFolder(_ url: URL) {
-        do {
-            state.backup.folderName = try BackupService.choose(url)
-            state.backup.lastError = nil
-            log(.storage, "backup_folder", ["name": state.backup.folderName ?? ""])
-            Task { await backupIfDue(force: true) }
-        } catch {
-            state.backup.lastError = error.localizedDescription
-            state.backup.lastErrorAt = Date()
-        }
-        save()
-    }
-
-    /// H2: a fresh install that can still reach the old backup folder.
-    func backupToOffer() -> RestorePreview? {
-        guard !state.onboarded, BackupService.hasFolder, let b = BackupService.newest() else { return nil }
-        return RestorePreview(exportedAt: b.exportedAt, summary: BackupFiles.offer(b, now: Date(), calendar: cal), bundle: b)
+            return try ExportBundle.read(data)
+        }.value
     }
 }

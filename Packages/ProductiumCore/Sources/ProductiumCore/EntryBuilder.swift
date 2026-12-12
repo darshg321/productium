@@ -55,7 +55,8 @@ public enum EntryBuilder {
                 }
                 written.append(id)
             }
-            if let last = mine.last(where: { $0.start < mid }), last.end > night.start, last.end < end {
+            // Sleep starts after the last real use (merged, three minutes or more), not a glance at the clock.
+            if let last = spans.last(where: { $0.start < mid }), last.end > night.start, last.end < end {
                 if let k = entries.firstIndex(where: { $0.id == night.id }) { entries[k].start = max(entries[k].start, last.end) }
             }
         }

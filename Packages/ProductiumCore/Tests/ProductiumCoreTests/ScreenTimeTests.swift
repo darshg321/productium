@@ -4,22 +4,6 @@ import XCTest
 final class ScreenTimeTests: XCTestCase {
     let cal = Fx.cal
 
-    func state() -> DumpState {
-        DumpState(items: [], moods: [], screen: [], prefs: Preferences())
-    }
-
-    func app(_ n: String, _ m: Int, _ c: String? = nil) -> JSONValue {
-        var o: [String: JSONValue] = ["name": .string(n), "minutes": .number(Double(m))]
-        if let c { o["category"] = .string(c) }
-        return .object(o)
-    }
-
-
-
-
-
-
-
     func testJunkRowsAndMoreThanADayAreRefused() {
         var st = AppState()
         var me = AboutMe()
@@ -60,7 +44,6 @@ final class ScreenTimeTests: XCTestCase {
         XCTAssertEqual(series[.notifications]?.points[day]?.value, 120)
     }
 
-
     func testScrollingSessionsPaintExactlyAndScreenshotMinutesAreEstimated() {
         let sessions = [ScrollSession(app: "Instagram", openedAt: Fx.mon(17), endedAt: Fx.mon(17, 30), endSource: .closed),
                         ScrollSession(app: "Slack", openedAt: Fx.mon(18), endedAt: Fx.mon(18, 20), endSource: .closed)]
@@ -87,13 +70,17 @@ final class ScreenTimeTests: XCTestCase {
         XCTAssertTrue(scroll.allSatisfy(\.inferred))
         XCTAssertEqual(TimelineBuilder.totals(segs, screen: inputs.screen)[.screen], 90)
     }
+
+    func testAMessagingAppByItsFirstWord() {
+        XCTAssertTrue(AppKinds.isMessaging("WhatsApp Messenger"))
+        XCTAssertTrue(AppKinds.isMessaging("Discord"))
+        XCTAssertFalse(AppKinds.isMessaging("Lineage"))
+    }
 }
 
 /// v1.1 C6/C8: every kind of Screen Time screenshot reaches the numbers Review shows.
 final class ScreenSeriesTests: XCTestCase {
     let cal = Fx.cal
-    let base = ShotFx.self
-
 
     func week(ending now: Date) -> [Date] {
         (0..<7).reversed().map { cal.date(byAdding: .day, value: -$0, to: cal.startOfDay(for: now))! }
@@ -114,9 +101,6 @@ final class ScreenSeriesTests: XCTestCase {
                        cal.date(from: DateComponents(year: 2026, month: 12, day: 30)), "across New Year")
     }
 
-
-
-
     func testScreenshotsWinOverShortcutsAndOldNumbersAreRecomputed() {
         let shot = ScreenDay(day: Fx.mon(0), distractingMinutes: 68, totalMinutes: 202,
                              apps: [AppUsage(name: "Instagram", minutes: 96, distracting: true),
@@ -131,15 +115,18 @@ final class ScreenSeriesTests: XCTestCase {
     }
 }
 
-enum ShotFx {
-    static func state() -> DumpState {
-        DumpState(items: [], moods: [], screen: [], prefs: Preferences())
+final class AutomationTests: XCTestCase {
+    func testOldAutomationsThatKeepRunningAreShownNextToNewOnes() {
+        let now = Fx.mon(12)
+        var x = SetupProblems.Input(now: now)
+        x.oldAutomationSeen = now.addingTimeInterval(-60)
+        x.categoryAutomationSeen = now.addingTimeInterval(-600)
+        x.oldAutomationRuns = SetupProblems.oldRunsToFlag - 1
+        XCTAssertFalse(SetupProblems.find(x).contains { $0.fix == .shortcutsGuide }, "a stray old run")
+        x.oldAutomationRuns = 97
+        x.oldAutomationNames = ["Opened an App", "Closed a Distracting App"]
+        let card = SetupProblems.find(x).first { $0.fix == .shortcutsGuide }
+        XCTAssertNotNil(card)
+        XCTAssertTrue(card?.message.contains("Closed a Distracting App, Opened an App") ?? false)
     }
-
-    static func app(_ n: String, _ m: Int, _ c: String? = nil) -> JSONValue {
-        var o: [String: JSONValue] = ["name": .string(n), "minutes": .number(Double(m))]
-        if let c { o["category"] = .string(c) }
-        return .object(o)
-    }
-
 }

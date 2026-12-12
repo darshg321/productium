@@ -40,8 +40,7 @@ extension JSONValue: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, Ex
     public init(dictionaryLiteral v: (String, JSONValue)...) { self = .object(Dictionary(v, uniquingKeysWith: { _, b in b })) }
 
     public static func encoding<T: Encodable>(_ v: T) -> JSONValue? {
-        let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601
-        return (try? e.encode(v)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+        (try? ExportBundle.compactEncoder().encode(v)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
     }
 
     public var stringValue: String? { if case .string(let s) = self { return s }; return nil }
@@ -170,10 +169,12 @@ public struct AIRequest: Encodable, Sendable {
     public var output_config: OutputConfig?
     public var tools: [AITool]?
     public var tool_choice: ToolChoice?
+    /// v2.0: ask for the reply as an event stream (`MessageStream` puts it back together).
+    public var stream: Bool?
     // Sent as the x-cache-ttl header, not in the body.
     public var cacheTTL: Int?
 
-    enum CodingKeys: String, CodingKey { case model, max_tokens, system, messages, output_config, tools, tool_choice }
+    enum CodingKeys: String, CodingKey { case model, max_tokens, system, messages, output_config, tools, tool_choice, stream }
 
     public init(model: String = AIModel.sonnet, system: String, messages: [AIMessage], schema: JSONValue? = nil,
                 maxTokens: Int = 600, cacheTTL: Int? = nil, effort: String? = nil) {
@@ -191,6 +192,14 @@ public struct AIRequest: Encodable, Sendable {
         self.init(model: model, system: system, messages: messages, schema: nil, maxTokens: maxTokens, effort: effort)
         self.tools = [tool]
         self.tool_choice = ToolChoice(name: tool.name)
+    }
+
+    /// The second attempt: no cache TTL, and twice the room when the first ran out of tokens.
+    public func retry(after res: AIResponse) -> AIRequest {
+        var again = self
+        again.cacheTTL = nil
+        if res.isTruncated { again.max_tokens = max_tokens * 2 }
+        return again
     }
 
     public var answerSchema: JSONValue? {
@@ -233,22 +242,7 @@ public struct Decomposition: Codable, Hashable, Sendable {
     public var rationale: String
 }
 
-public struct WeeklyReview: Codable, Hashable, Sendable {
-    public var headline: String
-    public var wins: [String]
-    public var suggestions: [String]
-
-    public init(headline: String, wins: [String], suggestions: [String]) {
-        self.headline = headline
-        self.wins = wins
-        self.suggestions = suggestions
-    }
-
-    public var cleaned: WeeklyReview {
-        WeeklyReview(headline: ModelText.clean(headline), wins: ModelText.bullets(wins), suggestions: ModelText.bullets(suggestions))
-    }
-}
-
+/// The insight pass's written Weekly Note; `WeekSummary` (built by `WeekReview`) is Review's computed week.
 public enum Schemas {
     static func obj(_ props: [String: JSONValue], required: [String]) -> JSONValue {
         .object(["type": .string("object"), "properties": .object(props),
@@ -296,8 +290,8 @@ public enum Prompts {
     }
 
     public static func context(now: Date, items: [WorkItem], plan: Plan, summary: PeriodSummary?, moods: [MoodEntry],
-                               taper: ScreenTaper, learned: LearnedModel, calendar cal: Calendar,
-                               aboutMe: AboutMe = .empty, beliefs: String? = nil, changes: String? = nil) -> String {
+                               learned: LearnedModel, calendar cal: Calendar,
+                               aboutMe: AboutMe = .empty, beliefs: String? = nil, changes: String? = nil, entries: [Entry] = []) -> String {
         let df = DateFormatter.local("EEE MMM d HH:mm", cal)
         var lines = ["Now: \(df.string(from: now))"]
         if !aboutMe.isEmpty { lines.append(aboutMe.promptText) }
@@ -305,7 +299,7 @@ public enum Prompts {
         if let changes { lines.append(changes) }
         let open = items.filter { $0.isOpen && $0.parentId == nil }.sorted { $0.due < $1.due }.prefix(8)
         if !open.isEmpty {
-            lines.append("Coming up: " + open.map { "\($0.title) (\(df.string(from: $0.due)), \($0.completedMinutes)/\($0.estimateMinutes)m)" }
+            lines.append("Coming up: " + open.map { "\($0.title) (\(df.string(from: $0.due)), \(TaskProgress.logged($0.id, entries: entries, now: now))/\($0.estimateMinutes)m)" }
                 .joined(separator: "; "))
         }
         if !plan.warnings.isEmpty { lines.append("Planner warnings: " + plan.warnings.map(\.message).joined(separator: " | ")) }
@@ -320,7 +314,6 @@ public enum Prompts {
             if !s.bestHours.isEmpty { lines.append("Most reliable hours: \(s.bestHours.map { "\($0):00" }.joined(separator: ", "))") }
             if !s.patterns.isEmpty { lines.append("Patterns: " + s.patterns.joined(separator: " ")) }
         }
-        if let t = taper.targetMinutes { lines.append("Screen-time daily limit: \(minutesLabel(t)) (baseline \(minutesLabel(taper.baselineMinutes ?? t)))") }
         lines.append(String(format: "Adherence (EWMA): %.0f%%, focus block: %d min", learned.adherence * 100, Int(learned.focusMinutes)))
         if let m = moods.last { lines.append("Latest mood: \(m.mood)/5\(m.note.map { " – \($0)" } ?? "")") }
         return lines.joined(separator: "\n")
@@ -340,7 +333,10 @@ public enum AIMapper {
             f.timeZone = timeZone
             f.dateFormat = fmt
             if let d = f.date(from: s) {
-                return fmt == "yyyy-MM-dd" ? d.addingTimeInterval(23 * 3600 + 59 * 60) : d
+                guard fmt == "yyyy-MM-dd" else { return d }
+                var cal = Calendar(identifier: .gregorian)
+                cal.timeZone = timeZone
+                return Days.endOfDay(d, cal)
             }
         }
         return nil

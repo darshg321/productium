@@ -82,15 +82,23 @@ public enum TaskBoard {
         return q.split(separator: " ").allSatisfy { hay.contains($0) }
     }
 
-    /// v1.8: with `entries`, what's left after logged work and your progress answers (`TaskProgress`).
-    public static func minutesLeft(_ item: WorkItem, steps: [WorkItem], factor: Double, entries: [Entry]? = nil, now: Date = Date()) -> Int {
+    /// What's left after logged work and your progress answers (`TaskProgress`).
+    public static func minutesLeft(_ item: WorkItem, steps: [WorkItem], factor: Double, entries: [Entry], now: Date) -> Int {
         guard item.isOpen else { return 0 }
-        func left(_ t: WorkItem) -> Int {
-            if let entries { return Int(Double(TaskProgress.remaining(t, entries: entries, now: now)) * factor) }
-            return max(0, Int(Double(t.estimateMinutes) * factor) - t.completedMinutes)
-        }
+        func left(_ t: WorkItem) -> Int { Int(Double(TaskProgress.remaining(t, entries: entries, now: now)) * factor) }
         if !steps.isEmpty { return steps.filter { $0.isOpen }.reduce(0) { $0 + left($1) } }
         return left(item)
+    }
+
+    /// v2.0: the first day whose queue holds the task (or one of its steps) and the minutes it asks: a day, never a
+    /// clock time.
+    public static func nextAsk(for item: WorkItem, steps: [WorkItem], plan: Plan) -> (day: Date, minutes: Int)? {
+        let ids = Set([item.id] + steps.map(\.id))
+        for d in plan.days ?? [] {
+            let minutes = d.queue.filter { ids.contains($0.itemId) }.reduce(0) { $0 + $1.minutes }
+            if minutes > 0 { return (d.day, minutes) }
+        }
+        return nil
     }
 
     public static func nextSession(for item: WorkItem, steps: [WorkItem], plan: Plan, now: Date) -> PlannedBlock? {
@@ -99,7 +107,7 @@ public enum TaskBoard {
     }
 
     public static func summary(items: [WorkItem], plan: Plan, factor: (TaskKind) -> Double, now: Date,
-                               calendar cal: Calendar, entries: [Entry]? = nil) -> TaskSummary {
+                               calendar cal: Calendar, entries: [Entry]) -> TaskSummary {
         let top = items.filter { $0.parentId == nil && $0.isOpen }
         let steps = Dictionary(grouping: items.filter { $0.parentId != nil }, by: { $0.parentId! })
         let week = cal.date(byAdding: .day, value: 7, to: cal.startOfDay(for: now))!

@@ -20,8 +20,10 @@ $P apps rm $NET "$bundle" Documents/test/results.txt >/dev/null 2>&1 || true
 $P apps push $NET "$bundle" "$script" Documents/test/commands.txt
 echo "Script sent. Open Productium Dev on the phone and leave it in front until this finishes."
 tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+done=""
 for i in $(seq 1 300); do
-  if $P apps pull $NET "$bundle" Documents/test/results.txt "$tmp/results.txt" >/dev/null 2>&1 && grep -q '^DONE' "$tmp/results.txt"; then break; fi
+  if $P apps pull $NET "$bundle" Documents/test/results.txt "$tmp/results.txt" >/dev/null 2>&1 && grep -q '^DONE' "$tmp/results.txt"; then done=1; break; fi
   [ $((i % 15)) -eq 0 ] && echo "…waiting ($( (wc -l < "$tmp/results.txt") 2>/dev/null || echo 0) lines done)"
   sleep 2
 done
@@ -30,3 +32,6 @@ mkdir -p "$out"
 $P apps pull $NET "$bundle" Documents/test "$out"
 cat "$out"/results.txt 2>/dev/null || find "$out" -name results.txt -exec cat {} \;
 echo "→ $out"
+[ -n "$done" ] || { echo "Timed out after 10 minutes without DONE" >&2; exit 1; }
+grep -q '^error' "$out"/results.txt 2>/dev/null && { echo "Some steps failed" >&2; exit 1; }
+exit 0

@@ -27,19 +27,16 @@ public struct Integrations: Codable, Hashable, Sendable {
     public var healthNeedsRequest = false
     /// v1.2 M9: open tasks mirrored into a "Productium" list in Reminders.
     public var reminders = false
-    /// v1.2 M5: new Screen Time screenshots read on the phone.
-    public var photos = false
 
     public init() {}
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        func v(_ k: CodingKeys, _ d: Bool) -> Bool { (try? c.decodeIfPresent(Bool.self, forKey: k)) ?? d }
-        health = v(.health, false); calendarImport = v(.calendarImport, false); calendarExport = v(.calendarExport, false)
-        location = v(.location, false); alarms = v(.alarms, false)
-        notifications = v(.notifications, false); motion = v(.motion, false)
-        healthNeedsRequest = v(.healthNeedsRequest, false)
-        reminders = v(.reminders, false); photos = v(.photos, false)
+        health = c.lenient(.health, false); calendarImport = c.lenient(.calendarImport, false); calendarExport = c.lenient(.calendarExport, false)
+        location = c.lenient(.location, false); alarms = c.lenient(.alarms, false)
+        notifications = c.lenient(.notifications, false); motion = c.lenient(.motion, false)
+        healthNeedsRequest = c.lenient(.healthNeedsRequest, false)
+        reminders = c.lenient(.reminders, false)
     }
 }
 
@@ -72,7 +69,7 @@ public struct Feedback: Codable, Hashable, Identifiable, Sendable {
 
 public struct AppState: Codable, Sendable {
     /// 8 = v1.6, the first of the new line (`Migrations`); older stored data is refused with `BeforeBaseline`.
-    public static let schema = 16
+    public static let schema = 20
     public var schema = AppState.schema
     public var onboarded = false
     /// v1.2 Part 0: everything timed (classes, events, sessions, sleep, the log, the plan's blocks).
@@ -83,8 +80,6 @@ public struct AppState: Codable, Sendable {
     public var categories = CategoryTree()
     /// v1.2: what each day's plan asked for, per task, kept as the plan changes during the day (`Accountability`).
     public var dayPlans: [DayKey: [UUID: Int]] = [:]
-    /// v1.2 F3: charts pinned to Review. Only the query is kept; the numbers are computed live from the log.
-    public var pinnedCharts: [PinnedChart] = []
     /// v1.2 C5: the taxonomy pass's runs (each can be reverted).
     public var taxonomy = TaxonomyLog()
     /// v1.2 P2: the patterns the last insight pass chose (shown in Review → Today and the Weekly Note).
@@ -95,7 +90,6 @@ public struct AppState: Codable, Sendable {
     public var taskHistory = TaskHistory()
     /// v1.2 Part I: your goals and the AI's (the built-in tracking goal is `Goal.trackingGaps`, not stored).
     public var goals: [Goal] = []
-    public var lifeGoals: [LifeGoal] = []
     /// v1.2 D4 / A7: what the tracking prompts asked and when you answered.
     public var prompts = PromptLog()
     /// v1.2 D2: start buttons.
@@ -130,7 +124,6 @@ public struct AppState: Codable, Sendable {
     public var learned = LearnedModel()
     public var beliefs = Beliefs()
     public var policy = BehaviourPolicy()
-    public var taper = ScreenTaper()
     public var plan: Plan = .empty
     public var places: [SavedPlace] = []
     public var visits: [PlaceVisit] = []
@@ -138,7 +131,8 @@ public struct AppState: Codable, Sendable {
     public var placeBook = PlaceBook()
     public var trace = LocationTrace()
     public var integrations = Integrations()
-    public var review: WeeklyReview?
+    /// v2.0 §5.8: what the weekly review found (at most three), each with its evidence and one change to apply.
+    public var findings: [ReviewFinding] = []
     public var reviewAt: Date?
     public var conversation = Conversation(startedAt: Date())
     public var archive = ConversationArchive()
@@ -148,11 +142,6 @@ public struct AppState: Codable, Sendable {
     public var changes = ChangeLog()
     /// When the insight pass last ran.
     public var insightAt: Date?
-    /// Celebrations (v1.1 F): what was shown and how much the student wants.
-    public var rewards = RewardLog()
-    /// Which Life Metrics tiles show on Review, in order (G3).
-    public var metricTiles: [MetricID] = MetricID.defaultTiles
-    public var rewardSettings = RewardSettings()
     public var appOpens: [Date] = []
     public var usage = UsageLedger()
     public var snoozed: [UUID: Date] = [:]
@@ -162,17 +151,17 @@ public struct AppState: Codable, Sendable {
     public var feedback: [Feedback] = []
     /// v1.6 C1: a session on pause (nil: nothing paused).
     public var paused: PausedSession?
-    /// v1.8: the one optional change from Review you chose to try, followed up the next week.
-    public var experiment: ReviewExperiment?
+    /// v2.0: a running entry the app ended by itself, until you say when it really ended.
+    public var runaway: RunawayStop?
+    /// v2.0 §5.6: closed days, the streak's freezes, bonuses and each day's hours (what levels are made of).
+    public var ledger = DayLedger()
 
     public var dumpState: DumpState {
         get {
             var ds = DumpState(items: items, moods: moods, screen: screen, prefs: prefs, policy: policy,
                       progress: progress, beliefs: beliefs, scrollingApps: scrollingApps, screenAverages: screenAverages)
             ds.dayRules = dayRules
-            ds.metricTiles = metricTiles
             ds.alarmsAllowed = integrations.alarms
-            ds.rewardSettings = rewardSettings
             ds.quickStarts = quickStarts
             ds.quickStartUse = quickStarts.lastUse(entries)
             ds.categories = categories
@@ -189,8 +178,6 @@ public struct AppState: Codable, Sendable {
             scrollingApps = newValue.scrollingApps
             screenAverages = newValue.screenAverages
             dayRules = newValue.dayRules
-            metricTiles = newValue.metricTiles
-            rewardSettings = newValue.rewardSettings
             quickStarts = newValue.quickStarts
         }
     }
@@ -207,57 +194,57 @@ public struct AppState: Codable, Sendable {
         return [told, archived, said, appOpens.min(), items.lazy.map(\.createdAt).min()].compactMap { $0 }.min()
     }
 
-    // Lenient so a build that adds a field never wipes stored data.
+    // Lenient so a build that adds a field never wipes stored data; one bad element never empties an array.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppState()
-        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? def }
+        let report = decoder.userInfo[DecodeReport.key] as? DecodeReport
+        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { c.lenient(k, def) { report?.unreadKeys.append($0.stringValue) } }
+        func list<T: Decodable>(_ k: CodingKeys, _ def: [T]) -> [T] { c.lossy(k, def) { report?.unreadKeys.append($0) } }
         let stored = v(.schema, 0)
         guard stored >= Migrations.oldest else { throw BeforeBaseline(schema: stored) }
+        guard stored <= AppState.schema else { throw NewerSchema(schema: stored) }
         onboarded = v(.onboarded, d.onboarded)
-        entries = v(.entries, d.entries)
-        rules = v(.rules, d.rules)
+        entries = list(.entries, d.entries)
+        rules = list(.rules, d.rules)
         categories = v(.categories, d.categories)
         dayPlans = v(.dayPlans, d.dayPlans)
         telemetry = v(.telemetry, d.telemetry)
         leaderboard = v(.leaderboard, d.leaderboard)
         outbox = v(.outbox, d.outbox)
         prompts = v(.prompts, d.prompts)
-        goals = v(.goals, d.goals)
-        lifeGoals = v(.lifeGoals, d.lifeGoals)
+        goals = list(.goals, d.goals)
         taskHistory = v(.taskHistory, d.taskHistory)
         inference = v(.inference, d.inference)
         taxonomy = v(.taxonomy, d.taxonomy)
-        patterns = v(.patterns, d.patterns)
+        patterns = list(.patterns, d.patterns)
         quickStarts = v(.quickStarts, d.quickStarts)
         categoryRules = v(.categoryRules, d.categoryRules)
-        pinnedCharts = v(.pinnedCharts, d.pinnedCharts)
         prefs = v(.prefs, d.prefs)
-        items = v(.items, d.items)
+        items = list(.items, d.items)
         taskApprovalReceipts = v(.taskApprovalReceipts, d.taskApprovalReceipts)
         planHistory = v(.planHistory, d.planHistory)
         plannedBedtimes = v(.plannedBedtimes, d.plannedBedtimes)
-        progress = v(.progress, d.progress)
-        moods = v(.moods, d.moods)
-        health = v(.health, d.health)
+        progress = list(.progress, d.progress)
+        moods = list(.moods, d.moods)
+        health = list(.health, d.health)
         healthReads = v(.healthReads, d.healthReads)
-        motion = v(.motion, d.motion)
-        screen = v(.screen, d.screen)
-        screenAverages = v(.screenAverages, d.screenAverages)
+        motion = list(.motion, d.motion)
+        screen = list(.screen, d.screen)
+        screenAverages = list(.screenAverages, d.screenAverages)
         scrollingApps = v(.scrollingApps, d.scrollingApps)
         dayRules = v(.dayRules, d.dayRules)
-        approvals = v(.approvals, d.approvals)
+        approvals = list(.approvals, d.approvals)
         learned = v(.learned, d.learned)
         beliefs = v(.beliefs, d.beliefs)
         policy = v(.policy, d.policy)
-        taper = v(.taper, d.taper)
         plan = v(.plan, d.plan)
-        places = v(.places, d.places)
-        visits = v(.visits, d.visits)
+        places = list(.places, d.places)
+        visits = list(.visits, d.visits)
         placeBook = v(.placeBook, d.placeBook)
         trace = v(.trace, d.trace)
         integrations = v(.integrations, d.integrations)
-        review = v(.review, d.review)
+        findings = list(.findings, d.findings)
         reviewAt = v(.reviewAt, d.reviewAt)
         conversation = v(.conversation, d.conversation)
         archive = v(.archive, d.archive)
@@ -265,16 +252,14 @@ public struct AppState: Codable, Sendable {
         dismissed = v(.dismissed, d.dismissed)
         changes = v(.changes, d.changes)
         insightAt = v(.insightAt, d.insightAt)
-        rewards = v(.rewards, d.rewards)
-        metricTiles = v(.metricTiles, d.metricTiles)
-        rewardSettings = v(.rewardSettings, d.rewardSettings)
-        appOpens = v(.appOpens, d.appOpens)
+        appOpens = list(.appOpens, d.appOpens)
         usage = v(.usage, d.usage)
         snoozed = v(.snoozed, d.snoozed)
         backup = v(.backup, d.backup)
-        feedback = v(.feedback, d.feedback)
+        feedback = list(.feedback, d.feedback)
         paused = v(.paused, d.paused)
-        experiment = v(.experiment, d.experiment)
+        runaway = v(.runaway, d.runaway)
+        ledger = v(.ledger, d.ledger)
         if stored < AppState.schema { Migrations.upgrade(&self, from: stored) }
     }
 
@@ -292,6 +277,17 @@ public struct AppState: Codable, Sendable {
         trace.prune(now: now)
         inference.prune(now: now)
         approvals = Approvals.live(approvals, now: now)
+        // The first open dates the start of tracking; the rest only matter for recent phone use (sleep estimates).
+        let recent = now.addingTimeInterval(-21 * 86400)
+        if let first = appOpens.min() { appOpens = [first] + appOpens.filter { $0 > recent && $0 != first } }
+        let oldestPlan = DayKeys.key(now.addingTimeInterval(-90 * 86400), Calendar(identifier: .gregorian))
+        dayPlans = dayPlans.filter { $0.key >= oldestPlan }
+        // Per-day dismissals ("setup:<id>:<day>", "fit:<id>:snooze:<day>") are only checked on their day.
+        let yesterday = DayKeys.key(now.addingTimeInterval(-86400), Calendar(identifier: .gregorian))
+        dismissed = dismissed.filter { key in
+            guard let day = key.split(separator: ":").last, day.count == 10, day.first == "2" else { return true }
+            return String(day) >= yesterday
+        }
     }
 
     public mutating func restore(full s: AppState, keepingDevice: Bool = true) {

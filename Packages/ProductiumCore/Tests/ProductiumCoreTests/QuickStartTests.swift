@@ -5,11 +5,6 @@ import XCTest
 final class QuickStartTests: XCTestCase {
     let cal = Fx.cal
 
-    func told(_ title: String, _ cat: CategoryID, day: Int, _ h: Int, _ m: Int = 0, minutes: Int = 30, place: UUID? = nil) -> Entry {
-        Entry(title: title, start: Fx.mon(h, m, plusDays: day), end: Fx.mon(h, m, plusDays: day).addingTimeInterval(Double(minutes) * 60),
-              category: cat, placeId: place, source: .you, createdAt: Fx.mon(h, m, plusDays: day))
-    }
-
     func buttons(_ titles: [(String, CategoryID)], at: Date = Fx.mon(0, plusDays: -20)) -> QuickStarts {
         var q = QuickStarts()
         for (t, c) in titles { q.noteStart(Entry(title: t, start: at, end: nil, category: c, source: .you), at: at) }
@@ -32,9 +27,9 @@ final class QuickStartTests: XCTestCase {
         let q = buttons([("Shower", "essentials.shower"), ("Gaming", CategoryTree.free), ("Walk", CategoryTree.travel)])
         var log: [Entry] = []
         for d in -10 ..< 0 {
-            log.append(told("Shower", "essentials.shower", day: d, 21, 30, minutes: 15))
-            log.append(told("Walk", CategoryTree.travel, day: d, 7, 40, minutes: 20))
-            log.append(told("Gaming", CategoryTree.free, day: d, 16, 0, minutes: 60))
+            log.append(Fx.told("Shower", "essentials.shower", day: d, 21, 30, minutes: 15))
+            log.append(Fx.told("Walk", CategoryTree.travel, day: d, 7, 40, minutes: 20))
+            log.append(Fx.told("Gaming", CategoryTree.free, day: d, 16, 0, minutes: 60))
         }
         XCTAssertEqual(q.ranked(entries: log, now: Fx.mon(21, 15), calendar: cal).row.first?.title, "Shower")
         XCTAssertEqual(q.ranked(entries: log, now: Fx.mon(7, 30), calendar: cal).row.first?.title, "Walk")
@@ -46,8 +41,8 @@ final class QuickStartTests: XCTestCase {
         let q = buttons([("Volleyball", CategoryTree.extracurricular), ("Homework", CategoryTree.studying)])
         var log: [Entry] = []
         for d in -8 ..< 0 {
-            log.append(told("Volleyball", CategoryTree.extracurricular, day: d, 16, place: gym))
-            log.append(told("Homework", CategoryTree.studying, day: d, 16, 15, place: library))
+            log.append(Fx.told("Volleyball", CategoryTree.extracurricular, day: d, 16, place: gym))
+            log.append(Fx.told("Homework", CategoryTree.studying, day: d, 16, 15, place: library))
         }
         XCTAssertEqual(q.ranked(entries: log, now: Fx.mon(16), place: gym, calendar: cal).row.first?.title, "Volleyball")
         XCTAssertEqual(q.ranked(entries: log, now: Fx.mon(16), place: library, calendar: cal).row.first?.title, "Homework")
@@ -56,7 +51,7 @@ final class QuickStartTests: XCTestCase {
     func testUnusedFor21DaysGoesToMore() {
         var q = buttons([("Piano", CategoryTree.extracurricular)], at: Fx.mon(0, plusDays: -40))
         q.noteStart(Entry(title: "Shower", start: Fx.mon(9), end: nil, category: "essentials.shower", source: .you), at: Fx.mon(9))
-        let log = [told("Piano", CategoryTree.extracurricular, day: -25, 17), told("Shower", "essentials.shower", day: -1, 21)]
+        let log = [Fx.told("Piano", CategoryTree.extracurricular, day: -25, 17), Fx.told("Shower", "essentials.shower", day: -1, 21)]
         let r = q.ranked(entries: log, now: Fx.mon(17), calendar: cal)
         XCTAssertEqual(r.row.map(\.title), ["Shower"])
         XCTAssertEqual(r.more.map(\.title), ["Piano"])
@@ -75,13 +70,13 @@ final class QuickStartTests: XCTestCase {
 
     func testHabitsFromFourOfSevenDaysGetAPlannedSlot() {
         var log = Fx.timetable
-        for d in [-6, -5, -3, -2, -1] { log.append(told("Shower", CategoryTree.extracurricular, day: d, 21, 20 + d * -2, minutes: 15)) }
-        log.append(told("Gaming", CategoryTree.free, day: -6, 16))
-        log.append(told("Gaming", CategoryTree.free, day: -4, 20))
-        log.append(told("Gaming", CategoryTree.free, day: -2, 12))
-        log.append(told("Gaming", CategoryTree.free, day: -1, 17))
-        for d in [-6, -5, -3, -2, -1] { log.append(told("TikTok", CategoryTree.scrolling, day: d, 22, 0)) }
-        for d in [-6, -5, -3, -2, -1] { log.append(told("Hanging out", CategoryTree.free, day: d, 16, 0)) }
+        for d in [-6, -5, -3, -2, -1] { log.append(Fx.told("Shower", CategoryTree.extracurricular, day: d, 21, 20 + d * -2, minutes: 15)) }
+        log.append(Fx.told("Gaming", CategoryTree.free, day: -6, 16))
+        log.append(Fx.told("Gaming", CategoryTree.free, day: -4, 20))
+        log.append(Fx.told("Gaming", CategoryTree.free, day: -2, 12))
+        log.append(Fx.told("Gaming", CategoryTree.free, day: -1, 17))
+        for d in [-6, -5, -3, -2, -1] { log.append(Fx.told("TikTok", CategoryTree.scrolling, day: d, 22, 0)) }
+        for d in [-6, -5, -3, -2, -1] { log.append(Fx.told("Hanging out", CategoryTree.free, day: d, 16, 0)) }
         let habits = Habits.detect(log, tree: CategoryTree(), now: Fx.mon(12), calendar: cal)
         XCTAssertEqual(habits.map(\.title), ["Shower"], "gaming is too scattered; v1.7.6: free time and scrolling aren't planned")
         XCTAssertEqual(habits[0].minutes, 15)
@@ -126,12 +121,12 @@ final class QuickStartTests: XCTestCase {
             let school = (2...6).contains(weekday)
             // School days: commute at 7:45, homework at 16:30; weekends: gaming at 16:30. One odd day of reading at 16:40.
             if school {
-                log.append(told("Commute", CategoryTree.travel, day: d, 7, 45))
-                log.append(told("Homework", CategoryTree.studying, day: d, 16, 30, minutes: 60))
+                log.append(Fx.told("Commute", CategoryTree.travel, day: d, 7, 45))
+                log.append(Fx.told("Homework", CategoryTree.studying, day: d, 16, 30, minutes: 60))
             } else {
-                log.append(told("Gaming", CategoryTree.free, day: d, 16, 20, minutes: 90))
+                log.append(Fx.told("Gaming", CategoryTree.free, day: d, 16, 20, minutes: 90))
             }
-            if d == -2 { log.append(told("Reading", CategoryTree.studying, day: d, 16, 40)) }
+            if d == -2 { log.append(Fx.told("Reading", CategoryTree.studying, day: d, 16, 40)) }
         }
         let monday = q.ranked(entries: log, now: Fx.mon(16, 25), calendar: cal)
         XCTAssertEqual(monday.row.first?.title, "Studying", "Homework is Studying's alias")
@@ -148,8 +143,8 @@ final class QuickStartTests: XCTestCase {
     func testRecentDaysOutweighOldOnes() {
         let q = buttons([("Piano", CategoryTree.extracurricular), ("Guitar", CategoryTree.extracurricular)], at: Fx.mon(0, plusDays: -80))
         var log: [Entry] = []
-        for d in -70 ..< -50 { log.append(told("Piano", CategoryTree.extracurricular, day: d, 17)) }
-        for d in -10 ..< -1 where d % 2 == 0 { log.append(told("Guitar", CategoryTree.extracurricular, day: d, 17)) }
+        for d in -70 ..< -50 { log.append(Fx.told("Piano", CategoryTree.extracurricular, day: d, 17)) }
+        for d in -10 ..< -1 where d % 2 == 0 { log.append(Fx.told("Guitar", CategoryTree.extracurricular, day: d, 17)) }
         XCTAssertEqual(q.ranked(entries: log, now: Fx.mon(17), calendar: cal).row.first?.title, "Guitar")
     }
 
@@ -159,7 +154,7 @@ final class QuickStartTests: XCTestCase {
         let shower = q.button(for: "Shower")!
         q.pin(shower.id, at: 0)
         var log: [Entry] = []
-        for d in -10 ..< 0 { log.append(told("Homework", CategoryTree.studying, day: d, 16, 30)) }
+        for d in -10 ..< 0 { log.append(Fx.told("Homework", CategoryTree.studying, day: d, 16, 30)) }
         let r = q.ranked(entries: log, now: Fx.mon(16, 30), calendar: cal)
         XCTAssertEqual(r.row.first?.title, "Shower")
         XCTAssertEqual(r.row[1].title, "Studying")
@@ -173,8 +168,8 @@ final class QuickStartTests: XCTestCase {
         st.quickStarts.noteStart(Entry(title: "Lunch", start: Fx.mon(12, plusDays: -3), end: nil, category: CategoryTree.meals, source: .you),
                                  at: Fx.mon(12, plusDays: -3))
         for d in -5 ..< 0 {
-            st.entries.append(told("Bus home", CategoryTree.travel, day: d, 15, 10))
-            st.entries.append(told("Lunch", CategoryTree.meals, day: d, 12))
+            st.entries.append(Fx.told("Bus home", CategoryTree.travel, day: d, 15, 10))
+            st.entries.append(Fx.told("Lunch", CategoryTree.meals, day: d, 12))
         }
         let practice = st.quickStarts.button(for: "Practice")!
         st.quickStarts.rename(practice.id, to: "Piano")
@@ -217,17 +212,9 @@ final class QuickStartTests: XCTestCase {
         XCTAssertNotNil(GridTidy.refusal(.hide(title: "Bus home"), grid: st.quickStarts, lastUse: st.quickStarts.lastUse(st.entries),
                                          tree: st.categories, now: now))
         var full = st.quickStarts
-        while full.live.count < GridTidy.maxLive { full.buttons.append(QuickStart(title: "T\(full.buttons.count)", category: CategoryTree.other, createdAt: now)) }
-        XCTAssertEqual(GridTidy.refusal(.add(title: "One more", category: CategoryTree.other, symbol: nil), grid: full, lastUse: [:],
+        while full.live.count < GridTidy.maxLive { full.buttons.append(QuickStart(title: "T\(full.buttons.count)", category: CategoryTree.unlabelled, createdAt: now)) }
+        XCTAssertEqual(GridTidy.refusal(.add(title: "One more", category: CategoryTree.unlabelled, symbol: nil), grid: full, lastUse: [:],
                                         tree: st.categories, now: now), "The grid has 40 tiles")
-    }
-
-    func testInsightPassGridLinesBecomeDrafts() throws {
-        let json = #"{"headline":"h","wins":[],"suggestions":[],"changes":[],"grid":[{"action":"add","title":"Bus home","category":"travel","symbol":"bus","reason":"typed 5×"},{"action":"merge","title":"Lunch","to":"Eating","reason":"same"},{"action":"rename","title":"x","reason":"no to"}]}"#
-        let out = try JSONDecoder().decode(InsightPass.Output.self, from: Data(json.utf8))
-        let d = InsightPass.drafts(out, runId: UUID(), items: [], now: Fx.mon(12), model: "m", calendar: cal)
-        XCTAssertEqual(d.map(\.change), [.grid(.add(title: "Bus home", category: "travel", symbol: "bus")), .grid(.merge(from: "Lunch", into: "Eating"))])
-        XCTAssertTrue(InsightPass.system().contains("grid:"))
     }
 
     func testOldTilesDecodeAsYours() throws {
@@ -247,5 +234,132 @@ final class QuickStartTests: XCTestCase {
         XCTAssertEqual(added.map(\.title), ["Math study"])
         XCTAssertEqual(tree.pathText(added[0].category), "Work › Studying › Math")
         XCTAssertTrue(q.seedSubjects(tree: &tree, at: Fx.mon(0)).isEmpty, "once")
+    }
+
+    func testAButtonNamedForAFinishedTaskIsHidden() {
+        var q = QuickStarts()
+        q.buttons = [QuickStart(title: "Reading frankenstein", category: CategoryTree.studying, createdAt: Fx.mon(0)),
+                     QuickStart(title: "Gaming", category: CategoryTree.free, createdAt: Fx.mon(0))]
+        var t = WorkItem(title: "Read Frankenstein", kind: .reading, due: Fx.mon(23))
+        XCTAssertEqual(q.hideFinishedTaskButtons(items: [t]), 0, "still open")
+        t.state = .done
+        XCTAssertEqual(q.hideFinishedTaskButtons(items: [t]), 1)
+        XCTAssertEqual(q.live.map(\.title), ["Gaming"])
+    }
+}
+
+final class ActivityIdentityTests: XCTestCase {
+    func testWordingsOfOneActivityShareAnIdentityButSimilarSpellingsDont() {
+        XCTAssertEqual(ActivityIdentity.key("Get ready"), ActivityIdentity.key("Getting ready"))
+        XCTAssertEqual(ActivityIdentity.key("getting  READY!"), ActivityIdentity.key("Get ready"))
+        XCTAssertNotEqual(ActivityIdentity.key("Reading"), ActivityIdentity.key("Riding"))
+        XCTAssertNotEqual(ActivityIdentity.key("Coding"), ActivityIdentity.key("Cooking"), "spelling alone never merges")
+    }
+
+    func testDuplicateButtonsMergeIntoTheOneYouShaped() {
+        var grid = QuickStarts()
+        grid.seedTemplates(at: Fx.mon(8))
+        let mine = QuickStart(title: "Get ready", category: CategoryTree.gettingReady, createdAt: Fx.mon(9))
+        grid.buttons.append(mine)
+        let entries = (0..<3).map { i in
+            Entry(title: "Get ready", start: Fx.mon(7, plusDays: -i), end: Fx.mon(7, 30, plusDays: -i), category: CategoryTree.gettingReady, source: .you)
+        }
+        let merged = ActivityIdentity.mergeDuplicates(&grid, entries: entries)
+        XCTAssertEqual(merged, ["Get ready → Getting ready"])
+        let live = grid.live.filter { ActivityIdentity.key($0.title) == ActivityIdentity.key("Get ready") }
+        XCTAssertEqual(live.map(\.title), ["Getting ready"])
+        XCTAssertEqual(grid.button(for: "Get ready")?.title, "Getting ready")
+        XCTAssertEqual(TaskMatch.button(for: "get ready", in: grid.live)?.title, "Getting ready")
+        XCTAssertEqual(grid.lastUse(entries)[live[0].id], Fx.mon(7), "history under either wording counts")
+    }
+
+    func testStartingANewWordingDoesntMakeASecondButton() {
+        var grid = QuickStarts()
+        grid.seedTemplates(at: Fx.mon(8))
+        let count = grid.buttons.count
+        let e = Entry(title: "Get ready", start: Fx.mon(7), end: nil, category: CategoryTree.gettingReady, source: .you)
+        XCTAssertEqual(grid.noteStart(e, at: Fx.mon(7))?.title, "Getting ready")
+        XCTAssertEqual(grid.buttons.count, count)
+    }
+
+    func testMigrationMergesThem() throws {
+        var s = AppState()
+        s.quickStarts.seedTemplates(at: Fx.mon(8))
+        s.quickStarts.buttons.append(QuickStart(title: "Get ready", category: CategoryTree.gettingReady, createdAt: Fx.mon(9)))
+        s.schema = 14
+        Migrations.upgrade(&s, from: 14, now: Fx.mon(12))
+        XCTAssertEqual(s.quickStarts.live.filter { $0.category == CategoryTree.gettingReady }.count, 1)
+    }
+}
+
+final class ActivityMergeTests: XCTestCase {
+    func testSimilarNamesAreSuggestedAndAMergeCanBeUndone() {
+        var grid = QuickStarts()
+        let a = QuickStart(title: "Math HW", category: CategoryTree.studying, createdAt: Fx.mon(8))
+        let b = QuickStart(title: "Math homework", category: CategoryTree.studying, createdAt: Fx.mon(8))
+        let c = QuickStart(title: "Music", category: CategoryTree.free, createdAt: Fx.mon(8))
+        grid.buttons = [a, b, c]
+        let s = ActivityIdentity.suggestions(grid, entries: [])
+        XCTAssertEqual(s.count, 1)
+        let merge = s[0]
+        XCTAssertTrue(ActivityIdentity.merge(merge.from.id, into: merge.into.id, in: &grid, at: Fx.mon(9)))
+        XCTAssertEqual(grid.button(for: merge.from.title)?.id, merge.into.id)
+        ActivityIdentity.undo(try! XCTUnwrap(grid.merges?.last), in: &grid)
+        XCTAssertEqual(grid.button(for: merge.from.title)?.id, merge.from.id)
+        ActivityIdentity.keepApart(merge, in: &grid)
+        XCTAssertTrue(ActivityIdentity.suggestions(grid, entries: []).isEmpty)
+    }
+
+    func testLocalCommandsNeedAnExactName() {
+        var grid = QuickStarts()
+        grid.buttons = [QuickStart(title: "Reading", category: CategoryTree.free, createdAt: Fx.mon(8))]
+        XCTAssertEqual(LocalCommand.parse("start reading", grid: grid, running: nil), .start(grid.buttons[0]))
+        XCTAssertNil(LocalCommand.parse("start reading chapter 3", grid: grid, running: nil))
+        XCTAssertNil(LocalCommand.parse("stop", grid: grid, running: nil))
+        XCTAssertNil(LocalCommand.parse("I read for an hour", grid: grid, running: nil))
+    }
+
+    func testTheLocalLaneLogsStretchesFinishesTasksAndNeverActsOnATypo() {
+        var grid = QuickStarts()
+        grid.buttons = [QuickStart(title: "ASIC", category: CategoryTree.work, createdAt: Fx.mon(8), aliases: ["asic lab"]),
+                        QuickStart(title: "Shower", category: CategoryTree.gettingReady, createdAt: Fx.mon(8))]
+        let items = [WorkItem(title: "Essay draft", kind: .essay, due: Fx.mon(23, plusDays: 3))]
+        let cal = Fx.cal, now = Fx.mon(10)
+        func parse(_ s: String, at: Date = now, running: Entry? = nil) -> LocalCommand? {
+            LocalCommand.parse(s, grid: grid, items: items, running: running, now: at, calendar: cal)
+        }
+        let asic = LocalName(title: "ASIC", category: CategoryTree.work), shower = LocalName(title: "Shower", category: CategoryTree.gettingReady)
+        XCTAssertEqual(parse("8:57-9:30 asic"), .logged(asic, DateInterval(start: Fx.mon(8, 57), end: Fx.mon(9, 30))))
+        XCTAssertEqual(parse("asic lab 8:57 to 9:30"), .logged(asic, DateInterval(start: Fx.mon(8, 57), end: Fx.mon(9, 30))), "an alias")
+        XCTAssertEqual(parse("8:57-9:30 asic", at: Fx.mon(22)), .logged(asic, DateInterval(start: Fx.mon(20, 57), end: Fx.mon(21, 30))),
+                       "no am or pm: the latest stretch that has ended")
+        XCTAssertEqual(parse("8:57am-9:30am asic", at: Fx.mon(22)), .logged(asic, DateInterval(start: Fx.mon(8, 57), end: Fx.mon(9, 30))))
+        XCTAssertNil(parse("11-11:30 asic"), "not over yet: the model's to work out")
+        XCTAssertEqual(parse("asic 10 min ago"), .startedAt(asic, Fx.mon(9, 50)))
+        XCTAssertEqual(parse("past 30 min shower"), .logged(shower, DateInterval(start: Fx.mon(9, 30), end: now)))
+        XCTAssertEqual(parse("done essay draft"), .done(items[0]))
+        XCTAssertEqual(parse("start essay draft"), .startTask(items[0]))
+        XCTAssertEqual(parse("mood 4"), .mood(4))
+        for typo in ["8:57-9:30 asci", "asik 10 min ago", "past 30 min showr", "done essay", "start essay drafts", "mood 7", "8:57-9:30 lab"] {
+            XCTAssertNil(parse(typo), "\(typo) goes to the model")
+        }
+        var s = BoxState(items: items)
+        s.quickStarts = grid
+        let logged = parse("8:57-9:30 asic")!
+        let r = BoxApplier.apply(logged.ops(calendar: cal), to: &s, now: now, calendar: cal)
+        XCTAssertTrue(r.problems.isEmpty)
+        XCTAssertEqual(s.entries.map(\.title), ["ASIC"])
+        XCTAssertEqual(s.entries.first?.category, CategoryTree.work)
+        XCTAssertEqual(logged.chip(calendar: cal), "Logged ASIC 8:57–9:30")
+        XCTAssertEqual(s.quickStarts, grid, "nothing is created")
+        BoxApplier.undo(r, in: &s)
+        XCTAssertTrue(s.entries.isEmpty, "Undo takes it back")
+        _ = BoxApplier.apply(parse("done essay draft")!.ops(calendar: cal), to: &s, now: now, calendar: cal)
+        XCTAssertFalse(s.items[0].isOpen)
+        var convo = Conversation(startedAt: Fx.mon(8))
+        convo.addLocal(text: "8:57-9:30 asic", reply: logged.chip(calendar: cal), receipt: r, at: now)
+        XCTAssertEqual(convo.turns.last?.reply, "Logged ASIC 8:57–9:30")
+        XCTAssertTrue(convo.messages.isEmpty, "the model is never sent it")
+        XCTAssertNil(convo.lastRequestAt)
     }
 }

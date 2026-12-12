@@ -52,7 +52,7 @@ public struct DayRuleBook: Codable, Hashable, Sendable {
     }
 
     public mutating func label(_ name: String, _ days: [Date], calendar cal: Calendar) {
-        let keys = Set((labels[name] ?? []) + days.map { CapacityLearner.dayKey($0, cal) })
+        let keys = Set((labels[name] ?? []) + days.map { DayKeys.key($0, cal) })
         labels[name] = keys.sorted()
     }
 
@@ -89,7 +89,7 @@ public enum Rotation {
     /// Makes `date` the `number`th day (1 or 2) of a date-parity rotation. Returns false when it already was.
     @discardableResult
     public static func set(_ date: Date, to number: Int, book: inout DayRuleBook, calendar cal: Calendar) -> Bool {
-        let key = CapacityLearner.dayKey(date, cal)
+        let key = DayKeys.key(date, cal)
         let natural = cal.component(.day, from: date) % 2 == 1 ? 1 : 2
         var flips = Set(book.labels[flipLabel] ?? [])
         let wasFlipped = flips.contains(key)
@@ -118,7 +118,7 @@ public final class DayRuleEvaluator {
         self.sequences = Dictionary(book.sequences.map { ($0.name, $0) }, uniquingKeysWith: { _, b in b })
     }
 
-    func key(_ d: Date) -> String { CapacityLearner.dayKey(d, calendar) }
+    func key(_ d: Date) -> String { DayKeys.key(d, calendar) }
 
     public func matches(_ rule: DayRule, on raw: Date) -> Bool {
         let day = calendar.startOfDay(for: raw)
@@ -192,19 +192,6 @@ public final class DayRuleEvaluator {
         frontier[name] = f
         counted[name] = map
         return map[k]
-    }
-
-    /// The days in `from…to` (inclusive) a rule matches. What a preview shows ("the next 10 school days").
-    public func days(_ rule: DayRule, from: Date, count: Int) -> [Date] {
-        var out: [Date] = []
-        var d = calendar.startOfDay(for: from)
-        var guardSteps = 0
-        while out.count < count && guardSteps < 1200 {
-            if matches(rule, on: d) { out.append(d) }
-            d = calendar.date(byAdding: .day, value: 1, to: d)!
-            guardSteps += 1
-        }
-        return out
     }
 }
 

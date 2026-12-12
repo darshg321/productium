@@ -33,7 +33,6 @@ public struct PeriodSummary: Codable, Hashable, Sendable {
     public var averageMood: Double?
     public var averageScreen: Int?
     public var bestHours: [Int]
-    public var estimateFactors: [String: Double]
     public var patterns: [String]
 }
 
@@ -60,8 +59,6 @@ public enum Insights {
         func mean(_ xs: [Int]) -> Int? { xs.isEmpty ? nil : xs.reduce(0, +) / xs.count }
         let moods = days.compactMap(\.mood)
         let hours = learned.goodHours()
-        var factors: [String: Double] = [:]
-        for (k, v) in learned.estimateRatio where v.weight > LearnedModel.priorWeight { factors[k] = (v.mean * 100).rounded() / 100 }
 
         var patterns: [String] = []
         let sleepMood = days.compactMap { d -> (Double, Double)? in
@@ -76,16 +73,13 @@ public enum Insights {
             guard let s = d.steps, let m = d.mood else { return nil }; return (Double(s), m)
         }
         if let r = Wellbeing.correlation(stepsMood), r > 0.3 { patterns.append("You feel better on days you move more.") }
-        for (k, f) in factors where f > 1.4 {
-            patterns.append("\(k.capitalized)s take you about \(Int(((f - 1) * 100).rounded()))% longer than estimated. Plans already account for it.")
-        }
 
         return PeriodSummary(days: days.count, averageMinutes: avg,
                              followThrough: planned > 0 ? Double(done) / Double(planned) : nil,
                              averageSleep: mean(days.compactMap(\.sleep)),
                              averageMood: moods.isEmpty ? nil : moods.reduce(0, +) / Double(moods.count),
                              averageScreen: mean(days.compactMap(\.screen)),
-                             bestHours: hours.sorted(), estimateFactors: factors,
+                             bestHours: hours.sorted(),
                              patterns: Array(patterns.prefix(3)))
     }
 }

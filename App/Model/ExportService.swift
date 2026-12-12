@@ -11,7 +11,7 @@ enum PlistJSON {
         switch v {
         case let s as String: return .string(s)
         case let d as Data: return .object(["$data": .string(d.base64EncodedString())])
-        case let d as Date: return .object(["$date": .string(ISO8601DateFormatter().string(from: d))])
+        case let d as Date: return .object(["$date": .string(d.formatted(.iso8601))])
         case let n as NSNumber:
             if CFGetTypeID(n) == CFBooleanGetTypeID() { return .bool(n.boolValue) }
             return .number(n.doubleValue)
@@ -29,7 +29,7 @@ enum PlistJSON {
         case .array(let a): return a.compactMap(value)
         case .object(let o):
             if o.count == 1, case .string(let b)? = o["$data"] { return Data(base64Encoded: b) }
-            if o.count == 1, case .string(let d)? = o["$date"] { return ISO8601DateFormatter().date(from: d) }
+            if o.count == 1, case .string(let d)? = o["$date"] { return try? Date(d, strategy: .iso8601) }
             return o.compactMapValues(value)
         case .null: return nil
         }
@@ -40,20 +40,22 @@ enum PlistJSON {
 
 @MainActor
 enum ExportService {
-    static let representedFiles: Set<String> = ["container/state.json", "container/archive.json", "container/ai-calls.json", "container/telemetry.json",
+    nonisolated static let representedFiles: Set<String> = ["container/state.json", "container/archive.json", "container/ai-calls.json", "container/telemetry.json",
                                                  "documents/about-me.md"]
 
-    static var documentsURL: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+    nonisolated static var documentsURL: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
     static var appDomainName: String { Bundle.main.bundleIdentifier ?? "productium" }
 
-    static func make(_ model: AppModel) async -> ExportBundle {
-        Persistence.save(model.state)
+    /// The export, encoded. What only the main actor can read is gathered here; the state copy, the files, the
+    /// diagnostics and the encode run off it (B40).
+    static func data(_ model: AppModel) async throws -> Data {
+        model.saveNow()
         let info = Bundle.main.infoDictionary
         let device = ExportBundle.Device(appVersion: info?["CFBundleShortVersionString"] as? String,
                                          appBuild: info?["CFBundleVersion"] as? String,
                                          systemVersion: UIDevice.current.systemVersion, model: deviceModel,
-                                         timeZone: TimeZone.current.identifier)
+                                         timeZone: TimeZone.current.identifier, appId: Bundle.main.bundleIdentifier)
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests().map { r in
             ExportBundle.Notification(id: r.identifier, title: r.content.title, body: r.content.body,
@@ -71,18 +73,20 @@ enum ExportService {
         if let s = model.subscription.flatMap(JSONValue.encoding) { snapshots["subscription"] = s }
         // The alarms Productium has on the device (v1.1 C3), to compare with what the plan says should exist.
         if let al = JSONValue.encoding(await AlarmScheduler.shared.current()) { snapshots["alarms"] = al }
-        let now = Date()
-        let callLog = await Task.detached(priority: .utility) { CallLogStore.load(since: Telemetry.exportCutoff(now)) }.value
-        return ExportBundle(exportedAt: now, device: device, state: Persistence.exportState(model.state, now: now),
-                            aboutMe: model.aboutMe.markdown, callLog: callLog,
-                            sharedDefaults: [:],
-                            appDefaults: PlistJSON.domain(UserDefaults.standard.persistentDomain(forName: appDomainName)),
-                            files: files(), pendingNotifications: pending, deliveredNotifications: delivered,
-                            permissions: await permissions(), serverSnapshots: snapshots,
-                            diagnostics: Diagnostics.snapshot(model.state, now: Date(), calendar: .current))
+        let perms = await permissions()
+        let defaults = PlistJSON.domain(LocalStore.defaults.persistentDomain(forName: appDomainName))
+        let state = model.state, aboutMe = model.aboutMe.markdown, now = Date()
+        return try await Task.detached(priority: .utility) {
+            let bundle = ExportBundle(exportedAt: now, device: device, state: Persistence.exportState(state, now: now),
+                                      aboutMe: aboutMe, callLog: CallLogStore.load(since: Telemetry.exportCutoff(now)),
+                                      appDefaults: defaults, files: ExportService.files(), pendingNotifications: pending,
+                                      deliveredNotifications: delivered, permissions: perms, serverSnapshots: snapshots,
+                                      diagnostics: Diagnostics.snapshot(state, now: now, calendar: .current))
+            return try ExportBundle.encoder().encode(bundle)
+        }.value
     }
 
-    static func files() -> [String: String] {
+    nonisolated static func files() -> [String: String] {
         var out: [String: String] = [:]
         for (prefix, root) in [("container", LocalStore.containerURL), ("documents", documentsURL)] {
             // Enumerated URLs are under /private/var while the root is /var: compare resolved paths.
@@ -148,8 +152,8 @@ enum ExportService {
         model.aboutMe = AboutMe.parse(b.aboutMe)
         model.replaceCallLog(b.callLog)
         // v1.0 exports kept friction counters etc. in an App Group suite; they now live in the standard defaults.
-        for (k, v) in b.sharedDefaults { UserDefaults.standard.set(PlistJSON.value(v), forKey: k) }
-        for (k, v) in b.appDefaults where RestoreDefaults.keep(k) { UserDefaults.standard.set(PlistJSON.value(v), forKey: k) }
+        for (k, v) in b.sharedDefaults { LocalStore.defaults.set(PlistJSON.value(v), forKey: k) }
+        for (k, v) in b.appDefaults where RestoreDefaults.keep(k) { LocalStore.defaults.set(PlistJSON.value(v), forKey: k) }
         for (key, base64) in b.files {
             guard !representedFiles.contains(key), !key.hasPrefix("container/ai-calls/"),
                   let data = Data(base64Encoded: base64) else { continue }
@@ -161,7 +165,7 @@ enum ExportService {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
         }
-        Persistence.save(model.state, replacingTelemetry: true)
+        model.saveNow(replacingTelemetry: true)
     }
 }
 

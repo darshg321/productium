@@ -2,37 +2,16 @@ import SwiftUI
 import ProductiumCore
 
 enum Theme {
-    // Category colours come from `CategoryPalette` (core, J1): their lightness differs enough to tell apart in grayscale.
+    // Category colours are `Palette` names (core).
     // Each category also has a symbol and a word wherever it's shown, and inferred time is hatched, never only paler.
     static let focus = Color.blue
-    static let free = Color.yellow
     static let sleep = Color.indigo
-    static let fixed = Color.gray
     static let screen = Color.teal
     static let alert = Color.red
 
     static let background = Color(.systemGroupedBackground)
     static let card = Color(.secondarySystemGroupedBackground)
     static let cardRadius: CGFloat = 16
-
-    static func color(for kind: BlockKind) -> Color {
-        switch kind {
-        case .work, .review: return focus
-        case .free, .gap, .breakTime: return free
-        case .sleep, .windDown: return sleep
-        case .commitment, .event, .meal, .routine: return fixed
-        }
-    }
-
-    static func color(for c: TimeCategory) -> Color {
-        switch c {
-        case .sleep: return sleep
-        case .study: return focus
-        case .free: return free
-        case .screen: return screen
-        case .school, .activities, .commute, .routine: return fixed
-        }
-    }
 
     static func color(for kind: TaskKind) -> Color {
         switch kind {
@@ -70,25 +49,9 @@ enum Theme {
         }
     }
 
-    static func color(for block: PlannedBlock) -> Color { named(block.color) ?? color(for: block.kind) }
-
     static func color(for item: WorkItem, in state: AppState) -> Color {
         let parent = item.parentId.flatMap { id in state.items.first { $0.id == id } }
         return named(Palette.color(for: item, parent: parent, colors: state.prefs.colors)) ?? color(for: item.kind)
-    }
-
-    static func symbol(for kind: BlockKind) -> String {
-        switch kind {
-        case .work: return "pencil.line"
-        case .review: return "brain.head.profile"
-        case .breakTime: return "cup.and.saucer.fill"
-        case .free, .gap: return "sun.max.fill"
-        case .commitment: return "building.2.fill"
-        case .event: return "calendar"
-        case .meal: return "fork.knife"
-        case .routine: return "figure.walk"
-        case .windDown, .sleep: return "moon.fill"
-        }
     }
 
     static func color(for f: AIFeature) -> Color {
@@ -119,14 +82,25 @@ enum Theme {
         return named(colour) ?? Color(.systemGray)
     }
 
-    static func color(group g: CategoryGroup?) -> Color { g.flatMap { named($0.colour) } ?? Color(.systemGray4) }
-
     static func symbol(category id: CategoryID, tree: CategoryTree) -> String {
         id == CategoryTree.untracked ? "questionmark.circle" : (tree.node(id)?.symbol ?? "circle")
     }
 
     static func meter(_ fraction: Double) -> Color {
         fraction >= 1 ? .red : fraction >= 0.8 ? .orange : .green
+    }
+
+    /// "Today", "Tomorrow" or "Yesterday"; nil for any other day.
+    static func nearDay(_ day: Date, calendar cal: Calendar) -> String? {
+        if cal.isDateInToday(day) { return "Today" }
+        if cal.isDateInTomorrow(day) { return "Tomorrow" }
+        if cal.isDateInYesterday(day) { return "Yesterday" }
+        return nil
+    }
+
+    /// A day as a title: "Today", "Tomorrow", "Yesterday", else "Thursday, Nov 26".
+    static func dayTitle(_ day: Date, calendar cal: Calendar) -> String {
+        nearDay(day, calendar: cal) ?? day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
     }
 }
 
@@ -160,11 +134,17 @@ struct SettingsLabel: View {
 }
 
 struct Card<Content: View>: View {
+    var padding: CGFloat = 16
     @ViewBuilder var content: Content
+
+    init(padding: CGFloat = 16, @ViewBuilder content: () -> Content) {
+        self.padding = padding
+        self.content = content()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) { content }
-            .padding(16)
+            .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
@@ -174,7 +154,7 @@ struct Card<Content: View>: View {
 struct PeekStack<Content: View>: View {
     let remaining: Int
     var next: String?
-    /// v1.6 E1: swipe the front card left (dismiss) or right (its first action); the next one slides up.
+    /// Swipe the front card left (dismiss) or right (its first action); the next one slides up.
     var onLeft: (() -> Void)?
     var onRight: (() -> Void)?
     @ViewBuilder var content: Content
@@ -191,10 +171,7 @@ struct PeekStack<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) { content }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            Card { content }
                 .offset(x: drag)
                 .opacity(1 - min(0.5, abs(drag) / 400))
                 .background { if drag != 0 { reveal } }
@@ -245,6 +222,57 @@ struct PeekStack<Content: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(right ? Color.green : Color.red, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .allowsHitTesting(false)
+    }
+}
+
+/// A card that opens a screen: icon, title, one line under it, and a chevron.
+struct NavCardRow<Destination: View>: View {
+    let title: String
+    let subtitle: String
+    let symbol: String
+    let color: Color
+    let destination: Destination
+
+    init(_ title: String, subtitle: String, symbol: String, color: Color, @ViewBuilder destination: () -> Destination) {
+        self.title = title
+        self.subtitle = subtitle
+        self.symbol = symbol
+        self.color = color
+        self.destination = destination()
+    }
+
+    var body: some View {
+        NavigationLink { destination } label: {
+            Card(padding: 14) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: symbol, color: color, size: 36)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title).font(.headline)
+                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// A meter ring on a gray track, filling clockwise from the top.
+struct ProgressRing: View {
+    let fraction: Double
+    let color: Color
+    let lineWidth: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color(.tertiarySystemFill), lineWidth: lineWidth)
+            Circle().trim(from: 0, to: min(1, max(0.001, fraction)))
+                .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
     }
 }
 
@@ -356,36 +384,6 @@ struct RoundControl: View {
     }
 }
 
-/// One number on Review's grid: a coloured symbol and name, the value large, a line under it.
-struct StatTile: View {
-    let title: String
-    let symbol: String
-    let color: Color
-    let value: String
-    var unit: String?
-    var progress: Double?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(title, systemImage: symbol)
-                .font(.footnote.weight(.semibold)).foregroundStyle(color).lineLimit(1)
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value).font(.system(.title2, design: .rounded).weight(.semibold)).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                if let unit { Text(unit).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary) }
-            }
-            if let progress {
-                ProgressView(value: min(1, max(0, progress))).tint(color)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-        .accessibilityElement(children: .combine)
-    }
-}
-
 struct Notice: View {
     let text: String
     var undo: (() -> Void)?
@@ -408,9 +406,8 @@ struct Notice: View {
 struct ConfettiView: View {
     private struct Piece { var x: Double; var speed: Double; var size: Double; var hue: Double; var spin: Double; var phase: Double }
     @State private var start = Date()
-    private let pieces: [Piece] = (0..<70).map { i in
+    private let pieces: [Piece] = (0..<70).map { _ in
         var g = SystemRandomNumberGenerator()
-        _ = i
         return Piece(x: Double.random(in: 0...1, using: &g), speed: Double.random(in: 0.25...0.6, using: &g),
                      size: Double.random(in: 5...9, using: &g), hue: Double.random(in: 0...1, using: &g),
                      spin: Double.random(in: -4...4, using: &g), phase: Double.random(in: 0...0.4, using: &g))
@@ -442,10 +439,10 @@ struct ConfettiView: View {
 /// A celebration that says what happened (from data). A symbol and words, so it reads the same in grayscale;
 /// no motion beyond the slide-in, so Reduce Motion needs nothing special.
 struct RewardBanner: View {
-    let moment: RewardMoment
+    let moment: LevelMoment
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: moment.kind == .milestone || moment.kind == .personalBest ? "trophy.fill" : "checkmark.seal.fill")
+            Image(systemName: "trophy.fill")
                 .font(.title2)
             VStack(alignment: .leading, spacing: 2) {
                 Text(moment.title).font(.headline)
@@ -461,30 +458,21 @@ struct RewardBanner: View {
     }
 }
 
-func durationLabel(_ m: Int) -> String {
-    let h = m / 60, r = m % 60
-    if h == 0 { return "\(r) min" }
-    return r == 0 ? "\(h) hr" : "\(h) hr \(r) min"
-}
-
 extension Date {
     var hm: String { formatted(date: .omitted, time: .shortened) }
     var relativeDay: String {
         let cal = Calendar.current
-        if cal.isDateInToday(self) { return "today" }
-        if cal.isDateInTomorrow(self) { return "tomorrow" }
+        if let near = Theme.nearDay(self, calendar: cal) { return near.lowercased() }
         if let d = cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: self)).day, d > 0, d < 7 {
             return formatted(.dateTime.weekday(.wide))
         }
         return formatted(.dateTime.month(.abbreviated).day())
     }
 
-    /// v1.6 G9: the day and its date, "Today, Nov 25" / "Thu Nov 26".
+    /// The day and its date, "Today, Nov 25" / "Thu Nov 26".
     var dayAndDate: String {
         let date = formatted(.dateTime.month(.abbreviated).day())
-        let cal = Calendar.current
-        if cal.isDateInToday(self) { return "Today, \(date)" }
-        if cal.isDateInTomorrow(self) { return "Tomorrow, \(date)" }
+        if let near = Theme.nearDay(self, calendar: .current) { return "\(near), \(date)" }
         return "\(formatted(.dateTime.weekday(.abbreviated))) \(date)"
     }
 }
@@ -515,13 +503,8 @@ struct TokenMeter: View {
     var body: some View {
         let f = model.usageFraction
         HStack(spacing: 5) {
-            ZStack {
-                Circle().stroke(Color(.tertiarySystemFill), lineWidth: 3)
-                Circle().trim(from: 0, to: min(1, max(0.001, f)))
-                    .stroke(Theme.meter(f), style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            .frame(width: 16, height: 16)
+            ProgressRing(fraction: f, color: Theme.meter(f), lineWidth: 3)
+                .frame(width: 16, height: 16)
             Text(model.usageLabel)
                 .font(.footnote.weight(.semibold).monospacedDigit())
                 .foregroundStyle(.primary)

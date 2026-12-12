@@ -7,7 +7,7 @@ import Foundation
 
 public enum InsightChange: Codable, Hashable, Sendable {
     case knob(key: String, to: Double)
-    case starterStep(parent: UUID, title: String, minutes: Int, due: Date)
+    case starterStep(parent: UUID, title: String, minutes: Int)
     case intention(IntentionNudge)
     case beliefGroup(BeliefGroup, evidence: [String])
     case aboutMe(section: AboutMeSection, text: String)
@@ -24,9 +24,9 @@ public enum InsightChange: Codable, Hashable, Sendable {
     public var target: String {
         switch self {
         case .knob(let k, _): return k
-        case .starterStep(let p, _, _, _): return "step:\(p.uuidString)"
+        case .starterStep(let p, _, _): return "step:\(p.uuidString)"
         case .intention(let i): return "intention:\(i.itemId?.uuidString ?? i.text)"
-        case .beliefGroup: return "group"
+        case .beliefGroup(let g, _): return "group:\(g.id)"
         case .aboutMe(_, let t): return "about:\(t.prefix(40))"
         case .celebrations: return "celebrations"
         case .grid(let g): return g.target
@@ -36,8 +36,12 @@ public enum InsightChange: Codable, Hashable, Sendable {
 
 public enum ChangeStatus: String, Codable, Sendable {
     case applied, reverted
-    /// Only from v1.0 exports: a suggestion the student rejected before changes were applied directly.
-    case declined
+
+    /// v1.0's "declined" (a suggestion turned down before changes were applied directly) reads as reverted.
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = ChangeStatus(rawValue: raw) ?? .reverted
+    }
 }
 
 public struct LoggedChange: Codable, Hashable, Identifiable, Sendable {
@@ -76,7 +80,7 @@ public struct LoggedChange: Codable, Hashable, Identifiable, Sendable {
     public var title: String {
         switch change {
         case .knob(let k, _): return "\(Registry.knob(k)?.note.capitalizedFirst ?? k): \(from) → \(to)"
-        case .starterStep(_, let t, _, _): return "Named a first step: \(t)"
+        case .starterStep(_, let t, _): return "Named a first step: \(t)"
         case .intention(let i): return "Reminds you: \(i.text)"
         case .beliefGroup(let g, _): return "Started noticing: \(g.title)"
         case .aboutMe(let s, let t): return "About You (\(s.rawValue)): \(t)"
@@ -138,7 +142,7 @@ public struct ChangeLog: Codable, Hashable, Sendable {
     /// Fed back to the insight pass: what the student undid, so it isn't tried again.
     public var feedback: [String] {
         changes.filter { $0.status != .applied }.sorted { $0.settledAt < $1.settledAt }.suffix(10).map {
-            "\($0.status == .declined ? "Turned down" : "Reverted"): \($0.title) (\($0.reason))"
+            "Reverted: \($0.title) (\($0.reason))"
         }
     }
 
@@ -163,17 +167,7 @@ public struct ChangeLog: Codable, Hashable, Sendable {
 
     /// Why a draft can't be applied (nil: it can). Also fills in from / to and bounds knob values.
     func refusal(_ p: inout LoggedChange, done: [LoggedChange], state s: DumpState, now: Date) -> String? {
-        if case .aboutMe(let section, let text) = p.change {
-            guard section == .inferred || section == .patterns, !text.isEmpty else { return "About-me line refused: \(text.prefix(40))" }
-            guard done.filter(\.change.isAboutMe).count < Self.maxAboutMePerRun else { return "More than 3 about-me lines" }
-            guard !s.aboutMe[section].contains(where: { $0.text.plainKey == text.plainKey }) else { return "Already in About You: \(text.prefix(40))" }
-            return nil
-        }
-        if p.change.isGrid {
-            guard done.filter(\.change.isGrid).count < GridTidy.maxPerRun else { return "More than \(GridTidy.maxPerRun) grid changes" }
-        } else {
-            guard done.filter({ !$0.change.isAboutMe && !$0.change.isGrid }).count < Self.maxPerRun else { return "More than \(Self.maxPerRun) in one run: \(p.title)" }
-        }
+        // Pins and the waits after a change or an undo apply to every kind, about-me lines included.
         let t = p.change.target
         if pinned.contains(t) { return "\(t) is pinned" }
         if done.contains(where: { $0.change.target == t }) { return "\(t) twice in one run" }
@@ -185,6 +179,17 @@ public struct ChangeLog: Codable, Hashable, Sendable {
             && now.timeIntervalSince($0.settledAt) < Self.noRetryDays * 86400 }) {
             return "\(t) was undone less than 30 days ago"
         }
+        if case .aboutMe(let section, let text) = p.change {
+            guard section == .inferred || section == .patterns, !text.isEmpty else { return "About-me line refused: \(text.prefix(40))" }
+            guard done.filter(\.change.isAboutMe).count < Self.maxAboutMePerRun else { return "More than 3 about-me lines" }
+            guard !s.aboutMe[section].contains(where: { $0.text.plainKey == text.plainKey }) else { return "Already in About You: \(text.prefix(40))" }
+            return nil
+        }
+        if p.change.isGrid {
+            guard done.filter(\.change.isGrid).count < GridTidy.maxPerRun else { return "More than \(GridTidy.maxPerRun) grid changes" }
+        } else {
+            guard done.filter({ !$0.change.isAboutMe && !$0.change.isGrid }).count < Self.maxPerRun else { return "More than \(Self.maxPerRun) in one run: \(p.title)" }
+        }
         switch p.change {
         case .knob(let key, let target):
             guard let spec = Registry.knob(key), spec.tier == .behaviour, !spec.reflectionForbidden,
@@ -194,16 +199,12 @@ public struct ChangeLog: Codable, Hashable, Sendable {
             p.change = .knob(key: spec.key, to: v)
             p.from = Knobs.format(cur)
             p.to = Knobs.format(v)
-        case .starterStep(let parent, let title, let minutes, _):
+        case .starterStep(let parent, let title, let minutes):
             guard let task = s.items.first(where: { $0.id == parent && $0.isOpen }), !title.isEmpty else { return "No open task for a first step" }
             guard (5...20).contains(minutes) else { return "A first step is 5-20 minutes" }
             p.from = task.title
             p.to = title
-        case .intention(let i):
-            guard !i.text.trimmingCharacters(in: .whitespaces).isEmpty, i.trigger == .arriveHome || i.time != nil else {
-                return "A reminder needs text and a time"
-            }
-            guard s.policy.intentions.filter({ $0.byStudent != true }).count < 3 else { return "Three reminders already" }
+        case .intention: return "If-then reminders were removed in 2.0"
         case .beliefGroup(let g, let ev):
             guard ev.count >= 3 else { return "A new group needs 3 pieces of evidence" }
             if done.contains(where: \.change.isBeliefGroup) || changes.contains(where: {
@@ -211,10 +212,7 @@ public struct ChangeLog: Codable, Hashable, Sendable {
                 return "One new group a week"
             }
             guard !s.beliefs.groups.contains(where: { $0.id == g.id }) else { return "\(g.title) already exists" }
-        case .celebrations(let to, let from):
-            guard to == .subtle, from == .full, s.rewardSettings.level == .full else { return "Celebrations are already turned down" }
-            p.from = from.title
-            p.to = to.title
+        case .celebrations: return "Celebrations became milestones in 2.0"
         case .grid(let g):
             if let why = GridTidy.refusal(g, grid: s.quickStarts, lastUse: s.quickStartUse, tree: s.categories, now: now) { return why }
         case .aboutMe: break
@@ -226,22 +224,19 @@ public struct ChangeLog: Codable, Hashable, Sendable {
         switch p.change {
         case .knob(let key, let to):
             p.previous = Knobs.value(key, in: s.policy)
-            guard case .changed = Knobs.set(key, String(to), by: .reflection, in: &s) else { return "\(key) couldn't be set" }
-        case .starterStep(let parent, let title, _, _):
+            guard case .changed = Knobs.set(key, String(to), by: .reflection, in: &s, now: now, calendar: .current) else { return "\(key) couldn't be set" }
+        case .starterStep(let parent, let title, _):
             // v1.2 H4: the first step is named on the task itself (reminders say it), not added as another task.
             guard let i = s.items.firstIndex(where: { $0.id == parent }) else { return "No task" }
             p.previousText = s.items[i].firstStep
             s.items[i].firstStep = title
-        case .intention(let intent):
-            s.policy.intentions.append(intent)
+        case .intention, .celebrations: break
         case .beliefGroup(let g, let ev):
             var g = g
             g.createdBy = "reflection"
             g.createdAt = now
             g.note = ev.joined(separator: "; ")
             s.beliefs.groups.append(g)
-        case .celebrations(let to, _):
-            s.rewardSettings.level = to
         case .grid(let g):
             let r = GridTidy.apply(g, to: &s.quickStarts, now: now)
             p.created = r.created
@@ -261,15 +256,12 @@ public struct ChangeLog: Codable, Hashable, Sendable {
         case .knob(let key, _):
             guard let prev = p.previous else { return false }
             Knobs.write(key, prev, in: &s.policy)
-        case .starterStep(let parent, let title, _, _):
+        case .starterStep(let parent, let title, _):
             if let i = s.items.firstIndex(where: { $0.id == parent }), s.items[i].firstStep == title { s.items[i].firstStep = p.previousText }
-        case .intention(let intent):
-            s.policy.intentions.removeAll { $0.id == intent.id }
+        case .intention, .celebrations: break
         case .beliefGroup(let g, _):
             s.beliefs.groups.removeAll { $0.id == g.id }
             s.beliefs.items.removeAll { $0.group == g.id }
-        case .celebrations(_, let from):
-            s.rewardSettings.level = from
         case .grid(let g):
             GridTidy.revert(g, created: p.created, previous: p.previousText, in: &s.quickStarts)
         case .aboutMe(let section, let text):
@@ -293,9 +285,9 @@ public struct ChangeLog: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        changes = (try? c.decode([LoggedChange].self, forKey: .changes)) ?? []
-        runs = (try? c.decode([InsightRun].self, forKey: .runs)) ?? []
-        _pinned = (try? c.decode(SortedSet<String>.self, forKey: .pinned)) ?? SortedSet(wrappedValue: [])
+        changes = c.lenient(.changes, [])
+        runs = c.lenient(.runs, [])
+        _pinned = c.lenient(.pinned, SortedSet(wrappedValue: []))
     }
 
     public func encode(to encoder: Encoder) throws {

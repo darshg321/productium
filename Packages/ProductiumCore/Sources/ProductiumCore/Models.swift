@@ -111,22 +111,21 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
     public var title: String
     public var kind: TaskKind
     public var subject: String?
+    /// A typed deadline goes when the date changes; a sourced one stays as provenance (`extendedFrom`).
     public var due: Date {
-        didSet { if due != oldValue { deadline = nil } }
+        didSet { if due != oldValue && !hasSourcedDeadline { deadline = nil } }
     }
     public var deadline: TaskDeadline?
     public var sourceLinks: [TaskSourceLink]?
     public var prerequisiteStep: UUID?
     public var requirement: TaskRequirement?
     public var estimateMinutes: Int
-    public var completedMinutes: Int
     public var importance: Int
     public var difficulty: Int
     /// v1.2: open / done / dropped. `isDone` reads and writes it.
     public var state: TaskState
     public var doneAt: Date?
     public var parentId: UUID?
-    public var lifeGoalId: UUID? = nil
     public var topics: [String]
     public var notes: String?
     public var source: ItemSource
@@ -155,6 +154,20 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
     public var estimateBounds: EstimateBounds?
     /// v1.8: a background second look at its steps (`TaskRefinements`).
     public var refinement: TaskRefinement?
+    /// v2.0 §5.4 #10: no deadline. Open work: outside the budget, offered when required work is in good shape.
+    public var undated: Bool?
+    /// v2.0 §5.4 #9: no estimate (a project whose length nobody can name); `estimateMinutes` isn't read.
+    public var openEnded: Bool?
+    /// v2.0: what an open-ended task with a deadline takes a day ("about an hour"); nil: its own recent pace.
+    public var dailyMinutes: Int?
+    /// v2.0: the goal its hours count toward (a step uses its parent's).
+    public var goalId: UUID?
+
+    /// Has a deadline: leveled into the days before it, and part of each day's budget.
+    public var isRequired: Bool { undated != true }
+    public var isOpenEnded: Bool { openEnded == true }
+    /// What an undated task's `due` holds, so nothing reads it as late.
+    public static let noDue = Date(timeIntervalSince1970: 4_102_444_800)
 
     public var isDone: Bool {
         get { state == .done }
@@ -162,7 +175,7 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
     }
 
     public init(id: UUID = UUID(), title: String, kind: TaskKind, subject: String? = nil, due: Date,
-                estimateMinutes: Int? = nil, completedMinutes: Int = 0, importance: Int = 3,
+                estimateMinutes: Int? = nil, importance: Int = 3,
                 difficulty: Int = 2, isDone: Bool = false, doneAt: Date? = nil, parentId: UUID? = nil,
                 topics: [String] = [], notes: String? = nil, source: ItemSource = .manual,
                 externalId: String? = nil, createdAt: Date = Date(), color: String? = nil) {
@@ -172,7 +185,6 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
         self.subject = subject
         self.due = due
         self.estimateMinutes = max(5, estimateMinutes ?? kind.defaultEstimate)
-        self.completedMinutes = max(0, completedMinutes)
         self.importance = max(1, min(5, importance))
         self.difficulty = max(1, min(3, difficulty))
         self.state = isDone ? .done : .open
@@ -185,6 +197,22 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
         self.createdAt = createdAt
         self.color = color
     }
+
+    /// A step of `parent`, inheriting what places it (due, weights, topics, category, colour, not-before).
+    public static func step(of parent: WorkItem, title: String, minutes: Int, after: UUID?, notes: String? = nil,
+                            source: ItemSource = .manual, createdAt: Date) -> WorkItem {
+        var step = WorkItem(title: title, kind: parent.kind, subject: parent.subject, due: parent.due, estimateMinutes: minutes,
+                            importance: parent.importance, difficulty: parent.difficulty, parentId: parent.id,
+                            topics: parent.topics, notes: notes, source: source, createdAt: createdAt, color: parent.color)
+        step.category = parent.category
+        step.goalId = parent.goalId
+        step.notBefore = parent.notBefore
+        step.prerequisiteStep = after
+        return step
+    }
+
+    /// The order steps are done in: as created, then by due.
+    public static func stepOrder(_ a: WorkItem, _ b: WorkItem) -> Bool { (a.createdAt, a.due) < (b.createdAt, b.due) }
 }
 
 public enum CommitmentKind: String, Codable, CaseIterable, Sendable {
@@ -281,6 +309,7 @@ public enum Chronotype: String, Codable, CaseIterable, Sendable {
 
 public struct Preferences: Codable, Hashable, Sendable {
     public var sleepNeedMinutes: Int
+    /// The Box warns when a logged night is shorter; the planner's floor is `SleepPolicy.hardFloorMinutes`.
     public var sleepFloorMinutes: Int
     public var schoolDayWake: TimeOfDay
     public var freeDayWake: TimeOfDay
@@ -289,33 +318,26 @@ public struct Preferences: Codable, Hashable, Sendable {
     public var planSleep: Bool?
     public var dailyWorkTarget: Int?
     public var schoolLeaveWindow: SchoolLeaveWindow?
-    public var allowSleepTradeoffs: Bool
     @SortedSet public var schoolDays: Set<Int>
-    public var interests: [String]
     public var autoWake: Bool
     public var nudges: NudgeSettings
     public var colors: [String: String]
-    /// The student's (or the box's) choice to have the morning alarm at all; it also needs the Wake-Up Alarms permission.
-    public var wakeAlarms: Bool
-    /// v1.3 E: what each kind of prompt does. Replaces `nudges`' toggles and `wakeAlarms` (kept for the migration).
+    /// v1.3 E: what each kind of prompt does (`.wake` set to Alarm is the morning alarm; it also needs the permission).
     public var prompts: PromptSettings
 
     public init(sleepNeedMinutes: Int = 540, sleepFloorMinutes: Int = 420,
                 schoolDayWake: TimeOfDay = TimeOfDay(6, 45), freeDayWake: TimeOfDay = TimeOfDay(8, 30),
-                windDownMinutes: Int = 30, allowSleepTradeoffs: Bool = true,
-                schoolDays: Set<Int> = [2, 3, 4, 5, 6], interests: [String] = [], autoWake: Bool = true,
-                nudges: NudgeSettings = NudgeSettings(), colors: [String: String] = [:], wakeAlarms: Bool = true,
+                windDownMinutes: Int = 30,
+                schoolDays: Set<Int> = [2, 3, 4, 5, 6], autoWake: Bool = true,
+                nudges: NudgeSettings = NudgeSettings(), colors: [String: String] = [:],
                 prompts: PromptSettings = PromptSettings()) {
         self.prompts = prompts
-        self.wakeAlarms = wakeAlarms
         self.sleepNeedMinutes = sleepNeedMinutes
         self.sleepFloorMinutes = sleepFloorMinutes
         self.schoolDayWake = schoolDayWake
         self.freeDayWake = freeDayWake
         self.windDownMinutes = windDownMinutes
-        self.allowSleepTradeoffs = allowSleepTradeoffs
         self.schoolDays = schoolDays
-        self.interests = interests
         self.autoWake = autoWake
         self.nudges = nudges
         self.colors = colors
@@ -324,29 +346,25 @@ public struct Preferences: Codable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Preferences()
-        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? def }
-        sleepNeedMinutes = v(.sleepNeedMinutes, d.sleepNeedMinutes)
-        sleepFloorMinutes = v(.sleepFloorMinutes, d.sleepFloorMinutes)
-        schoolDayWake = v(.schoolDayWake, d.schoolDayWake)
-        freeDayWake = v(.freeDayWake, d.freeDayWake)
-        windDownMinutes = v(.windDownMinutes, d.windDownMinutes)
-        assumeRoutines = v(.assumeRoutines, d.assumeRoutines)
-        planSleep = v(.planSleep, d.planSleep)
-        dailyWorkTarget = v(.dailyWorkTarget, d.dailyWorkTarget)
-        schoolLeaveWindow = v(.schoolLeaveWindow, d.schoolLeaveWindow)
-        allowSleepTradeoffs = v(.allowSleepTradeoffs, d.allowSleepTradeoffs)
-        schoolDays = v(.schoolDays, d.schoolDays)
-        interests = v(.interests, d.interests)
-        autoWake = v(.autoWake, d.autoWake)
-        nudges = v(.nudges, d.nudges)
-        colors = v(.colors, d.colors)
-        wakeAlarms = v(.wakeAlarms, d.wakeAlarms)
-        prompts = v(.prompts, d.prompts)
+        sleepNeedMinutes = c.lenient(.sleepNeedMinutes, d.sleepNeedMinutes)
+        sleepFloorMinutes = c.lenient(.sleepFloorMinutes, d.sleepFloorMinutes)
+        schoolDayWake = c.lenient(.schoolDayWake, d.schoolDayWake)
+        freeDayWake = c.lenient(.freeDayWake, d.freeDayWake)
+        windDownMinutes = c.lenient(.windDownMinutes, d.windDownMinutes)
+        assumeRoutines = c.lenient(.assumeRoutines, d.assumeRoutines)
+        planSleep = c.lenient(.planSleep, d.planSleep)
+        dailyWorkTarget = c.lenient(.dailyWorkTarget, d.dailyWorkTarget)
+        schoolLeaveWindow = c.lenient(.schoolLeaveWindow, d.schoolLeaveWindow)
+        schoolDays = c.lenient(.schoolDays, d.schoolDays)
+        autoWake = c.lenient(.autoWake, d.autoWake)
+        nudges = c.lenient(.nudges, d.nudges)
+        colors = c.lenient(.colors, d.colors)
+        prompts = c.lenient(.prompts, d.prompts)
     }
 
     enum CodingKeys: String, CodingKey {
-        case sleepNeedMinutes, sleepFloorMinutes, schoolDayWake, freeDayWake, windDownMinutes, allowSleepTradeoffs
-        case schoolDays, interests, autoWake, nudges, colors, wakeAlarms, prompts, assumeRoutines, schoolLeaveWindow
+        case sleepNeedMinutes, sleepFloorMinutes, schoolDayWake, freeDayWake, windDownMinutes
+        case schoolDays, autoWake, nudges, colors, prompts, assumeRoutines, schoolLeaveWindow
         case planSleep, dailyWorkTarget
     }
 }
@@ -367,16 +385,12 @@ public struct HealthDay: Codable, Hashable, Sendable {
     public var sleepDevice: String?
     /// v1.2 A5: daytime sleep (each ≥20 minutes), apart from the night.
     public var naps: [DateInterval]?
-    /// v1.2 M8: heart-rate variability (SDNN, ms), the day's average.
-    public var hrv: Double?
 
     public init(day: Date, steps: Int? = nil, sleepMinutes: Int? = nil, bedtime: Date? = nil,
                 wake: Date? = nil, daylightMinutes: Int? = nil, restingHeartRate: Double? = nil, sleepSource: SleepSource? = nil,
-                exerciseMinutes: Int? = nil, workoutMinutes: Int? = nil, sleepDevice: String? = nil, naps: [DateInterval]? = nil,
-                hrv: Double? = nil) {
+                exerciseMinutes: Int? = nil, workoutMinutes: Int? = nil, sleepDevice: String? = nil, naps: [DateInterval]? = nil) {
         self.sleepDevice = sleepDevice
         self.naps = naps
-        self.hrv = hrv
         self.exerciseMinutes = exerciseMinutes
         self.workoutMinutes = workoutMinutes
         self.sleepSource = sleepSource
@@ -430,7 +444,7 @@ public struct ScreenDay: Codable, Hashable, Sendable {
     public var apps: [AppUsage]?
     public var source: String?
     public var partial: Bool?
-    /// From a Screen Time screenshot (day view, or the daily average for a week view). v1.1 H1.
+    /// From a Screen Time screenshot (a day view; a week view's daily average goes to `screenAverages`).
     public var pickups: Int?
     /// Minutes after midnight of the first pickup shown ("First Pickup 6:42 AM" = 402).
     public var firstPickup: Int?
@@ -509,8 +523,57 @@ public struct PlanWarning: Codable, Hashable, Sendable {
     public var dismissKey: String { shortfall != nil ? "shortfall:\(itemId?.uuidString ?? message)" : message }
 }
 
+/// v2.0 §5.4: one thing on a day's queue: a task or step and how long to put into it. No clock time.
+public struct QueueItem: Codable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    public var itemId: UUID
+    public var title: String
+    public var minutes: Int
+    public var isReview: Bool
+    public var hint: String?
+
+    public init(id: UUID, itemId: UUID, title: String, minutes: Int, isReview: Bool = false, hint: String? = nil) {
+        self.id = id
+        self.itemId = itemId
+        self.title = title
+        self.minutes = minutes
+        self.isReview = isReview
+        self.hint = hint
+    }
+}
+
+/// v2.0 §5.4: what a day asks for: a number of minutes of required work and the order to take it in.
+public struct DayBudget: Codable, Hashable, Sendable {
+    public var day: Date
+    /// Required work leveled into the day. Today's is as the day began, so it doesn't move as you work.
+    public var share: Int
+    /// Today: required work already done.
+    public var done: Int
+    /// What the day can take.
+    public var cap: Int
+    public var queue: [QueueItem]
+    /// The share by task (today's: as the day began). What the day is judged against, in minutes.
+    public var asks: [UUID: Int]
+
+    public init(day: Date, share: Int, done: Int = 0, cap: Int, queue: [QueueItem], asks: [UUID: Int] = [:]) {
+        self.day = day
+        self.share = share
+        self.done = done
+        self.cap = cap
+        self.queue = queue
+        self.asks = asks
+    }
+
+    /// The budget: always the share less what's done.
+    public var left: Int { max(0, share - done) }
+    public var isMet: Bool { left == 0 }
+    /// Asked for more than a normal day (unmet work spread onto it).
+    public var isStretched: Bool { share > cap }
+}
+
 public struct Plan: Codable, Hashable, Sendable {
     public var generatedAt: Date
+    /// Fixed things at their times, and the queue poured into the free time as a forecast.
     public var blocks: [PlannedBlock]
     public var warnings: [PlanWarning]
     public var shortfalls: [UUID: Int]
@@ -519,10 +582,16 @@ public struct Plan: Codable, Hashable, Sendable {
     public var wakePlans: [WakePlan]
     /// Days a situation muted reminders on (v1.1 A.2). Nil in plans made before situations.
     public var mutes: [NudgeMute]?
+    /// v2.0: each day's budget and queue, today first. Nil in plans made before 2.0.
+    public var days: [DayBudget]?
+    /// v2.0: open work (no deadline), in the order to offer it: "When you're ahead".
+    public var open: [QueueItem]?
 
     public init(generatedAt: Date, blocks: [PlannedBlock], warnings: [PlanWarning],
                 shortfalls: [UUID: Int], sleepTradeoffMinutes: Int, loadFactor: Double, wakePlans: [WakePlan] = [],
-                mutes: [NudgeMute]? = nil) {
+                mutes: [NudgeMute]? = nil, days: [DayBudget]? = nil, open: [QueueItem]? = nil) {
+        self.days = days
+        self.open = open
         self.mutes = mutes
         self.generatedAt = generatedAt
         self.blocks = blocks
@@ -543,6 +612,16 @@ public struct Plan: Codable, Hashable, Sendable {
 
     public func blocks(on day: Date, calendar: Calendar) -> [PlannedBlock] {
         blocks.filter { calendar.isDate($0.start, inSameDayAs: day) }
+    }
+
+    public func budget(on day: Date, calendar: Calendar) -> DayBudget? {
+        (days ?? []).first { calendar.isDate($0.day, inSameDayAs: day) }
+    }
+
+    /// Required work is in good shape: today's budget met, nothing short of its deadline, no day over its cap.
+    public func isAhead(on day: Date, calendar: Calendar) -> Bool {
+        (budget(on: day, calendar: calendar)?.isMet ?? true) && shortfalls.values.allSatisfy { $0 <= 0 }
+            && !(days ?? []).contains { $0.isStretched }
     }
 
     public func current(at now: Date) -> PlannedBlock? {

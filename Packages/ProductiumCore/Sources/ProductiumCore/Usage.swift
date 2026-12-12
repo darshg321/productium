@@ -40,10 +40,15 @@ public enum AIFeature: String, Codable, CaseIterable, Sendable {
 
     public var isBackground: Bool { self != .box }
 
-    /// v1.8: interactive work is Sonnet at low effort; Opus at medium effort only runs in the background.
-    public var route: AIRoute {
+    /// v2.0 §5.5: plain Box turns and filing are Sonnet at low effort; Opus at medium effort takes task intake with
+    /// its split, the weekly review and About You (and the Box's hard messages: `BoxRouting`).
+    public var route: AIRoute { route(hackClub: false) }
+
+    /// On Hack Club AI (paid in dollars) the split and refine, run once per task, are Sonnet; the weekly review stays Opus.
+    public func route(hackClub: Bool) -> AIRoute {
         switch self {
-        case .refine, .review: return AIRoute(model: AIModel.opus, effort: "medium")
+        case .refine where hackClub, .breakdown where hackClub: return AIRoute(model: AIModel.sonnet, effort: "medium")
+        case .refine, .review, .breakdown: return AIRoute(model: AIModel.opus, effort: "medium")
         default: return AIRoute(model: AIModel.sonnet, effort: "low")
         }
     }
@@ -108,9 +113,9 @@ public struct UsageLedger: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        records = (try? c.decodeIfPresent([UsageRecord].self, forKey: .records)) ?? []
-        dailyBudget = (try? c.decodeIfPresent(Int.self, forKey: .dailyBudget)) ?? UsageLedger.defaultBudget
-        pauseBackgroundOverBudget = (try? c.decodeIfPresent(Bool.self, forKey: .pauseBackgroundOverBudget)) ?? true
+        records = c.lenient(.records, [])
+        dailyBudget = c.lenient(.dailyBudget, UsageLedger.defaultBudget)
+        pauseBackgroundOverBudget = c.lenient(.pauseBackgroundOverBudget, true)
     }
 
     public mutating func record(_ r: UsageRecord) {
@@ -214,9 +219,7 @@ public struct AICall: Codable, Hashable, Identifiable, Sendable {
     }
 
     public init(request r: AIRequest, feature: AIFeature, at: Date, attempt: Int = 1) {
-        let enc = JSONEncoder()
-        enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        let schema = r.answerSchema.flatMap { try? enc.encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
+        let schema = r.answerSchema.flatMap { try? ExportBundle.encoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
         self.init(at: at, feature: feature, requestedModel: r.model, system: r.system,
                   messages: r.messages.map { Message(role: $0.role, content: $0.content, images: $0.images.count) },
                   schema: schema, maxTokens: r.max_tokens, cacheTTL: r.cacheTTL, attempt: attempt)
@@ -233,7 +236,7 @@ public struct AICall: Codable, Hashable, Identifiable, Sendable {
     }
 
     public var transcript: String {
-        var out = ["\(feature.title) · \(ISO8601DateFormatter().string(from: at)) · \(model ?? requestedModel) · attempt \(attempt)",
+        var out = ["\(feature.title) · \(Exporter.iso(at)) · \(model ?? requestedModel) · attempt \(attempt)",
                    "HTTP \(status.map(String.init) ?? "-") · \(durationMs) ms · max_tokens \(maxTokens)"
                    + (tokens.map { " · in \($0.input) out \($0.output) cache r/w \($0.cacheRead)/\($0.cacheWrite)" } ?? "")]
         if let e = error { out.append("ERROR: \(e)") }
@@ -252,7 +255,7 @@ public struct AICallLog: Codable, Hashable, Sendable {
 
     public init(calls: [AICall] = []) { self.calls = calls }
 
-    public mutating func append(_ c: AICall, now: Date = Date()) {
+    public mutating func append(_ c: AICall) {
         calls.append(c)
     }
 }

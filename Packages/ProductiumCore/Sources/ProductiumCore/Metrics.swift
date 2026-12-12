@@ -8,9 +8,6 @@ public enum MetricID: String, Codable, CaseIterable, Sendable {
     case sleep, sleepRegularity, bedOnTime
     case focus, planDone, tasksDone
     case mood, energy, steps, daylight, exercise, outside, restingHeartRate
-
-    /// The tiles shown until you choose your own (G.1).
-    public static let defaultTiles: [MetricID] = [.scrolling, .pickups, .sleep, .focus, .mood, .steps]
 }
 
 public enum MetricUnit: String, Codable, Sendable { case minutes, count, percent, clock, rating, bpm }
@@ -116,7 +113,15 @@ public struct MetricSeries {
     }
 }
 
-public enum MetricPeriod: String, Codable, CaseIterable, Sendable { case day, week, month }
+public enum MetricPeriod: String, Codable, CaseIterable, Sendable {
+    case day, week, month
+
+    /// The whole calendar day, week or month holding `now` (not a trailing 7 or 30 days), as Metrics compares.
+    public func range(now: Date, cal: Calendar) -> DateInterval {
+        let unit: Calendar.Component = self == .day ? .day : self == .week ? .weekOfYear : .month
+        return cal.dateInterval(of: unit, for: now) ?? Days.dayInterval(now, cal)
+    }
+}
 
 public enum MetricVerdict: String, Codable, Sendable {
     case better, worse, same, notEnoughData
@@ -172,11 +177,11 @@ public enum Metrics {
         case .day:
             return ([today], [cal.date(byAdding: .day, value: -1, to: today)!])
         case .week:
-            let start = cal.dateInterval(of: .weekOfYear, for: today)?.start ?? today
+            let start = period.range(now: today, cal: cal).start
             let k = (cal.dateComponents([.day], from: start, to: today).day ?? 0) + 1
             return (days(from: start, count: k), days(from: cal.date(byAdding: .day, value: -7, to: start)!, count: k))
         case .month:
-            let start = cal.dateInterval(of: .month, for: today)?.start ?? today
+            let start = period.range(now: today, cal: cal).start
             let k = (cal.dateComponents([.day], from: start, to: today).day ?? 0) + 1
             let prevStart = cal.date(byAdding: .month, value: -1, to: start)!
             let prevLen = cal.range(of: .day, in: .month, for: prevStart)?.count ?? 30
@@ -282,14 +287,6 @@ public enum Metrics {
             cal.date(byAdding: .day, value: -i, to: today).map { ($0, s.points[$0]?.value) }
         }
     }
-
-    /// 7-day rolling mean of the days that have data (needs 3 of the 7).
-    public static func rolling(_ values: [(Date, Double?)], window: Int = 7) -> [(Date, Double?)] {
-        values.indices.map { i in
-            let w = values[max(0, i - window + 1)...i].compactMap(\.1)
-            return (values[i].0, w.count >= 3 ? w.reduce(0, +) / Double(w.count) : nil)
-        }
-    }
 }
 
 // MARK: - Building the series from app data
@@ -338,25 +335,39 @@ public struct MetricsInput {
 
 public enum MetricsBuilder {
     /// Everything that can be computed from what Productium already stores. Pickups, first pickup and notifications come from
-    /// screenshots; time out and bed-on-time get their points once Part H stores those signals.
+    /// Screen Time screenshots; the rest from the log, Health, places and moods.
     public static func series(_ x: MetricsInput, calendar cal: Calendar) -> [MetricID: MetricSeries] {
-        var out: [MetricID: MetricSeries] = [:]
-        func put(_ id: MetricID, _ pts: [MetricPoint], def: MetricDef? = nil, soFar: ((Date, Date) -> Double?)? = nil) {
-            out[id] = MetricSeries(def: def ?? .of(id), points: pts, calendar: cal, soFar: soFar)
-        }
+        var out = Collector(calendar: cal)
         let days = x.days.map { cal.startOfDay(for: $0) }
+        screen(x, into: &out)
+        health(x, days: days, into: &out)
+        moods(x, days: days, into: &out)
+        work(x, days: days, into: &out)
+        return out.series
+    }
 
+    struct Collector {
+        var series: [MetricID: MetricSeries] = [:]
+        let calendar: Calendar
+
+        mutating func put(_ id: MetricID, _ pts: [MetricPoint], def: MetricDef? = nil, soFar: ((Date, Date) -> Double?)? = nil) {
+            series[id] = MetricSeries(def: def ?? .of(id), points: pts, calendar: calendar, soFar: soFar)
+        }
+    }
+
+    static func screen(_ x: MetricsInput, into out: inout Collector) {
+        let cal = out.calendar
         var scrolling: [MetricPoint] = [], total: [MetricPoint] = []
         for p in x.screen.compactMap({ $0 }) {
             let src: MetricSource = p.source == .screenshot ? .screenshot : p.source == .average ? .average : .estimated
             scrolling.append(MetricPoint(day: p.day, value: Double(p.scrolling), source: src))
             if let t = p.total { total.append(MetricPoint(day: p.day, value: Double(t), source: src)) }
         }
-        put(.scrolling, scrolling)
-        put(.screenTotal, total)
+        out.put(.scrolling, scrolling)
+        out.put(.screenTotal, total)
         // From Screen Time screenshots (v1.1 H1). A day shows only if a screenshot gave the number.
         func shot(_ id: MetricID, _ v: (ScreenDay) -> Int?) {
-            put(id, x.screenDays.compactMap { d in
+            out.put(id, x.screenDays.compactMap { d in
                 guard d.source == "screenshot", let n = v(d) else { return nil }
                 return MetricPoint(day: cal.startOfDay(for: d.day), value: Double(n), source: .screenshot)
             })
@@ -364,52 +375,63 @@ public enum MetricsBuilder {
         shot(.pickups) { $0.pickups }
         shot(.firstPickup) { $0.firstPickup }
         shot(.notifications) { $0.notifications }
-        put(.scrollOpens, x.screenDays.filter { $0.source == "shortcuts" && $0.unlockRequests > 0 }
+        out.put(.scrollOpens, x.screenDays.filter { $0.source == "shortcuts" && $0.unlockRequests > 0 }
             .map { MetricPoint(day: $0.day, value: Double($0.unlockRequests), source: .measured) })
+    }
 
-        let health = Dictionary(x.health.map { (cal.startOfDay(for: $0.day), $0) }, uniquingKeysWith: { _, b in b })
-        // Sleep the plan merely assumed is not data: those nights have no number.
-        func src(_ h: HealthDay) -> MetricSource? {
-            switch h.sleepSource {
-            case .health?, nil: return .measured
-            case .checkIns?: return .stated
-            case .motion?: return .estimated
-            case .plan?: return nil
-            }
+    /// Sleep the plan merely assumed is not data: those nights have no number.
+    static func sleepSource(_ h: HealthDay) -> MetricSource? {
+        switch h.sleepSource {
+        case .health?, nil: return .measured
+        case .checkIns?: return .stated
+        case .motion?: return .estimated
+        case .plan?: return nil
         }
-        put(.sleep, days.compactMap { d in
+    }
+
+    static func health(_ x: MetricsInput, days: [Date], into out: inout Collector) {
+        let cal = out.calendar
+        let health = Dictionary(x.health.map { (cal.startOfDay(for: $0.day), $0) }, uniquingKeysWith: { _, b in b })
+        let src = sleepSource
+        out.put(.sleep, days.compactMap { d in
             guard let h = health[d], let m = h.sleepMinutes, let s = src(h) else { return nil }
             return MetricPoint(day: d, value: Double(m), source: s)
         }, def: .sleep(need: x.sleepNeed))
         // Regularity: how much the middle of the night moves (minutes from noon, so midnight doesn't wrap).
-        put(.sleepRegularity, days.compactMap { d in
+        out.put(.sleepRegularity, days.compactMap { d in
             guard let h = health[d], let s = src(h), let bed = h.bedtime, let wake = h.wake, wake > bed else { return nil }
             let mid = bed.addingTimeInterval(wake.timeIntervalSince(bed) / 2)
             let noon = cal.date(bySettingHour: 12, minute: 0, second: 0, of: cal.startOfDay(for: mid.addingTimeInterval(-12 * 3600)))!
             return MetricPoint(day: d, value: mid.timeIntervalSince(noon) / 60, source: s)
         })
-        put(.steps, days.compactMap { d in health[d]?.steps.map { MetricPoint(day: d, value: Double($0), source: .measured) } })
-        put(.daylight, days.compactMap { d in health[d]?.daylightMinutes.map { MetricPoint(day: d, value: Double($0), source: .measured) } })
-        put(.outside, days.compactMap { d in x.away[d].map { MetricPoint(day: d, value: Double($0), source: .measured) } })
+        out.put(.steps, days.compactMap { d in health[d]?.steps.map { MetricPoint(day: d, value: Double($0), source: .measured) } })
+        out.put(.daylight, days.compactMap { d in health[d]?.daylightMinutes.map { MetricPoint(day: d, value: Double($0), source: .measured) } })
+        out.put(.outside, days.compactMap { d in x.away[d].map { MetricPoint(day: d, value: Double($0), source: .measured) } })
         // In bed on time: 100 on a night the bedtime was within half an hour of the plan, else 0 (a percentage of nights).
-        put(.bedOnTime, days.compactMap { d in
-            guard let h = health[d], src(h) != nil, let bed = h.bedtime, let planned = x.plannedBed[CapacityLearner.dayKey(d, cal)] else { return nil }
+        out.put(.bedOnTime, days.compactMap { d in
+            guard let h = health[d], src(h) != nil, let bed = h.bedtime, let planned = x.plannedBed[DayKeys.key(d, cal)] else { return nil }
             return MetricPoint(day: d, value: bed <= planned.addingTimeInterval(30 * 60) ? 100 : 0, source: src(h) ?? .estimated)
         })
-        put(.exercise, days.compactMap { d in
-            guard let h = health[d], let m = h.exerciseMinutes ?? h.workoutMinutes else { return nil }
+        out.put(.exercise, days.compactMap { d in
+            guard let h = health[d], h.exerciseMinutes != nil || h.workoutMinutes != nil else { return nil }
             return MetricPoint(day: d, value: Double(max(h.exerciseMinutes ?? 0, h.workoutMinutes ?? 0)), source: .measured)
         })
-        put(.restingHeartRate, days.compactMap { d in health[d]?.restingHeartRate.map { MetricPoint(day: d, value: $0, source: .measured) } })
+        out.put(.restingHeartRate, days.compactMap { d in health[d]?.restingHeartRate.map { MetricPoint(day: d, value: $0, source: .measured) } })
+    }
 
+    static func moods(_ x: MetricsInput, days: [Date], into out: inout Collector) {
+        let cal = out.calendar
         let moodsByDay = Dictionary(grouping: x.moods) { cal.startOfDay(for: $0.at) }
-        put(.mood, days.compactMap { d in moodsByDay[d].map { ms in
+        out.put(.mood, days.compactMap { d in moodsByDay[d].map { ms in
             MetricPoint(day: d, value: Double(ms.map(\.mood).reduce(0, +)) / Double(ms.count), source: .stated) } })
-        put(.energy, days.compactMap { d in
+        out.put(.energy, days.compactMap { d in
             let es = (moodsByDay[d] ?? []).compactMap(\.energy)
             return es.isEmpty ? nil : MetricPoint(day: d, value: Double(es.reduce(0, +)) / Double(es.count), source: .stated)
         })
+    }
 
+    static func work(_ x: MetricsInput, days: [Date], into out: inout Collector) {
+        let cal = out.calendar
         // Focus: a day with nothing planned and nothing done has no number (a weekend off isn't a zero).
         let focusSoFar: (Date, Date) -> Double? = { day, cutoff in
             let ps = x.progress.filter { $0.at <= cutoff }
@@ -423,13 +445,12 @@ public enum MetricsBuilder {
             if done > 0 || planned > 0 { focus.append(MetricPoint(day: d, value: Double(done), source: .measured)) }
             if planned > 0 { planDone.append(MetricPoint(day: d, value: min(100, Double(done) / Double(planned) * 100), source: .measured)) }
         }
-        put(.focus, focus, soFar: focusSoFar)
-        put(.planDone, planDone)
+        out.put(.focus, focus, soFar: focusSoFar)
+        out.put(.planDone, planDone)
         let doneByDay = Dictionary(grouping: x.items.filter { $0.isDone && $0.parentId == nil }.compactMap(\.doneAt)) { cal.startOfDay(for: $0) }
         let first = days.first ?? .distantPast
         let tracking = x.items.map(\.createdAt).min().map { cal.startOfDay(for: $0) } ?? .distantFuture
-        put(.tasksDone, days.filter { $0 >= max(first, tracking) }.map { MetricPoint(day: $0, value: Double(doneByDay[$0]?.count ?? 0), source: .measured) })
-        return out
+        out.put(.tasksDone, days.filter { $0 >= max(first, tracking) }.map { MetricPoint(day: $0, value: Double(doneByDay[$0]?.count ?? 0), source: .measured) })
     }
 }
 
@@ -442,7 +463,7 @@ public enum MetricsExport {
         for id in MetricID.allCases {
             guard let s = series[id] else { continue }
             for (day, p) in s.points.sorted(by: { $0.key < $1.key }) {
-                rows.append([CapacityLearner.dayKey(day, cal), id.rawValue, String(format: "%g", p.value), p.source.rawValue])
+                rows.append([DayKeys.key(day, cal), id.rawValue, String(format: "%g", p.value), p.source.rawValue])
             }
         }
         return Exporter.csv(["day", "metric", "value", "source"], rows)
@@ -492,8 +513,7 @@ public enum Noticed {
             guard let xs = series[xi], let ys = series[yi] else { continue }
             let both = xs.points.compactMap { d, p in ys.points[d].map { (p.value, $0.value) } }
             guard both.count >= minDays else { continue }
-            let sortedX = both.map(\.0).sorted()
-            let median = friendly(sortedX[sortedX.count / 2], xs.def.unit)
+            let median = friendly(both.map(\.0).median ?? 0, xs.def.unit)
             let hi = both.filter { $0.0 >= median }.map(\.1), lo = both.filter { $0.0 < median }.map(\.1)
             guard hi.count >= 5, lo.count >= 5 else { continue }
             let mh = hi.reduce(0, +) / Double(hi.count), ml = lo.reduce(0, +) / Double(lo.count)

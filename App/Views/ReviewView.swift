@@ -5,20 +5,21 @@ import ProductiumCore
 struct ReviewView: View {
     @Environment(AppModel.self) private var model
     @Binding var showSettings: Bool
-    /// One period for everything below "Over Time" (Where Your Time Went and Life Metrics).
+    /// The period Where Your Time Went shows (the picker under "Over Time").
     @State private var period: MetricPeriod = .week
-    /// F2: the day the rings show; Today and At a Glance follow it.
-    @State private var day = Calendar.current.startOfDay(for: Date())
 
     var body: some View {
-        @Bindable var m = model
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
-                    // v1.8 §7: a finding, what changed and one optional experiment first; then progress, the time
-                    // breakdown with how it's known, and Partner. Rings, scores, the recap and pinned charts are retired.
+                    // v2.0 §5.8: one page, three questions: am I on pace, where did the time go (and is it improving),
+                    // and what did we learn. Then Goals and Partner.
+                    let page = model.reviewPage(now: Date())
                     VStack(alignment: .leading, spacing: 22) {
-                        WeekReviewCard().id("week")
+                        PaceCard(page: page).id("week")
+                        TimeWentCard(page: page).id("where")
+                        TrendsCard(page: page).id("mood")
+                        FindingsCard(page: page).id("note")
                         ProgressRow().id("progress")
                         VStack(alignment: .leading, spacing: 12) {
                             SectionHeader("Over Time")
@@ -31,8 +32,6 @@ struct ReviewView: View {
                         }
                         .id("time")
                         WhereTimeWentCard(period: period)
-                        GoalsCard().id("goals")
-                        MoodTrendCard().id("mood")
                         GroupRow().id("group")
                     }
                     .padding(.horizontal, 16)
@@ -42,7 +41,7 @@ struct ReviewView: View {
             }
             .background(Theme.background)
             .refreshable {
-                // v1.6 G8: the data first (Health, calendar, the log, screen time), then the Weekly Note.
+                // The data first (Health, calendar, the log, screen time), then the weekly review's findings.
                 await model.pullToRefresh()
             }
             .navigationTitle("Review")
@@ -52,35 +51,21 @@ struct ReviewView: View {
                 }
             }
             .navigationDestination(isPresented: $showSettings) { SettingsView() }
-            .fullScreenCover(isPresented: $m.showRecap) { RecapView() }
-            .sheet(isPresented: $m.showShortcutsGuide) { ShortcutsGuideView(inSheet: true) }
         }
     }
 }
 
-// MARK: - Group (also in a sheet from Today)
+// MARK: - Rows that open Progress and Partner
 
-/// v1.8: progress lives in Review, not its own tab.
 struct ProgressRow: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        NavigationLink { SkillsProgressView().navigationTitle("Progress") } label: {
-            HStack(spacing: 12) {
-                IconTile(symbol: "chart.bar.xaxis", color: .blue, size: 36)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Progress").font(.headline)
-                    Text("\(model.stepProgress.thisWeek) done this week · \(model.stepProgress.toNext) to the next milestone")
-                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .padding(14)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            .contentShape(Rectangle())
+        let overall = model.overallLevel
+        NavCardRow("Goals", subtitle: "Level \(overall.level) · \(Levels.hours(overall.minutes)) worked · \(model.skills.count) goal\(model.skills.count == 1 ? "" : "s")",
+                   symbol: "flag.fill", color: .blue) {
+            SkillsProgressView().navigationTitle("Goals")
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -89,51 +74,10 @@ struct GroupRow: View {
 
     var body: some View {
         let groups = model.state.leaderboard.groups
-        NavigationLink { GroupView(inSheet: false) } label: {
-            HStack(spacing: 12) {
-                IconTile(symbol: "person.2.fill", color: .green, size: 36)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Partner").font(.headline)
-                    Text(groups.isEmpty ? "Start or join a group" : groups.map(\.name).joined(separator: ", "))
-                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .padding(14)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            .contentShape(Rectangle())
+        NavCardRow("Partner", subtitle: groups.isEmpty ? "Start or join a group" : groups.map(\.name).joined(separator: ", "),
+                   symbol: "person.2.fill", color: .green) {
+            GroupView(inSheet: false)
         }
-        .buttonStyle(.plain)
-    }
-}
-
-// MARK: - Your Week (opens the recap)
-
-struct RecapBanner: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let cal = Calendar.current
-        let end = Date()
-        let start = cal.date(byAdding: .day, value: -6, to: cal.startOfDay(for: end)) ?? end
-        Button { model.showRecap = true } label: {
-            HStack(spacing: 12) {
-                IconTile(symbol: "play.rectangle.fill", color: .purple, size: 36)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Your Week").font(.headline)
-                    Text("\(start.formatted(.dateTime.month(.abbreviated).day())) – \(end.formatted(.dateTime.month(.abbreviated).day()))")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .padding(14)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Plays your week's recap")
     }
 }
 
@@ -158,83 +102,6 @@ struct LabeledNumber: View {
     }
 }
 
-// MARK: - Today
-
-struct TodaySummaryCard: View {
-    @Environment(AppModel.self) private var model
-    @Binding var day: Date
-    @State private var showingDay = false
-
-    var body: some View {
-        TitledCard(dayTitle(day, now: Date(), today: "Today")) {
-            RingPager(day: $day) { d in
-                let r = model.rings(d)
-                HStack(spacing: 20) {
-                    ActivityRings(rings: r, lineWidth: 17).frame(width: 130, height: 130)
-                    RingLegendRows(rings: r)
-                    Spacer(minLength: 0)
-                }
-            }
-            .frame(height: 140)
-            .contentShape(Rectangle())
-            .onTapGesture { showingDay = true }
-        }
-        .sheet(isPresented: $showingDay) { RingDaySheet(day: day) }
-    }
-}
-
-// MARK: - At a glance: the numbers to check through the day
-
-struct GlanceGrid: View {
-    @Environment(AppModel.self) private var model
-    let day: Date
-
-    var body: some View {
-        let cal = Calendar.current
-        let now = Date()
-        let isToday = cal.isDate(day, inSameDayAs: now)
-        let suffix = isToday ? " Today" : ""
-        let rings = model.rings(day)
-        let tomorrow = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now)) ?? now
-        let planned = model.plannedShare(tomorrow)
-        let screen = isToday ? model.appMinutesToday().reduce(0) { $0 + $1.minutes }
-            : Friction.log.minutes(on: day, calendar: cal).values.reduce(0, +)
-        let week = (0..<7).compactMap { cal.date(byAdding: .day, value: -$0, to: cal.startOfDay(for: now)) }.compactMap(model.trackedScore)
-        let due = week.reduce(0) { $0 + $1.deadlinesDue }, met = week.reduce(0) { $0 + $1.deadlinesMet }
-        let slept = model.state.health.first { cal.isDate($0.day, inSameDayAs: day) }?.sleepMinutes
-        let mood = model.state.moods.filter { cal.isDate($0.at, inSameDayAs: day) }.max { $0.at < $1.at }
-        VStack(alignment: .leading, spacing: 8) {
-            SectionHeader("At a Glance")
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                StatTile(title: "Tomorrow Planned", symbol: "calendar", color: .indigo, value: "\(planned.percent)", unit: "%",
-                         progress: planned.fraction)
-                StatTile(title: "Work" + suffix, symbol: "pencil.line", color: RingStyle.work, value: minutesLabel(rings.workMinutes),
-                         unit: rings.workGoal == 0 ? nil : "/ \(minutesLabel(rings.workGoal))",
-                         progress: rings.workGoal == 0 ? nil : rings.work)
-                StatTile(title: "Scrolling" + suffix, symbol: "hourglass", color: .pink, value: "\(model.dayScore(day).scrollingMinutes)",
-                         unit: "min")
-                StatTile(title: "Screen Time" + suffix, symbol: "iphone", color: .teal, value: screen > 0 ? minutesLabel(screen) : "–")
-                StatTile(title: "Deadlines Met", symbol: "flag.fill", color: .orange, value: due == 0 ? "–" : "\(met)",
-                         unit: due == 0 ? nil : "/ \(due)")
-                if let slept {
-                    StatTile(title: "Sleep", symbol: "bed.double.fill", color: Theme.sleep, value: minutesLabel(slept))
-                }
-                let focus = TimeLog.focusMinutes(model.state.entries, in: Days.dayInterval(day, cal))
-                let total = focus.values.reduce(0, +)
-                if total > 0 {
-                    StatTile(title: "Focused Work", symbol: "scope", color: .purple, value: minutesLabel(total),
-                             unit: (focus[1] ?? 0) > 0 ? "(\(minutesLabel(focus[1] ?? 0)) unfocused)" : nil,
-                             progress: Double(focus[2] ?? 0) / Double(total))
-                }
-                if let m = mood {
-                    StatTile(title: "Mood", symbol: "face.smiling", color: .yellow,
-                             value: MoodButtons.faces.first { $0.0 == m.mood }?.1 ?? "🙂")
-                }
-            }
-        }
-    }
-}
-
 // MARK: - Where the time went, by period
 
 struct WhereTimeWentCard: View {
@@ -244,15 +111,15 @@ struct WhereTimeWentCard: View {
     @State private var selected: Date?
 
     var body: some View {
-        let cal = Calendar.current
+        let cal = model.cal
         let now = Date()
         let range = range(now, cal)
         let shown = selected.flatMap { cal.dateInterval(of: period == .day ? .hour : .day, for: $0)?.intersection(with: range) } ?? range
-        let ring = RingModel.make(entries: model.state.entries, tree: model.state.categories, range: shown, now: now, forecast: [:],
-                                  book: model.state.dayRules, calendar: cal)
+        let whole = selected == nil ? period.range(now: now, cal: cal) : shown
+        let ring = model.ring(in: shown, now: now)
         TitledCard("Where Your Time Went") {
             HStack(alignment: .top) {
-                LabeledNumber(label: "Tracked", value: minutesLabel(ring.trackedMinutes))
+                LabeledNumber(label: "Tracked", value: minutesLabel(ring.trackedMinutes), unit: "/ \(minutesLabel(Int(whole.duration / 60)))")
                 LabeledNumber(label: "Untracked", value: minutesLabel(ring.untrackedMinutes))
             }
             SourceConfidenceLine(range: shown)
@@ -276,7 +143,7 @@ struct WhereTimeWentCard: View {
             }
         }
         .sheet(item: Binding(get: { drill.map(Drill.init) }, set: { drill = $0?.id })) { d in
-            DrillSheet(id: d.id, range: shown, title: period.rawValue.capitalized)
+            DrillSheet(id: d.id, range: shown)
         }
         .onChange(of: period) { selected = nil }
     }
@@ -288,259 +155,9 @@ struct WhereTimeWentCard: View {
     }
 
     private func range(_ now: Date, _ cal: Calendar) -> DateInterval {
-        let unit: Calendar.Component = period == .day ? .day : period == .week ? .weekOfYear : .month
-        let r = cal.dateInterval(of: unit, for: now) ?? Days.dayInterval(now, cal)
+        let r = period.range(now: now, cal: cal)
         // Before you used Productium there's no log: those days aren't Untracked, they're not counted.
         let start = max(r.start, model.trackingStart)
         return DateInterval(start: min(start, r.end), end: r.end)
     }
-}
-
-// MARK: - Screen time per app (the automations), and the week from screenshots
-
-struct ScreenTimeCard: View {
-    @Environment(AppModel.self) private var model
-    @State private var expanded = false
-
-    var body: some View {
-        let cal = Calendar.current
-        let apps = model.appMinutesToday()
-        let total = apps.reduce(0) { $0 + $1.minutes }
-        let days = (1...7).compactMap { cal.date(byAdding: .day, value: -$0, to: cal.startOfDay(for: Date())) }
-        let week = ScreenSeries.summary(ScreenSeries.daily(screen: model.state.screen, averages: model.state.screenAverages, days: days, calendar: cal))
-        let groups = group(apps)
-        TitledCard("Screen Time") {
-            Text("From the Shortcuts open and close automations, by kind of app.")
-                .font(.caption).foregroundStyle(.secondary)
-            if let seen = model.appLiteralSeen, Date().timeIntervalSince(seen) < 2 * 86400 {
-                Button("Screen Time needs new automations · Fix") { model.showShortcutsGuide = true }
-                    .font(.subheadline)
-            }
-            if !apps.isEmpty {
-                HStack(alignment: .top) {
-                    LabeledNumber(label: "Today", value: minutesLabel(total))
-                    if let s = groups.first(where: { $0.title == "Scrolling" }) {
-                        LabeledNumber(label: "Scrolling", value: minutesLabel(s.minutes), color: s.color)
-                    }
-                }
-                GeometryReader { g in
-                    HStack(spacing: 2) {
-                        ForEach(groups, id: \.title) { grp in
-                            Rectangle().fill(grp.color)
-                                .frame(width: max(2, (g.size.width - CGFloat(groups.count) * 2) * CGFloat(grp.minutes) / CGFloat(max(1, total))))
-                        }
-                    }
-                    .clipShape(Capsule())
-                }
-                .frame(height: 10)
-                ForEach(Array(apps.prefix(expanded ? 30 : 5).enumerated()), id: \.offset) { _, a in
-                    let kind = model.appKind(a.app)
-                    HStack(spacing: 12) {
-                        IconTile(symbol: kindSymbol(kind), color: kindColor(kind))
-                        Text(a.app)
-                        Spacer()
-                        Text(minutesLabel(a.minutes)).monospacedDigit().foregroundStyle(.secondary)
-                    }
-                }
-                if apps.count > 5 {
-                    Button(expanded ? "Show Less" : "Show All") { withAnimation { expanded.toggle() } }.buttonStyle(.borderless)
-                }
-            }
-            if let week {
-                if !apps.isEmpty { Divider() }
-                HStack(alignment: .top) {
-                    LabeledNumber(label: "Daily Average", value: week.total.map(minutesLabel) ?? "–")
-                    LabeledNumber(label: "Scrolling a Day", value: minutesLabel(week.scrolling))
-                }
-            }
-            NavigationLink { ScreenTimeSettings() } label: {
-                HStack { Text(apps.isEmpty ? "Set Up Screen Time" : "Scrolling Apps"); Spacer(); Image(systemName: "chevron.right").foregroundStyle(.tertiary) }
-            }
-            .foregroundStyle(apps.isEmpty ? Color.accentColor : .primary)
-        }
-    }
-
-    private struct KindTotal { let title: String; let color: Color; let minutes: Int }
-
-    private func group(_ apps: [(app: String, minutes: Int)]) -> [KindTotal] {
-        var m: [CategoryID?: Int] = [:]
-        for a in apps { m[model.appKind(a.app), default: 0] += a.minutes }
-        return [CategoryTree.scrolling, CategoryTree.messaging, nil].compactMap { k in
-            guard let mins = m[k], mins > 0 else { return nil }
-            return KindTotal(title: kindName(k), color: kindColor(k), minutes: mins)
-        }
-    }
-
-    private func kindName(_ k: CategoryID?) -> String {
-        k == CategoryTree.scrolling ? "Scrolling" : k == CategoryTree.messaging ? "Messaging" : "Other"
-    }
-    private func kindSymbol(_ k: CategoryID?) -> String {
-        k == CategoryTree.scrolling ? "hourglass" : k == CategoryTree.messaging ? "message.fill" : "app.fill"
-    }
-    private func kindColor(_ k: CategoryID?) -> Color {
-        k.map { Theme.color(category: $0, tree: model.state.categories) } ?? Color(.systemGray)
-    }
-}
-
-// MARK: - The Weekly Note (only once there is one)
-
-struct WeeklyNoteCard: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let approvals = model.approvals.filter { $0.source == .insight }
-        if model.state.review != nil || model.busy.contains("review") || !approvals.isEmpty {
-            TitledCard("Weekly Note", detail: model.state.reviewAt.map { $0.formatted(.dateTime.month(.abbreviated).day()) }) {
-                if let r = model.state.review?.cleaned {
-                    Text(r.headline).font(.headline).fixedSize(horizontal: false, vertical: true)
-                    ForEach(r.wins + r.suggestions, id: \.self) { line in
-                        Text(line).fixedSize(horizontal: false, vertical: true)
-                    }
-                    ForEach(model.state.patterns) { p in
-                        Label(p.text, systemImage: "lightbulb").fixedSize(horizontal: false, vertical: true)
-                    }
-                } else if model.busy.contains("review") {
-                    HStack(spacing: 10) { ProgressView(); Text("Reading your week…") }
-                }
-                // J2: alarms the insight pass proposed wait here for Allow.
-                ForEach(approvals) { a in ApprovalRow(approval: a) }
-            }
-        }
-    }
-}
-
-// MARK: - Pinned charts
-
-struct PinnedList: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        if !model.state.pinnedCharts.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                SectionHeader("Pinned")
-                Card {
-                    ForEach(Array(model.state.pinnedCharts.enumerated()), id: \.element.id) { i, p in
-                        if i > 0 { Divider() }
-                        NavigationLink {
-                            ScrollView { LiveChart(query: p.query, title: p.title, pinnedId: p.id).padding(16) }
-                                .background(Theme.background)
-                                .navigationTitle(p.title)
-                        } label: {
-                            HStack { Text(p.title).font(.subheadline); Spacer(); Image(systemName: "chevron.right").foregroundStyle(.tertiary) }
-                        }
-                        .foregroundStyle(.primary)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - I3: goals
-
-struct GoalsCard: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let cal = Calendar.current
-        let week = (0..<7).compactMap { cal.date(byAdding: .day, value: -$0, to: cal.startOfDay(for: Date())) }.filter(model.isTracked)
-        TitledCard("Goals") {
-            ForEach(model.goalsAll) { g in
-                let p = model.progress(g)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(p.line)
-                        Spacer()
-                        if g.period == .day {
-                            let n = Goals.daysMet(g, days: week, entries: model.state.entries, tree: model.state.categories,
-                                                  items: model.state.items, now: Date(), book: model.state.dayRules, calendar: cal)
-                            Text("\(n) of \(week.count) days").font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                    if let goal = g.lifeGoalId.flatMap({ id in model.state.lifeGoals.first { $0.id == id } }) {
-                        Label(goal.title, systemImage: "flag").font(.caption).foregroundStyle(.secondary)
-                    }
-                    if g.measure != .trackingGaps {
-                        ProgressView(value: p.fraction).tint(g.direction == .atMost ? (p.met ? .green : .orange) : (p.met ? .green : .blue))
-                    }
-                }
-            }
-            let suggestions = model.suggestedGoals
-            if !suggestions.isEmpty {
-                Divider()
-                Text("Suggested").font(.subheadline.weight(.semibold))
-                ForEach(suggestions) { s in
-                    HStack {
-                        Text("\(s.title) \(s.direction == .atMost ? "under" : "at least") \(durationLabel(s.target)) a \(s.period.rawValue)")
-                            .font(.subheadline)
-                        Spacer()
-                        Button("Add") { model.addGoal(s) }.buttonStyle(.bordered)
-                    }
-                }
-            }
-        }
-    }
-}
-
-struct MoodTrendCard: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        let from = cal.date(byAdding: .day, value: -29, to: today) ?? today
-        let grouped = Dictionary(grouping: model.state.moods.filter { $0.at >= from }) { cal.startOfDay(for: $0.at) }
-        let days = grouped.sorted { $0.key < $1.key }
-        if !days.isEmpty {
-            TitledCard("Mood", detail: "Daily average · last 30 days") {
-                Chart(days, id: \.key) { day, ratings in
-                    let average = Double(ratings.reduce(0) { $0 + $1.mood }) / Double(ratings.count)
-                    LineMark(x: .value("Day", day), y: .value("Mood", average))
-                    PointMark(x: .value("Day", day), y: .value("Mood", average))
-                }
-                .foregroundStyle(Color.purple)
-                .chartYScale(domain: 1.0...5.0)
-                .chartXScale(domain: from...(cal.date(byAdding: .day, value: 1, to: today) ?? today))
-                .chartYAxis { AxisMarks(position: .leading, values: [1, 2, 3, 4, 5]) }
-                .frame(height: 150)
-                Text("1 = low mood · 5 = high mood").font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-// MARK: - How you work: follow-through and good hours, learned from each finished day's log
-
-struct HowYouWorkCard: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let l = model.state.learned
-        if l.adherenceSamples >= 3 {
-        TitledCard("How You Work") {
-                LabeledContent("Planned sessions done", value: "\(Int((l.adherence * 100).rounded()))%")
-                let hours = l.goodHours()
-                if !hours.isEmpty {
-                    LabeledContent("Best hours", value: hours.sorted().map(hourLabel).joined(separator: ", "))
-                }
-                LabeledContent("Focus block", value: durationLabel(Int(l.focusMinutes)))
-                let f = TimeLog.focusStats(model.state.entries, in: DateInterval(start: Date().addingTimeInterval(-14 * 86400), end: Date()),
-                                           calendar: .current)
-                if f.total >= 60 {
-                    LabeledContent("Focused (2 weeks)", value: "\(Int((f.share * 100).rounded()))%")
-                    if let best = f.best { LabeledContent("Most focused", value: best.capitalized) }
-                }
-        }
-        }
-    }
-
-    private func hourLabel(_ h: Int) -> String {
-        let d = Calendar.current.date(bySettingHour: h, minute: 0, second: 0, of: Date()) ?? Date()
-        return d.formatted(.dateTime.hour())
-    }
-}
-
-private extension String {
-    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
-    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

@@ -92,7 +92,7 @@ struct GroupView: View {
 
     /// The days you can swipe through, oldest first.
     private var days: [Date] {
-        let cal = Calendar.current
+        let cal = model.cal
         let today = cal.startOfDay(for: Date())
         return (0...Self.daysBack).reversed().compactMap { cal.date(byAdding: .day, value: -$0, to: today) }
     }
@@ -113,17 +113,16 @@ struct GroupView: View {
         }
     }
 
-    private var isToday: Bool { Calendar.current.isDateInToday(day) }
+    private var isToday: Bool { model.cal.isDateInToday(day) }
 
     private var dayBar: some View {
-        let cal = Calendar.current
+        let cal = model.cal
         let oldest = cal.date(byAdding: .day, value: -Self.daysBack, to: cal.startOfDay(for: Date())) ?? day
         return HStack {
             Button { step(-1) } label: { Image(systemName: "chevron.left") }
                 .disabled(day <= oldest).accessibilityLabel("Previous day")
             Spacer()
-            Text(cal.isDateInToday(day) ? "Today" : cal.isDateInYesterday(day) ? "Yesterday"
-                 : day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+            Text(Theme.dayTitle(day, calendar: cal))
                 .font(.subheadline.weight(.semibold))
             Spacer()
             Button { step(1) } label: { Image(systemName: "chevron.right") }
@@ -133,7 +132,7 @@ struct GroupView: View {
     }
 
     private func step(_ days: Int) {
-        let cal = Calendar.current
+        let cal = model.cal
         let today = cal.startOfDay(for: Date())
         guard let new = cal.date(byAdding: .day, value: days, to: day), new <= today,
               new >= cal.date(byAdding: .day, value: -Self.daysBack, to: today) ?? new else { return }
@@ -141,7 +140,7 @@ struct GroupView: View {
     }
 
     private func refresh(_ group: BoardGroup) async {
-        let noon = Calendar.current.date(byAdding: .hour, value: 12, to: day)
+        let noon = model.cal.date(byAdding: .hour, value: 12, to: day)
         let fetched = try? await LeaderboardClient.activity(group, at: isToday ? nil : noon)
         guard !Task.isCancelled else { return }
         let groups = model.state.leaderboard.groups
@@ -183,7 +182,7 @@ struct GroupView: View {
         }
     }
 
-    /// v1.8: one shared quest instead of a ranking: this week's picks, done together.
+    /// One shared quest instead of a ranking: this week's picks, done together.
     @ViewBuilder private func quest(_ group: BoardGroup) -> some View {
         let q = model.groupQuests[group.id] ?? GroupQuest(done: 0, picked: 0)
         TitledCard("Group Quest", detail: "This week") {
@@ -206,20 +205,26 @@ private struct GroupMemberCard: View {
     var groupId: String = ""
     @State private var showingSchedule = false
     @State private var picking = false
+    @State private var nudging = false
+    @State private var nudge = ""
 
     var body: some View {
         TitledCard(isYou ? "\(member.name) (you)" : member.name) {
             if let activity = member.activity, !live || time(activity.dayEnd) > Date() {
+                // v2.0 §5.10: budget progress, level and whether they closed the day.
+                let p = activity.progress
                 HStack(spacing: 12) {
-                    ActivityRings(rings: activity.rings, lineWidth: 6).frame(width: 56, height: 56)
+                    RingArc(progress: p.share == 0 ? 0 : min(1, Double(p.done) / Double(p.share)), color: RingStyle.work, lineWidth: 6)
+                        .frame(width: 56, height: 56)
                     VStack(spacing: 3) {
-                        stat("Work", minutesLabel(activity.rings.workMinutes), RingStyle.work)
-                        stat("Tracked", activity.rings.trackedLabel, RingStyle.tracked)
-                        stat("Scrolling", minutesLabel(activity.rings.limitMinutes), RingStyle.limit(activity.rings.limit))
+                        stat("Budget", p.budgetLine, RingStyle.work)
+                        stat("Level", p.levelLine, .primary)
+                        stat("Closed", p.closedToday(Date(), calendar: model.cal) ? "Today" : "\(p.streak) in a row", .primary)
+                        if !isYou { stat("Both Closed", "\(model.sharedStreak(with: member)) in a row", .green) }
                     }
                 }
                 if live, let current = activity.current {
-                    activityRow(current, label: "Tracking", subtitle: "Since \(time(current.start).formatted(date: .omitted, time: .shortened))")
+                    activityRow(current, label: "Tracking", subtitle: "Since \(time(current.start).hm)")
                 }
                 if let last = activity.last {
                     activityRow(last, label: "Last", subtitle: span(last))
@@ -228,7 +233,7 @@ private struct GroupMemberCard: View {
                     Text("Updated \(time(updated).formatted(.relative(presentation: .named)))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if !activity.schedule.isEmpty || !(activity.planned ?? []).isEmpty {
+                if !activity.schedule.isEmpty || !activity.planned.isEmpty {
                     Button { showingSchedule = true } label: {
                         Label(live ? "View Today’s Schedule" : "View Schedule", systemImage: "calendar")
                     }
@@ -240,14 +245,30 @@ private struct GroupMemberCard: View {
                 Text(live ? "No activity shared today yet." : "Nothing shared that day.").foregroundStyle(.secondary)
             }
             if live {
-                if let pick = GroupQuest.today(member, now: Date(), calendar: .current) {
+                if let pick = GroupQuest.today(member, now: Date(), calendar: model.cal) {
                     Label("\(isYou ? "Your" : "Today's") pick: \(pick.title) · from \(pick.byName)",
                           systemImage: pick.done ? "checkmark.circle.fill" : "flag")
                         .font(.subheadline).foregroundStyle(pick.done ? .green : .primary)
                 } else if !isYou {
                     Button("Pick Their Task for Today", systemImage: "flag") { picking = true }
                 }
+                if !isYou {
+                    Button("Nudge", systemImage: "hand.wave") { nudging = true }
+                    Toggle("Mute Their Nudges", isOn: Binding(get: { model.isMuted(member.id) }, set: { model.setMuted(member.id, $0) }))
+                        .font(.subheadline)
+                }
             }
+        }
+        .alert("Nudge \(member.name)", isPresented: $nudging) {
+            TextField("A line for them", text: $nudge)
+            Button("Send") {
+                let line = nudge
+                nudge = ""
+                Task { _ = await model.sendNudge(line, to: member.id, in: groupId) }
+            }
+            Button("Cancel", role: .cancel) { nudge = "" }
+        } message: {
+            Text("They get a notification with your name and this line. \(GroupNudges.perDay) a day.")
         }
         .sheet(isPresented: $picking) {
             GroupPickSheet(name: member.name, options: Array(Set((member.activity?.planned ?? []).map(\.title))).sorted()) { title in
@@ -277,9 +298,9 @@ private struct GroupMemberCard: View {
     private func time(_ seconds: Int) -> Date { Date(timeIntervalSince1970: Double(seconds)) }
 
     private func span(_ block: GroupActivity.Block) -> String {
-        let start = time(block.start).formatted(date: .omitted, time: .shortened)
+        let start = time(block.start).hm
         guard let end = block.end else { return start }
-        return "\(start)–\(time(end).formatted(date: .omitted, time: .shortened))"
+        return "\(start)–\(time(end).hm)"
     }
 }
 
@@ -312,7 +333,7 @@ private struct GroupDayGrid: View {
     var body: some View {
         let now = Int(Date().timeIntervalSince1970)
         let posted = activity.updatedAt ?? min(now, activity.dayEnd)
-        let planned = activity.planned ?? activity.schedule.filter { $0.start >= posted }
+        let planned = activity.planned
         let plannedKeys = Set(planned.map { "\($0.title)|\($0.start)|\($0.end ?? 0)" })
         var happened = activity.schedule.filter { ($0.end ?? posted) <= posted
             && !plannedKeys.contains("\($0.title)|\($0.start)|\($0.end ?? 0)") }
@@ -338,8 +359,8 @@ private struct GroupDayGrid: View {
                presenting: selected) { _ in
             Button("Done", role: .cancel) {}
         } message: { block in
-            let start = time(block.start).formatted(date: .omitted, time: .shortened)
-            let end = block.end.map { time($0).formatted(date: .omitted, time: .shortened) }
+            let start = time(block.start).hm
+            let end = block.end.map { time($0).hm }
             Text("\(block.category) · \(end.map { "\(start)–\($0)" } ?? start)")
         }
     }
@@ -451,7 +472,7 @@ private struct GroupPickSheet: View {
                     TextField("A task", text: $title)
                     Button("Pick") { submit(title) }.disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                 } footer: {
-                    Text("It's binding for the group quest: \(name) sees it on Today, with whether it fits their day.")
+                    Text("It becomes a real item at the top of \(name)'s queue today, worth a small bonus when it's done.")
                 }
             }
             .disabled(working)

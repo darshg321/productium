@@ -65,6 +65,13 @@ public enum TaskProgress {
         minutes(in: sessions(id, entries: entries, now: now), now: now)
     }
 
+    /// Minutes logged on it since midnight, up to now (a session pinned for later doesn't count yet).
+    public static func loggedToday(_ id: UUID, entries: [Entry], now: Date, calendar cal: Calendar) -> Int {
+        let midnight = cal.startOfDay(for: now)
+        return minutes(in: sessions(id, entries: entries, now: now).filter { ($0.end ?? now) > midnight }
+            .map { e in var c = e; c.start = max(e.start, midnight); return c }, now: now)
+    }
+
     public static func remaining(_ item: WorkItem, entries: [Entry], now: Date, conservative: Bool = false) -> Int {
         guard item.isOpen else { return 0 }
         let done = logged(item.id, entries: entries, now: now)
@@ -74,7 +81,7 @@ public enum TaskProgress {
             let remaining = left + extra - max(0, done - p.loggedAt)
             return remaining > 0 ? remaining : min(overrunMinutes, left)
         }
-        let remaining = item.estimateMinutes + extra - max(done, item.completedMinutes)
+        let remaining = item.estimateMinutes + extra - done
         return remaining > 0 ? remaining : min(overrunMinutes, item.estimateMinutes)
     }
 

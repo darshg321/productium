@@ -41,19 +41,6 @@ final class TimetableTests: XCTestCase {
         XCTAssertEqual(tree.pathText(entries[0].category), "Work › Extracurricular › Soccer")
     }
 
-    func testRoundTripBackToTheEditorShapeAndWithARule() {
-        var tree = CategoryTree(), entries: [Entry] = []
-        let odd = Commitment(title: "Chem lab", kind: .school, weekdays: [3, 5], start: TimeOfDay(13), end: TimeOfDay(14),
-                             when: .dateParity(odd: true))
-        Timetable.write(odd, into: &entries, tree: &tree, anchor: Fx.mon(0), calendar: cal)
-        let back = Timetable.commitments(from: entries, tree: tree, calendar: cal)
-        XCTAssertEqual(back.count, 1)
-        XCTAssertEqual(back[0].weekdays, [3, 5])
-        XCTAssertEqual(back[0].when, .dateParity(odd: true))
-        XCTAssertEqual(back[0].kind, .school)
-        XCTAssertEqual(back[0].start, TimeOfDay(13))
-    }
-
     func testPlannerWorksAroundTheTimetableAndFindsSchoolDays() {
         var tree = CategoryTree(), entries: [Entry] = []
         Timetable.write(school(), into: &entries, tree: &tree, anchor: Fx.mon(0), calendar: cal)

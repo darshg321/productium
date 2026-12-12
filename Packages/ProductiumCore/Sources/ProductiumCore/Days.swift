@@ -9,8 +9,7 @@ public enum Days {
     /// Skipped occurrences are left out unless `includeSkipped` (the entry sheet and receipts show them).
     public static func expand(_ entries: [Entry], in range: DateInterval, now: Date, book: DayRuleBook = DayRuleBook(),
                               calendar cal: Calendar, includeSkipped: Bool = false,
-                              evaluator: DayRuleEvaluator? = nil, keepWorkedPlans: Bool = false,
-                              replaceAssumedRoutines: Bool = true) -> [DayEntry] {
+                              evaluator: DayRuleEvaluator? = nil, keepWorkedPlans: Bool = false) -> [DayEntry] {
         let ev = evaluator ?? DayRuleEvaluator(book: book, calendar: cal)
         var out: [DayEntry] = []
         for e in entries {
@@ -29,8 +28,7 @@ public enum Days {
             e.category == CategoryTree.sleep && e.repeats == nil && e.start < range.end.addingTimeInterval(16 * 3600)
                 && (e.end ?? .distantPast) > range.start.addingTimeInterval(-16 * 3600)
         }
-        let shown = superseding(out, sleep: nearbySleep, now: now, calendar: cal, keepWorkedPlans: keepWorkedPlans,
-                                replaceAssumedRoutines: replaceAssumedRoutines)
+        let shown = superseding(out, sleep: nearbySleep, now: now, calendar: cal, keepWorkedPlans: keepWorkedPlans)
         return clean(shown, now: now).sorted { ($0.start, $0.end, $0.id) < ($1.start, $1.end, $1.id) }
     }
 
@@ -46,8 +44,7 @@ public enum Days {
                 shortened.end = next.start
                 return [shortened]
             }
-            guard entry.source == .sensor, entry.category == CategoryTree.scrolling
-                    || entry.category.hasPrefix(CategoryTree.scrolling + ".") else { return [entry] }
+            guard entry.source == .sensor, CategoryTree.idIsUnder(entry.category, CategoryTree.scrolling) else { return [entry] }
             var start = entry.start
             var parts: [DayEntry] = []
             func add(_ end: Date) {
@@ -75,51 +72,83 @@ public enum Days {
     /// as the same), overlapping or starting within `supersedeMinutes`. v1.6: the same for one you said ahead ("dinner
     /// at 7:30"); a past planned task session with tracked time over it (A1); and a finished planned Sleep under a
     /// measured night (A5).
-    static func superseding(_ occ: [DayEntry], sleep: [Entry], now: Date, calendar cal: Calendar, keepWorkedPlans: Bool,
-                            replaceAssumedRoutines: Bool) -> [DayEntry] {
-        let told = occ.filter { $0.source == .you && !$0.assumed && !$0.isPlannedSession && ($0.running || $0.end.timeIntervalSince($0.start) >= 180) }
-        let measured = sleep.compactMap { e -> DateInterval? in
-            guard let end = e.end, end <= now, end > e.start, e.title.plainKey != "nap",
-                  e.title.plainKey == "sleep" || end.timeIntervalSince(e.start) >= 3 * 3600,
-                  e.marks[DayKeys.key(e.start, cal)] != .skipped else { return nil }
-            if e.source == .health || e.source == .sensor || (e.source == .you
-                && (e.createdAt >= e.start.addingTimeInterval(-60) || e.marks[DayKeys.key(e.start, cal)] == .confirmed)) {
-                return DateInterval(start: e.start, end: end)
+    static func superseding(_ occ: [DayEntry], sleep: [Entry], now: Date, calendar cal: Calendar, keepWorkedPlans: Bool) -> [DayEntry] {
+        let s = Superseders(occ, sleep: sleep, now: now, calendar: cal)
+        guard !s.told.isEmpty || !s.measured.isEmpty || !s.commutes.isEmpty else { return occ }
+        return occ.filter { s.keeps($0, keepWorkedPlans: keepWorkedPlans) }
+    }
+
+    /// What can stand in for a planned or assumed occurrence: time you told, measured nights, and sensed commutes.
+    struct Superseders {
+        let told: [DayEntry]
+        let measured: [DateInterval]
+        let commutes: [DayEntry]
+        let sleep: [Entry]
+        let wakeDays: Set<Date>
+        let now: Date
+        let cal: Calendar
+
+        init(_ occ: [DayEntry], sleep: [Entry], now: Date, calendar cal: Calendar) {
+            told = occ.filter { $0.source == .you && !$0.assumed && !$0.isPlannedSession && ($0.running || $0.end.timeIntervalSince($0.start) >= 180) }
+            measured = sleep.compactMap { e -> DateInterval? in
+                guard let end = e.end, SleepNights.isRealNight(e, now: now, calendar: cal, titledAnyLength: true) else { return nil }
+                if e.source == .health || e.source == .sensor || (e.source == .you
+                    && (e.createdAt >= e.start.addingTimeInterval(-60) || e.marks[DayKeys.key(e.start, cal)] == .confirmed)) {
+                    return DateInterval(start: e.start, end: end)
+                }
+                return nil
             }
-            return nil
+            wakeDays = Set(measured.map { cal.startOfDay(for: $0.end) })
+            commutes = occ.filter { $0.source == .sensor && $0.title == "Commute" && $0.category == CategoryTree.travel }
+            self.sleep = sleep
+            self.now = now
+            self.cal = cal
         }
-        let wakeDays = Set(measured.map { cal.startOfDay(for: $0.end) })
+
+        func keeps(_ a: DayEntry, keepWorkedPlans: Bool) -> Bool {
+            if !keepWorkedPlans && a.isPlannedSession && a.end <= now { return !workedOver(a) }
+            if a.source == .plan && a.category == CategoryTree.sleep { return !nightOver(a) }
+            if a.source == .plan && endsInNight(a) { return false }
+            return !trackedOrSensed(a)
+        }
+
         func measuredOn(_ day: Date) -> Bool { wakeDays.contains(cal.startOfDay(for: day)) }
-        let commutes = occ.filter { $0.source == .sensor && $0.title == "Commute" && $0.category == CategoryTree.travel }
-        guard !told.isEmpty || !measured.isEmpty || !commutes.isEmpty else { return occ }
-        func root(_ c: CategoryID) -> Substring { c.split(separator: ".").first ?? Substring(c) }
-        func same(_ a: CategoryID, _ b: CategoryID) -> Bool {
-            a == b || (root(a) == root(CategoryTree.travel) && root(b) == root(CategoryTree.travel))
-        }
+
         func overlap(_ a: DayEntry, _ b: DayEntry) -> TimeInterval { max(0, min(a.end, b.end).timeIntervalSince(max(a.start, b.start))) }
-        return occ.filter { a in
-            if !keepWorkedPlans && a.isPlannedSession && a.end <= now {
-                let len = a.end.timeIntervalSince(a.start)
-                return !told.contains { overlap($0, a) >= min(600, len / 2) }
+
+        /// A past planned task session with tracked time over it (A1).
+        func workedOver(_ a: DayEntry) -> Bool {
+            let len = a.end.timeIntervalSince(a.start)
+            return told.contains { overlap($0, a) >= min(600, len / 2) }
+        }
+
+        /// A planned Sleep under a measured night (A5).
+        func nightOver(_ a: DayEntry) -> Bool {
+            measuredOn(a.end) || measured.contains { $0.start < a.end && a.start < $0.end }
+        }
+
+        /// Planned getting ready or wind-down inside a measured night, or wind-down before a planned Sleep that was measured.
+        func endsInNight(_ a: DayEntry) -> Bool {
+            if [CategoryTree.gettingReady, CategoryTree.windDown].contains(a.category),
+               measured.contains(where: { $0.start < a.end && a.start < $0.end }) { return true }
+            return a.category == CategoryTree.windDown && sleep.contains { planned in
+                planned.source == .plan && abs(planned.start.timeIntervalSince(a.end)) <= 45 * 60
+                    && (planned.end.map(measuredOn) ?? false)
             }
-            if a.source == .plan && a.category == CategoryTree.sleep {
-                return !measuredOn(a.end) && !measured.contains { $0.start < a.end && a.start < $0.end }
-            }
-            if replaceAssumedRoutines, a.source == .plan {
-                if [CategoryTree.gettingReady, CategoryTree.windDown].contains(a.category),
-                   measured.contains(where: { $0.start < a.end && a.start < $0.end }) { return false }
-                if a.category == CategoryTree.windDown, sleep.contains(where: { planned in
-                    planned.source == .plan && abs(planned.start.timeIntervalSince(a.end)) <= 45 * 60
-                        && (planned.end.map(measuredOn) ?? false)
-                }) { return false }
-            }
+        }
+
+        /// An assumed trip or routine that a sensed commute or the same thing you tracked covers.
+        func trackedOrSensed(_ a: DayEntry) -> Bool {
+            let root = CategoryTree.rootId
             guard a.assumed, a.source == .plan || a.source == .you,
-                  a.taskId == nil, ["travel", "essentials"].contains(root(a.category)),
-                  a.category != CategoryTree.transition else { return true }
+                  a.taskId == nil, ["travel", "essentials"].contains(root(a.category)) else { return false }
+            func same(_ a: CategoryID, _ b: CategoryID) -> Bool {
+                a == b || (root(a) == root(CategoryTree.travel) && root(b) == root(CategoryTree.travel))
+            }
             let near = Double(supersedeMinutes) * 60
             if a.source == .plan, root(a.category) == root(CategoryTree.travel),
-               commutes.contains(where: { overlap($0, a) > 0 || abs($0.start.timeIntervalSince(a.start)) <= near }) { return false }
-            return !told.contains { t in
+               commutes.contains(where: { overlap($0, a) > 0 || abs($0.start.timeIntervalSince(a.start)) <= near }) { return true }
+            return told.contains { t in
                 t.entry.id != a.entry.id && same(t.category, a.category)
                     && ((t.start < a.end && t.end > a.start) || abs(t.start.timeIntervalSince(a.start)) <= near)
             }
@@ -137,6 +166,42 @@ public enum Days {
         let s = cal.startOfDay(for: day)
         return DateInterval(start: s, end: cal.date(byAdding: .day, value: 1, to: s) ?? s.addingTimeInterval(86400))
     }
+
+    /// After the phone's time zone changes, a series keeps its clock time (school at 8:30 is 8:30 where you are now):
+    /// each repeating entry's start, end and range move to read the same on the new zone's clock. Calendar series
+    /// follow Calendar; one-off entries are moments and stay. Returns how many moved.
+    @discardableResult
+    public static func rezone(_ entries: inout [Entry], from old: TimeZone, to new: TimeZone) -> Int {
+        guard old.identifier != new.identifier else { return 0 }
+        var before = Calendar(identifier: .gregorian), after = before
+        before.timeZone = old
+        after.timeZone = new
+        func move(_ d: Date) -> Date { after.date(from: before.dateComponents([.year, .month, .day, .hour, .minute, .second], from: d)) ?? d }
+        var moved = 0
+        for i in entries.indices where entries[i].repeats != nil && ![.calendar, .plan].contains(entries[i].source) {
+            let e = entries[i], start = move(e.start)
+            guard start != e.start else { continue }
+            entries[i].start = start
+            entries[i].end = e.end.map { start.addingTimeInterval($0.timeIntervalSince(e.start)) }
+            entries[i].repeats?.from = e.repeats?.from.map(move)
+            entries[i].repeats?.until = e.repeats?.until.map(move)
+            moved += 1
+        }
+        return moved
+    }
+
+    /// `hours` on the clock from the start of `day` (negative: the evening before; over 24: the next day), so a window
+    /// like "18:00 the evening before to 14:00" stays on the clock across a DST change.
+    public static func clock(_ day: Date, hours: Int, _ cal: Calendar) -> Date {
+        let days = Int((Double(hours) / 24).rounded(.down)), h = hours - days * 24
+        let start = cal.startOfDay(for: day)
+        guard let d = cal.date(byAdding: .day, value: days, to: start),
+              let at = cal.date(bySettingHour: h, minute: 0, second: 0, of: d) else { return start.addingTimeInterval(Double(hours) * 3600) }
+        return at
+    }
+
+    /// 23:59 on `day`: what a due date without a time means.
+    public static func endOfDay(_ day: Date, _ cal: Calendar) -> Date { dayInterval(day, cal).end.addingTimeInterval(-60) }
 
     static func overlaps(_ d: DayEntry, _ r: DateInterval) -> Bool {
         if d.end <= d.start { return d.start >= r.start && d.start < r.end }
@@ -217,21 +282,6 @@ public enum Days {
     }
 
     public static let noSchoolLabel = "no-school"
-
-    /// Yes to every assumed occurrence overlapping `range` (one swipe across the morning: "school as usual").
-    /// Returns the refs confirmed.
-    @discardableResult
-    public static func confirm(in range: DateInterval, entries: inout [Entry], now: Date, book: DayRuleBook = DayRuleBook(),
-                               calendar cal: Calendar) -> [String] {
-        let clipped = DateInterval(start: range.start, end: max(range.start, min(range.end, now)))
-        var refs: [String] = []
-        for d in expand(entries, in: clipped, now: now, book: book, calendar: cal) where d.assumed {
-            guard let i = entries.firstIndex(where: { $0.id == d.entry.id }) else { continue }
-            entries[i].marks[d.occurrence ?? DayKeys.key(entries[i].start, cal)] = .confirmed
-            refs.append(d.ref)
-        }
-        return refs
-    }
 
     // MARK: - School days
 

@@ -29,9 +29,8 @@ public struct BoxScreen: Codable, Hashable, Sendable {
     public init() {}
 }
 
-/// The box's ops that touch `AppState` outside `BoxState` (O6): `setting` (a knob), `mood`, `screen_time`.
-/// `BoxApplier` reports them as "isn't handled here", so the App filters them out with `split`, applies the rest with
-/// `BoxApplier`, and applies these with `apply`.
+/// The box's ops that touch `AppState` outside `BoxState`: `setting`, `mood`, `screen_time`, `quick_start`.
+/// The App splits them off with `split`, applies the rest with `BoxApplier` and these with `apply`.
 public enum BoxSideOps {
     public static func isSide(_ op: BoxOp) -> Bool { op.noun == .setting || op.noun == .mood || op.noun == .screen_time || op.noun == .quick_start }
 
@@ -65,7 +64,7 @@ public enum BoxSideOps {
                     s.prefs.assumeRoutines = on
                     r.lines.append(on ? "Assume daily routines" : "Don't assume daily routines")
                 }
-            case .setting: setting(op.fields, &s, &aboutMe, writer, &r)
+            case .setting: setting(op.fields, &s, &aboutMe, writer, now, cal, &r)
             case .mood: mood(op.fields, &s, now, &r)
             case .screen_time: screenTime(op.fields.screen, &s, now, cal, &r)
             case .quick_start: quickStart(op, &s, now, &r)
@@ -110,14 +109,15 @@ public enum BoxSideOps {
     }
 
     /// `title` = the knob, `text` = the value ("nudgeLevel" / "gentle").
-    static func setting(_ f: BoxFields, _ s: inout AppState, _ me: inout AboutMe, _ writer: Writer, _ r: inout Result) {
+    static func setting(_ f: BoxFields, _ s: inout AppState, _ me: inout AboutMe, _ writer: Writer, _ now: Date, _ cal: Calendar,
+                        _ r: inout Result) {
         guard let key = f.title?.trimmingCharacters(in: .whitespaces), !key.isEmpty,
               let value = f.text?.trimmingCharacters(in: .whitespaces), !value.isEmpty else {
             r.problems.append("A setting needs a name (title) and a value (text)"); return
         }
         var ds = s.dumpState
         ds.aboutMe = me
-        switch Knobs.set(key, value, by: writer, in: &ds) {
+        switch Knobs.set(key, value, by: writer, in: &ds, now: now, calendar: cal) {
         case .changed(let line): r.lines.append("Setting: \(line)")
         case .refused(let why): r.problems.append(why)
         }

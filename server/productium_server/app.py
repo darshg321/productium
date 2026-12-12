@@ -1,21 +1,29 @@
-"""Productium server: the app's one address on the internet (https://productium.darsh.app).
+"""productium-server: the leaderboard, sealed backups and the Whiteboard, behind Caddy (deploy/site.caddy).
 
-Caddy on the Pi sends these paths here (127.0.0.1:8790) and every other /v1/* and /health to claude-server
-(127.0.0.1:8787), which stays bound to localhost:
+Caddy sends these paths here; every other /v1/* and /health goes to claude-server (`defaults.UPSTREAM`), which stays
+on localhost. Hosts and ports: deploy/install.sh and `defaults.py`.
 
-  GET    /v1/g/:group                 the group's members (leaderboard, same API as the old Cloudflare Worker)
-  PUT    /v1/g/:group/m/:member       your row; `Authorization: Bearer <member key>` (the first write sets it)
-  DELETE /v1/g/:group/m/:member       leave the group
-  PUT    /v1/backup                   an encrypted backup (the app encrypts; the server never sees the data)
-  GET    /v1/backup                   the newest one
-  GET    /v1/backup/list              [{at, bytes}], newest first
-  GET    /health                      liveness (only reachable on the Pi)
-  /v1/wb/*, /whiteboard                v1.8 Whiteboard: one synced Excalidraw canvas per device (`whiteboard.py`)
+  GET     /v1/g/:group                       the group's members (leaderboard)
+  PUT     /v1/g/:group/m/:member             your row; `Authorization: Bearer <member key>` (the first write claims it)
+  DELETE  /v1/g/:group/m/:member             leave the group
+  GET|PUT /v1/g/:group/m/:member/activity    members' live days (`?at=` a past one) / your day (members only)
+  PUT|POST /v1/g/:group/m/:member/pick       pick another member's task for a day / mark your pick done
+  POST    /v1/g/:group/m/:member/nudge       send another member a line (`{to, text}`; a few a day per sender)
+  GET     /v1/g/:group/m/:member/nudges      the lines sent to you (`?after=` epoch seconds)
+  PUT     /v1/backup                         an encrypted backup (the app encrypts; the server never sees the data)
+  GET     /v1/backup                         the newest one
+  GET     /v1/backup/list                    [{at, bytes}], newest first (also for reading a backup by hand)
+  GET     /v1/backup/proposal?after=         a backup staged for the phone to offer (204: none newer)
+  /v1/wb/pair, /session(s)[/:id], /scene, /view/:client, /files/:id, /ops[/:id]   Whiteboard (`whiteboard.py`)
+  GET     /, /whiteboard, /whiteboard/assets/*                             the Whiteboard page (built from web/)
+  GET     /health                            liveness (only reachable on the Pi)
 
-Backups are keyed by the device's claude-server key (`x-api-key`), checked against claude-server's /v1/usage.
+Backups and the phone's Whiteboard calls are keyed by the device's claude-server key (`x-api-key`), checked against
+claude-server's /v1/usage; browsers use a Whiteboard session token instead.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -24,12 +32,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, Header, Request, Response
+from fastapi import Depends, FastAPI, Header, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
+from . import defaults
 from .backups import BackupStore
-from .board import DAY, Board, clean, clean_activity, ID
-from .whiteboard import FILE_ID, MIME, OP_ID, Whiteboard, clean_element, clean_op
+from .board import DAY, Board, clean, clean_activity, clean_nudge, ID
+from .whiteboard import FILE_ID, MIME, OP_ID, Whiteboard, clean_op, element_problem
 
 WEB = Path(__file__).resolve().parent / "web"
 
@@ -41,13 +50,64 @@ def _env(name: str, default: str) -> str:
 @dataclass
 class Settings:
     data_dir: Path = field(default_factory=lambda: Path(_env("PRODUCTIUM_SERVER_DATA", "/var/lib/productium-server")))
-    upstream: str = field(default_factory=lambda: _env("PRODUCTIUM_SERVER_UPSTREAM", "http://127.0.0.1:8787"))
-    max_backup_bytes: int = field(default_factory=lambda: int(_env("PRODUCTIUM_SERVER_MAX_BACKUP", str(40 << 20))))
+    upstream: str = field(default_factory=lambda: _env("PRODUCTIUM_SERVER_UPSTREAM", defaults.UPSTREAM))
+    max_backup_bytes: int = field(default_factory=lambda: int(_env("PRODUCTIUM_SERVER_MAX_BACKUP",
+                                                                   str(defaults.MAX_BACKUP_BYTES))))
     backups_kept: int = field(default_factory=lambda: int(_env("PRODUCTIUM_SERVER_BACKUPS_KEPT", "6")))
 
 
 def json_response(body, status: int = 200) -> JSONResponse:
     return JSONResponse(body, status_code=status, headers={"cache-control": "no-store"})
+
+
+class Refused(Exception):
+    """Ends a request with `{"error": error}` and `status`; raised by the auth dependencies and body readers."""
+
+    def __init__(self, status: int, error: str):
+        super().__init__(error)
+        self.status, self.error = status, error
+
+
+# SQLite and file writes block; they run in worker threads so one slow write (a 40 MB backup) doesn't stall the rest.
+run = asyncio.to_thread
+
+
+def bearer(request: Request) -> str | None:
+    """The token from `Authorization: Bearer <token>` (any case) or a bare token; None when there's none."""
+    auth = request.headers.get("authorization", "").strip()
+    scheme, _, token = auth.partition(" ")
+    return (token.strip() if scheme.lower() == "bearer" else auth) or None
+
+
+async def read_body(request: Request, limit: int) -> bytes:
+    """The request body; 413 past `limit` bytes (checked as it streams, not after)."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        raise Refused(413, "too big")
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw) > limit:
+            raise Refused(413, "too big")
+    return bytes(raw)
+
+
+async def read_json(request: Request, limit: int, bad: str = "bad json"):
+    """The body parsed as JSON; 413 past `limit`, 400 `bad` when it isn't JSON."""
+    try:
+        return json.loads(await read_body(request, limit))
+    except (ValueError, RecursionError):
+        raise Refused(400, bad) from None
+
+
+async def member_key(group: str, member: str, request: Request) -> str:
+    """sha256 of the member key for a valid group and member: 404 bad ids, 401 no key."""
+    if not ID.fullmatch(group) or not ID.fullmatch(member):
+        raise Refused(404, "not found")
+    key = bearer(request)
+    if not key or not ID.fullmatch(key):
+        raise Refused(401, "missing key")
+    return hashlib.sha256(key.encode()).hexdigest()
 
 
 def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
@@ -61,6 +121,10 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
 
     app = FastAPI(title="productium-server", docs_url=None, redoc_url=None, openapi_url=None)
 
+    @app.exception_handler(Refused)
+    async def refused(_: Request, e: Refused):
+        return json_response({"error": e.error}, e.status)
+
     @app.get("/health")
     async def health():
         return {"ok": True}
@@ -69,97 +133,79 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
 
     @app.get("/v1/g/{group}")
     async def group(group: str):
-        if not ID.match(group):
+        if not ID.fullmatch(group):
             return json_response({"error": "not found"}, 404)
-        return json_response({"members": board.members(group)})
+        return json_response({"members": await run(board.members, group)})
 
     @app.api_route("/v1/g/{group}/m/{member}", methods=["PUT", "DELETE", "GET", "POST"])
-    async def member(group: str, member: str, request: Request):
-        if not ID.match(group) or not ID.match(member):
-            return json_response({"error": "not found"}, 404)
-        auth = request.headers.get("authorization", "")
-        auth = auth[7:].strip() if auth.lower().startswith("bearer ") else auth.strip()
-        if not ID.match(auth):
-            return json_response({"error": "missing key"}, 401)
-        digest = hashlib.sha256(auth.encode()).hexdigest()
-        owner = board.owner(group, member)
-        if owner and owner != digest:
-            return json_response({"error": "not your row"}, 403)
+    async def member(group: str, member: str, request: Request, digest: str = Depends(member_key)):
         if request.method == "DELETE":
-            board.delete(group, member)
-            return json_response({"ok": True})
+            status = await run(board.delete, group, member, digest)
+            return json_response({"ok": True} if status == 200 else {"error": "not your row"}, status)
         if request.method != "PUT":
             return json_response({"error": "method"}, 405)
-        raw = await request.body()
-        if len(raw) > Board.MAX_BODY:
-            return json_response({"error": "too big"}, 413)
-        try:
-            post = clean(json.loads(raw))
-        except ValueError:
-            return json_response({"error": "bad json"}, 400)
+        post = clean(await read_json(request, Board.MAX_BODY))
         if not post:
             return json_response({"error": "bad post"}, 400)
-        if not owner and board.count(group) >= Board.MAX_MEMBERS:
-            return json_response({"error": "group full"}, 409)
-        board.put(group, member, digest, post)
-        return json_response({"ok": True})
+        status = await run(board.put, group, member, digest, post)
+        errors = {403: "not your row", 409: "group full"}
+        return json_response({"ok": True} if status == 200 else {"error": errors[status]}, status)
 
     @app.api_route("/v1/g/{group}/m/{member}/activity", methods=["GET", "PUT"])
-    async def activity(group: str, member: str, request: Request):
-        if not ID.fullmatch(group) or not ID.fullmatch(member):
-            return json_response({"error": "not found"}, 404)
-        auth = request.headers.get("authorization", "").removeprefix("Bearer ")
-        if not ID.fullmatch(auth):
-            return json_response({"error": "missing key"}, 401)
-        digest = hashlib.sha256(auth.encode()).hexdigest()
-        if board.owner(group, member) != digest:
+    async def activity(group: str, member: str, request: Request, digest: str = Depends(member_key)):
+        if not await run(board.is_member, group, member, digest):
             return json_response({"error": "not a member"}, 403)
         if request.method == "GET":
             at = request.query_params.get("at")
             if at is not None and not (at.isdigit() and len(at) <= 11):
                 return json_response({"error": "bad at"}, 400)
-            return json_response({"members": board.activity_members(group, int(at) if at else None)})
-        raw = bytearray()
-        async for chunk in request.stream():
-            if len(raw) + len(chunk) > Board.MAX_ACTIVITY_BODY:
-                return json_response({"error": "too big"}, 413)
-            raw.extend(chunk)
-        try:
-            post = clean_activity(json.loads(raw), time.time())
-        except (ValueError, RecursionError):
-            post = None
+            return json_response({"members": await run(board.activity_members, group, int(at) if at else None)})
+        post = clean_activity(await read_json(request, Board.MAX_ACTIVITY_BODY, "bad activity"), time.time())
         if not post:
             return json_response({"error": "bad activity"}, 400)
-        status = board.put_activity(group, member, digest, post)
+        status = await run(board.put_activity, group, member, digest, post)
         return json_response({"ok": status == 200}, status)
 
     @app.api_route("/v1/g/{group}/m/{member}/pick", methods=["PUT", "POST"])
-    async def pick(group: str, member: str, request: Request):
+    async def pick(group: str, member: str, request: Request, digest: str = Depends(member_key)):
         """PUT picks another member's task for a day; POST marks your own pick done (or not)."""
-        if not ID.fullmatch(group) or not ID.fullmatch(member):
-            return json_response({"error": "not found"}, 404)
-        auth = request.headers.get("authorization", "").removeprefix("Bearer ")
-        if not ID.fullmatch(auth):
-            return json_response({"error": "missing key"}, 401)
-        digest = hashlib.sha256(auth.encode()).hexdigest()
-        raw = await request.body()
-        if len(raw) > 2048:
-            return json_response({"error": "too big"}, 413)
-        try:
-            body = json.loads(raw)
-        except ValueError:
-            return json_response({"error": "bad json"}, 400)
+        body = await read_json(request, Board.MAX_PICK_BODY)
         day = body.get("day") if isinstance(body, dict) else None
         if not isinstance(day, str) or not DAY.fullmatch(day):
             return json_response({"error": "bad day"}, 400)
         if request.method == "POST":
-            status = board.pick_done(group, member, digest, day, bool(body.get("done", True)))
+            status = await run(board.pick_done, group, member, digest, day, bool(body.get("done", True)))
             return json_response({"ok": status == 200}, status)
         target, title = body.get("member"), body.get("title")
         if not isinstance(target, str) or not ID.fullmatch(target) or not isinstance(title, str) or not title.strip():
             return json_response({"error": "bad pick"}, 400)
-        status = board.pick(group, member, digest, target, day, title.strip()[:120])
+        status = await run(board.pick, group, member, digest, target, day, title.strip()[:120])
         return json_response({"ok": status == 200}, status)
+
+    @app.post("/v1/g/{group}/m/{member}/nudge")
+    async def nudge(group: str, member: str, request: Request, digest: str = Depends(member_key)):
+        body = await read_json(request, Board.MAX_NUDGE_BODY)
+        target = body.get("to") if isinstance(body, dict) else None
+        text = clean_nudge(body.get("text")) if isinstance(body, dict) else None
+        if not isinstance(target, str) or not ID.fullmatch(target) or not text:
+            return json_response({"error": "bad nudge"}, 400)
+        status = await run(board.nudge, group, member, digest, target, text)
+        errors = {400: "bad nudge", 403: "not your row", 429: "that's today's nudges"}
+        return json_response({"ok": True} if status == 200 else {"error": errors[status]}, status)
+
+    @app.get("/v1/g/{group}/m/{member}/nudges")
+    async def nudges(group: str, member: str, request: Request, digest: str = Depends(member_key)):
+        after = request.query_params.get("after", "0")
+        try:
+            since = float(after)
+        except ValueError:
+            return json_response({"error": "bad after"}, 400)
+        if since != since or since < 0 or since > 1e11:
+            return json_response({"error": "bad after"}, 400)
+        rows = await run(board.nudges, group, member, digest, since)
+        if rows is None:
+            return json_response({"error": "not your row"}, 403)
+        return json_response({"nudges": rows})
 
     # ----- backups -----
 
@@ -179,30 +225,24 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         valid[digest] = time.time() + 600
         return digest
 
-    @app.put("/v1/backup")
-    async def put_backup(request: Request, x_api_key: str | None = Header(default=None)):
+    async def phone(x_api_key: str | None = Header(default=None)) -> str:
+        """The device behind `x-api-key`: 401 when claude-server doesn't accept it."""
         owner = await device(x_api_key)
         if not owner:
-            return json_response({"error": "invalid or missing API key"}, 401)
-        declared = int(request.headers.get("content-length") or 0)
-        if declared > s.max_backup_bytes:
-            return json_response({"error": "too big"}, 413)
-        data = bytearray()
-        async for chunk in request.stream():
-            data += chunk
-            if len(data) > s.max_backup_bytes:
-                return json_response({"error": "too big"}, 413)
+            raise Refused(401, "invalid or missing API key")
+        return owner
+
+    @app.put("/v1/backup")
+    async def put_backup(request: Request, owner: str = Depends(phone)):
+        data = await read_body(request, s.max_backup_bytes)
         if not data:
             return json_response({"error": "empty"}, 400)
-        at = backups.put(owner, bytes(data))
+        at = await run(backups.put, owner, data)
         return json_response({"ok": True, "at": at, "bytes": len(data)})
 
     @app.get("/v1/backup")
-    async def get_backup(x_api_key: str | None = Header(default=None)):
-        owner = await device(x_api_key)
-        if not owner:
-            return json_response({"error": "invalid or missing API key"}, 401)
-        newest = backups.newest(owner)
+    async def get_backup(owner: str = Depends(phone)):
+        newest = await run(backups.newest, owner)
         if not newest:
             return json_response({"error": "no backup"}, 404)
         at, data = newest
@@ -210,231 +250,155 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
                         headers={"x-backup-at": str(at), "cache-control": "no-store"})
 
     @app.get("/v1/backup/list")
-    async def list_backups(x_api_key: str | None = Header(default=None)):
-        owner = await device(x_api_key)
-        if not owner:
-            return json_response({"error": "invalid or missing API key"}, 401)
-        return json_response({"backups": backups.list(owner)})
+    async def list_backups(owner: str = Depends(phone)):
+        return json_response({"backups": await run(backups.list, owner)})
 
     @app.get("/v1/backup/proposal")
-    async def backup_proposal(after: int = 0, x_api_key: str | None = Header(default=None)):
-        owner = await device(x_api_key)
-        if not owner:
-            return json_response({"error": "invalid or missing API key"}, 401)
-        proposal = backups.proposal(owner, after)
+    async def backup_proposal(after: int = 0, owner: str = Depends(phone)):
+        proposal = await run(backups.proposal, owner, after)
         headers = {"cache-control": "no-store"}
         if not proposal:
             return Response(status_code=204, headers=headers)
         at, data = proposal
         return Response(data, media_type="application/octet-stream", headers={**headers, "x-backup-at": str(at)})
 
-    # ----- whiteboard (v1.8) -----
+    # ----- whiteboard -----
 
-    async def wb_owner(request: Request) -> str | None:
-        """The board's owner: a browser or web view's session token, or the phone's own API key."""
-        auth = request.headers.get("authorization", "")
-        if auth.lower().startswith("bearer "):
-            return wb.owner_of(auth[7:].strip())
-        return await device(request.headers.get("x-api-key"))
-
-    async def body_json(request: Request, limit: int):
-        raw = bytearray()
-        async for chunk in request.stream():
-            raw.extend(chunk)
-            if len(raw) > limit:
-                raise OverflowError
-        return json.loads(raw)
-
-    def denied():
-        return json_response({"error": "not signed in"}, 401)
+    async def wb_user(request: Request) -> str:
+        """The board's owner: a browser or web view's session token, or the phone's own API key; 401 otherwise."""
+        token = bearer(request)
+        owner = await run(wb.owner_of, token) if token else await device(request.headers.get("x-api-key"))
+        if not owner:
+            raise Refused(401, "not signed in")
+        return owner
 
     @app.post("/v1/wb/pair")
-    async def wb_pair(x_api_key: str | None = Header(default=None)):
-        owner = await device(x_api_key)
-        if not owner:
-            return json_response({"error": "invalid or missing API key"}, 401)
-        return json_response({"code": wb.pair(owner), "expiresIn": Whiteboard.PAIRING_SECONDS})
+    async def wb_pair(owner: str = Depends(phone)):
+        return json_response({"code": await run(wb.pair, owner), "expiresIn": Whiteboard.PAIRING_SECONDS})
 
     @app.post("/v1/wb/session")
     async def wb_session(request: Request, x_api_key: str | None = Header(default=None)):
         try:
-            body = await body_json(request, 1024)
-        except (ValueError, OverflowError):
+            body = await read_json(request, Whiteboard.MAX_SESSION_BODY)
+        except Refused:
             body = {}
         label = str(body.get("label") or "Browser") if isinstance(body, dict) else "Browser"
         if x_api_key:
-            owner = await device(x_api_key)
-            if not owner:
-                return json_response({"error": "invalid or missing API key"}, 401)
-            token, sid = wb.session_for(owner, label)
+            owner = await phone(x_api_key)
+            token, sid = await run(wb.session_for, owner, label)
         else:
-            got = wb.redeem(str(body.get("code", "")) if isinstance(body, dict) else "", label)
+            got = await run(wb.redeem, str(body.get("code", "")) if isinstance(body, dict) else "", label)
             if not got:
                 return json_response({"error": "that code is wrong or used"}, 403)
             token, sid = got
-            owner = wb.owner_of(token)
+            owner = await run(wb.owner_of, token)
         scope = hashlib.sha256(f"whiteboard-cache:{owner}".encode()).hexdigest()
         return json_response({"token": token, "id": sid, "scope": scope})
 
     @app.get("/v1/wb/sessions")
-    async def wb_sessions(request: Request):
-        owner = await wb_owner(request)
-        return json_response({"sessions": wb.sessions(owner)}) if owner else denied()
+    async def wb_sessions(owner: str = Depends(wb_user)):
+        return json_response({"sessions": await run(wb.sessions, owner)})
 
     @app.delete("/v1/wb/sessions/{sid}")
-    async def wb_revoke(sid: str, request: Request):
-        owner = await wb_owner(request)
-        if not owner:
-            return denied()
-        return json_response({"ok": wb.revoke(owner, sid)})
+    async def wb_revoke(sid: str, owner: str = Depends(wb_user)):
+        return json_response({"ok": await run(wb.revoke, owner, sid)})
+
+    limits = {"element": Whiteboard.MAX_ELEMENT_BYTES, "push": Whiteboard.MAX_PUSH_BYTES,
+              "elements": Whiteboard.MAX_ELEMENTS_PER_PUSH}
 
     @app.get("/v1/wb/scene")
-    async def wb_pull(request: Request, since: int = 0):
-        owner = await wb_owner(request)
-        return json_response(wb.pull(owner, max(0, since))) if owner else denied()
+    async def wb_pull(since: int = 0, owner: str = Depends(wb_user)):
+        return json_response({**await run(wb.pull, owner, max(0, since)), "limits": limits})
 
     @app.post("/v1/wb/scene")
-    async def wb_push(request: Request):
-        owner = await wb_owner(request)
-        if not owner:
-            return denied()
-        try:
-            body = await body_json(request, 8 << 20)
-        except OverflowError:
-            return json_response({"error": "too big"}, 413)
-        except ValueError:
-            return json_response({"error": "bad json"}, 400)
+    async def wb_push(request: Request, owner: str = Depends(wb_user)):
+        """Merges the valid elements; the rest come back in `refused` ({id, reason}) so one can't hold up the others."""
+        body = await read_json(request, Whiteboard.MAX_PUSH_BYTES)
         op = body.get("op") if isinstance(body, dict) else None
         raw = body.get("elements") if isinstance(body, dict) else None
-        if not isinstance(op, str) or not OP_ID.match(op) or not isinstance(raw, list) or len(raw) > Whiteboard.MAX_ELEMENTS_PER_PUSH:
+        if not isinstance(op, str) or not OP_ID.match(op) or not isinstance(raw, list):
             return json_response({"error": "bad push"}, 400)
-        elements = [clean_element(e) for e in raw]
-        if any(e is None for e in elements):
-            return json_response({"error": "bad element"}, 400)
+        if len(raw) > Whiteboard.MAX_ELEMENTS_PER_PUSH:
+            return json_response({"error": "too many elements", "limits": limits}, 400)
+        elements, refused = [], []
+        for e in raw:
+            problem = element_problem(e)
+            if problem:
+                eid = e.get("id") if isinstance(e, dict) and isinstance(e.get("id"), str) else None
+                refused.append({"id": eid[:64] if eid else None, "reason": problem})
+            else:
+                elements.append(e)
         seen = body.get("seen") if isinstance(body.get("seen"), dict) else {}
         seen = {k: v for k, v in seen.items() if isinstance(k, str) and isinstance(v, int)}
-        return json_response(wb.push(owner, op, elements, seen))
-
-    @app.get("/v1/wb/conflicts")
-    async def wb_conflicts(request: Request):
-        owner = await wb_owner(request)
-        return json_response({"conflicts": wb.conflicts(owner)}) if owner else denied()
-
-    @app.get("/v1/wb/search")
-    async def wb_search(request: Request, q: str = ""):
-        owner = await wb_owner(request)
-        return json_response({"hits": wb.search(owner, q[:200])}) if owner else denied()
+        return json_response({**await run(wb.push, owner, op, elements, seen), "refused": refused})
 
     @app.api_route("/v1/wb/view/{client}", methods=["GET", "PUT"])
-    async def wb_view(client: str, request: Request):
-        owner = await wb_owner(request)
-        if not owner:
-            return denied()
+    async def wb_view(client: str, request: Request, owner: str = Depends(wb_user)):
         if not OP_ID.match(client):
             return json_response({"error": "bad client"}, 400)
         if request.method == "GET":
-            return json_response({"view": wb.view(owner, client)})
-        try:
-            view = await body_json(request, 4096)
-        except (ValueError, OverflowError):
-            return json_response({"error": "bad view"}, 400)
+            return json_response({"view": await run(wb.view, owner, client)})
+        view = await read_json(request, Whiteboard.MAX_SMALL_BODY, "bad view")
         if not isinstance(view, dict):
             return json_response({"error": "bad view"}, 400)
-        wb.set_view(owner, client, view)
+        await run(wb.set_view, owner, client, view)
         return json_response({"ok": True})
 
-    @app.get("/v1/wb/files")
-    async def wb_files(request: Request):
-        owner = await wb_owner(request)
-        return json_response({"files": wb.file_list(owner)}) if owner else denied()
-
     @app.api_route("/v1/wb/files/{fid}", methods=["GET", "PUT"])
-    async def wb_file(fid: str, request: Request):
-        owner = await wb_owner(request)
-        if not owner:
-            return denied()
+    async def wb_file(fid: str, request: Request, owner: str = Depends(wb_user)):
         if not FILE_ID.match(fid):
             return json_response({"error": "bad file id"}, 400)
         if request.method == "GET":
+            info = await run(wb.file_info, owner, fid)
+            if not info:
+                return json_response({"error": "not found"}, 404)
+            # An id always holds the same bytes (a different upload is refused), so browsers may keep it for good.
+            headers = {"etag": f'"{info[1]}"', "cache-control": "private, max-age=31536000, immutable",
+                       "vary": "Authorization, X-Api-Key", "x-content-type-options": "nosniff"}
+            if info[0] == "image/svg+xml":
+                headers["content-security-policy"] = "sandbox"
+            asked = {t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")}
+            if headers["etag"] in asked or "*" in asked:
+                return Response(status_code=304, headers=headers)
             try:
-                got = wb.get_file(owner, fid)
+                got = await run(wb.get_file, owner, fid)
             except OSError:
                 return json_response({"error": "damaged"}, 500)
             if not got:
                 return json_response({"error": "not found"}, 404)
-            return Response(got[1], media_type=got[0], headers={"cache-control": "no-store"})
+            return Response(got[1], media_type=got[0], headers=headers)
         mime = request.headers.get("content-type", "").split(";")[0].strip()
         if not MIME.match(mime):
             return json_response({"error": "images only"}, 415)
-        data = bytearray()
-        async for chunk in request.stream():
-            data += chunk
-            if len(data) > Whiteboard.MAX_FILE_BYTES:
-                return json_response({"error": "too big"}, 413)
+        data = await read_body(request, Whiteboard.MAX_FILE_BYTES)
         if not data:
             return json_response({"error": "empty"}, 400)
-        result = wb.put_file(owner, fid, mime, bytes(data))
+        result = await run(wb.put_file, owner, fid, mime, data)
         if result == "different":
             return json_response({"error": "that id has different bytes"}, 409)
         return json_response({"ok": True, "stored": result == "stored"})
 
-    @app.post("/v1/wb/checkpoint")
-    async def wb_checkpoint(request: Request):
-        owner = await wb_owner(request)
-        return json_response({"rev": wb.checkpoint(owner)}) if owner else denied()
-
-    @app.get("/v1/wb/checkpoints")
-    async def wb_checkpoints(request: Request):
-        owner = await wb_owner(request)
-        return json_response({"checkpoints": wb.checkpoints(owner)}) if owner else denied()
-
-    @app.get("/v1/wb/export")
-    async def wb_export(request: Request):
-        owner = await wb_owner(request)
-        return json_response(wb.export(owner)) if owner else denied()
-
-    @app.delete("/v1/wb")
-    async def wb_delete(request: Request, confirm: str = ""):
-        owner = await wb_owner(request)
-        if not owner:
-            return denied()
-        if confirm != "delete-everything":
-            return json_response({"error": "pass confirm=delete-everything"}, 400)
-        wb.delete(owner)
-        return json_response({"ok": True})
-
     @app.api_route("/v1/wb/ops", methods=["GET", "POST"])
-    async def wb_ops(request: Request, status: str | None = None):
-        owner = await wb_owner(request)
-        if not owner:
-            return denied()
+    async def wb_ops(request: Request, status: str | None = None, owner: str = Depends(wb_user)):
         if request.method == "GET":
-            return json_response({"ops": wb.ops(owner, status if status in ("pending", "applied", "failed") else None)})
-        try:
-            op = clean_op(await body_json(request, 64 << 10))
-        except (ValueError, OverflowError):
-            op = None
+            return json_response({"ops": await run(wb.ops, owner, status if status in ("pending", "applied", "failed") else None)})
+        op = clean_op(await read_json(request, Whiteboard.MAX_OP_BODY, "bad op"))
         if not op:
             return json_response({"error": "bad op"}, 400)
-        saved = wb.add_op(owner, op)
+        saved = await run(wb.add_op, owner, op)
         return json_response(saved) if saved else json_response({"error": "save the selected text or images first"}, 409)
 
     @app.post("/v1/wb/ops/{oid}")
-    async def wb_answer(oid: str, request: Request, x_api_key: str | None = Header(default=None)):
-        owner = await device(x_api_key)
-        if not owner:
-            return denied()
+    async def wb_answer(oid: str, request: Request, owner: str = Depends(phone)):
         if not OP_ID.fullmatch(oid):
             return json_response({"error": "bad op id"}, 400)
-        try:
-            body = await body_json(request, 4096)
-        except (ValueError, OverflowError):
-            body = None
+        body = await read_json(request, Whiteboard.MAX_SMALL_BODY, "bad answer")
         if not isinstance(body, dict) or body.get("status") not in ("applied", "failed"):
             return json_response({"error": "bad answer"}, 400)
         result = {k: str(body[k])[:200] for k in ("taskId", "title", "taskStatus", "error") if k in body}
-        return json_response({"ok": wb.answer_op(owner, oid, body["status"], result)})
+        return json_response({"ok": await run(wb.answer_op, owner, oid, body["status"], result)})
 
+    @app.get("/")
     @app.get("/whiteboard")
     async def whiteboard_page():
         page = WEB / "index.html"
@@ -455,4 +419,4 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
 def main() -> None:
     import uvicorn
     uvicorn.run(create_app(), host=_env("PRODUCTIUM_SERVER_HOST", "127.0.0.1"),
-                port=int(_env("PRODUCTIUM_SERVER_PORT", "8790")), proxy_headers=True, log_level="warning")
+                port=int(_env("PRODUCTIUM_SERVER_PORT", str(defaults.PORT))), proxy_headers=True, log_level="warning")

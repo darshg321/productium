@@ -2,16 +2,19 @@ import SwiftUI
 import UIKit
 import ProductiumCore
 
-/// Dev builds only: a test runner (Claude Code, the CI simulator, `scripts/test/device.sh`) drives the app through a
+/// Dev builds only (checked at run time): a test runner (Claude Code, the CI simulator, `scripts/test/device.sh`) drives the app through a
 /// file. It writes `Documents/test/commands.txt`; the app picks it up within a second, runs it line by line, and writes
 /// `Documents/test/results.txt` (ending in `DONE`), screenshots to `shots/` and state dumps to `dumps/`.
 /// Commands (one per line, `#` comments):
-///   scenario <fresh|today|history|evening|alerts|leaderboard>   reset   tab <today|schedule|tasks|skills|review|group|settings>
+///   scenario <fresh|today|history|evening|alerts|leaderboard>   reset   tab <today|schedule|tasks|review|group|settings>
 ///   open <productium://…>   say <text>   start <title>   start-next   stop   mood <1-5>   confirm-today   approve   decline
-///   answer <yes|no|skipped|sick|no-school>   dismiss   scroll <card>   review [recap]   now <action>   backup
-///   refresh   replan   learn   leaderboard   server [url]   wait <seconds>   shot <name>   dump <name>
+///   answer <yes|no|skipped|sick|no-school>   dismiss   scroll <card>   review   now <action>   backup
+///   refresh   replan   learn   leaderboard   server   wait <seconds>   shot <name>   dump <name>
 @MainActor
 final class TestHooks {
+    /// The `.id`s `scroll` can reach: Today's (today_view) and Review's cards.
+    static let cards: Set<String> = ["upnext", "grid", "gaps", "tomorrow", "week", "where", "mood", "note", "progress", "time", "group"]
+
     static let shared = TestHooks()
     private var started = false
     private var running = false
@@ -116,8 +119,10 @@ final class TestHooks {
             return "ok"
         case "answer":
             guard let q = m.state.inference.pending.first else { return "error: no question" }
-            let map = ["yes": "q.yes", "no": "q.no", "skipped": "q.skipped", "sick": "q.sick", "no-school": "q.noSchool"]
-            m.answerQuestion(action: map[arg] ?? "q.yes", id: q.id, text: "")
+            let map: [String: NotificationAction] = ["yes": .questionYes, "skipped": .questionSkipped, "sick": .questionSick,
+                                                     "no-school": .questionNoSchool]
+            guard let action = map[arg.isEmpty ? "yes" : arg] else { return "error: answers are " + map.keys.sorted().joined(separator: ", ") }
+            m.answerQuestion(action, id: "track.qyes.\(q.id)", text: "")
             await settle(0.8)
             return "ok"
         case "dismiss":
@@ -125,6 +130,8 @@ final class TestHooks {
             await settle(0.6)
             return "ok"
         case "scroll":
+            // An id no card has would scroll nowhere and still pass; the run fails instead.
+            guard Self.cards.contains(arg) else { return "error: no card \(arg) (cards: \(Self.cards.sorted().joined(separator: ", ")))" }
             m.scrollTarget = arg
             await settle(0.9)
             m.scrollTarget = nil
@@ -133,10 +140,6 @@ final class TestHooks {
             dismissSheets()
             m.deepLink = "productium://review"
             await settle(0.8)
-            if arg == "recap" {
-                m.showRecap = true
-                await settle(1.0)
-            }
             return "ok"
         case "now":
             // A Now Live Activity button, as the Lock Screen would press it (stop, start:<title>, yes:<ref>, …).
@@ -226,17 +229,18 @@ final class TestHooks {
         let r = m.rings(now)
         l.append("rings: work \(r.workLabel), tracked \(r.trackedLabel) (\(r.trackedSubtitle)), limit \(r.limitLabel)")
         l.append("grid: " + m.startButtons(now: now).row.map { $0.isPinned ? "\($0.title)📌" : $0.title }.joined(separator: ", "))
-        let score = m.dayScore(now)
-        l.append("score \(score.score): tracked \(Int(score.tracked)) work \(Int(score.work)) deadlines \(Int(score.deadlines)) scrolling \(Int(score.scrolling)) on plan \(Int(score.onPlan)); untracked \(score.untrackedMinutes)m, work \(score.workMinutes)/\(score.askedMinutes)m")
+        let standing = m.standing(now: now)
+        l.append("budget: share \(standing.share)m, done \(standing.done)m · \(standing.line)" + (standing.offer.map { " · offer: \($0.line)" } ?? ""))
+        l.append("level: \(m.overallLevel.line) · streak \(m.streak)")
         l.append("\n## Plan (next 7 days)")
-        for b in s.plan.blocks where b.isStudy && b.start < now.addingTimeInterval(7 * 86400) {
-            l.append("\(b.start.formatted(.dateTime.weekday(.abbreviated))) \(b.start.hm)–\(b.end.hm) \(b.title)")
+        for d in (s.plan.days ?? []).prefix(7) where d.share > 0 {
+            l.append("\(d.day.formatted(.dateTime.weekday(.abbreviated))) \(d.share)m of \(d.cap)m: " + d.queue.map { "\($0.title) \($0.minutes)m" }.joined(separator: ", "))
         }
         for w in s.plan.warnings { l.append("note (\(w.level)): \(w.message)") }
         for d in m.fitDecisions { l.append("decision: \(d.message(now: now, calendar: m.cal))") }
         l.append("\n## Tasks")
         for t in s.items where t.isOpen {
-            l.append("\(t.title) — due \(t.due.formatted(date: .abbreviated, time: .shortened)), \(t.completedMinutes)/\(t.estimateMinutes)m"
+            l.append("\(t.title) — due \(t.due.formatted(date: .abbreviated, time: .shortened)), \(TaskProgress.logged(t.id, entries: s.entries, now: now))/\(t.estimateMinutes)m"
                      + (s.taskHistory.warning(for: t).map { " ⚠︎ \($0)" } ?? ""))
         }
         l.append("\n## Learned")
@@ -244,11 +248,9 @@ final class TestHooks {
         if !m.approvals.isEmpty { l.append("\n## Waiting for approval"); l += m.approvals.map { "- \($0.why)" } }
         if let q = s.inference.pending.first { l.append("\n## Question\n\(q.question ?? q.kind.rawValue) answers: \(q.answers)") }
         for g in s.leaderboard.groups {
-            l.append("\n## Leaderboard \(g.name)")
-            if let b = s.leaderboard.boards[g.id] {
-                for r in Leaderboard.rows(b, metric: .score, you: g.memberId, today: now, calendar: cal) {
-                    l.append("\(r.rank) \(r.name)\(r.isYou ? " (you)" : "") \(r.label)")
-                }
+            l.append("\n## Group \(g.name)")
+            for member in m.groupBoards[g.id]?.members ?? [] {
+                l.append("\(member.name)\(member.id == g.memberId ? " (you)" : "") \(member.activity?.progress.budgetLine ?? "–")")
             }
         }
         if let t = s.conversation.turns.last { l.append("\n## Last box turn\n> \(t.text)\n< \(t.reply)") }

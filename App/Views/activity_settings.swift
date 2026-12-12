@@ -1,7 +1,7 @@
 import SwiftUI
 import ProductiumCore
 
-/// v1.8 §3: activities that may be one (merge with a preview, undo any time), and how often automatic logs are kept.
+/// Activities that may be one (merge with a preview, undo any time), and how often automatic logs are kept.
 struct ActivitySettings: View {
     @Environment(AppModel.self) private var model
 

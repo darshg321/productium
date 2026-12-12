@@ -8,8 +8,8 @@ import Foundation
 // Kept deliberately small so the model can say anything with it:
 // - A series can only be *marked* per day (skipped, or confirmed). Anything else about one day (moved, retimed,
 //   renamed) is just its own one-off entry, plus a skip on the series. One way to edit time, not two.
-// - Whether the planner works around an entry follows from what it is: every non-plan entry is busy, unless it's
-//   `open` (a spare period, lunch: you're there, but light work can go in it).
+// - Whether the planner works around an entry follows from what it is: every entry but plan and sensor ones is
+//   busy, unless it's `open` (a spare period, lunch: you're there, but light work can go in it).
 // - Overlaps are settled by how specific and how direct the source is (`DayEntry.rank`), not by flags.
 //
 // Rule for later work: no new timed type. A new need is a field here, a `Rule`, or a setting.
@@ -21,7 +21,11 @@ public typealias CategoryID = String
 public typealias DayKey = String
 
 public enum DayKeys {
-    public static func key(_ d: Date, _ cal: Calendar) -> DayKey { AlarmPlanner.dayKey(d, cal) }
+    /// The one day key: `yyyy-MM-dd` of the day `d` falls on in `cal`.
+    public static func key(_ d: Date, _ cal: Calendar) -> DayKey {
+        let c = cal.dateComponents([.year, .month, .day], from: d)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
 
     public static func date(_ k: DayKey, _ cal: Calendar) -> Date? {
         let p = k.split(separator: "-").compactMap { Int($0) }
@@ -69,7 +73,6 @@ public struct Alert: Codable, Hashable, Sendable {
         self.approved = approved
     }
 
-    public static func notify(before m: Int = 0) -> Alert { Alert(.notify, minutesBefore: m) }
     public static let wake = Alert(.alarm, edge: .end, approved: true)
 }
 
@@ -117,6 +120,8 @@ public struct Entry: Codable, Hashable, Identifiable, Sendable {
     public var createdAt: Date
     /// How focused you were in this stretch of work (1 unfocused, 2 focused, 0 skipped), asked after it.
     public var focus: Int?
+    /// v2.0 §5.7: how the session felt against what you expected, told on stop.
+    public var feel: SessionFeel?
 
     public init(id: UUID = UUID(), title: String, start: Date, end: Date?, category: CategoryID,
                 filedByYou: Bool = false, topics: [String] = [], placeId: UUID? = nil, note: String? = nil,
@@ -141,6 +146,16 @@ public struct Entry: Codable, Hashable, Identifiable, Sendable {
     }
 
     public var isRunning: Bool { end == nil && repeats == nil }
+
+    /// Said before it began ("Valorant at 9:30 tonight"): a plan of yours, not something tracked.
+    public var saidAhead: Bool { createdAt < start.addingTimeInterval(-60) }
+
+    /// Moves the start. Time that was tracked stays tracked: a start corrected to later isn't "said ahead".
+    public mutating func moveStart(to new: Date) {
+        let tracked = !saidAhead
+        start = new
+        if tracked && saidAhead { createdAt = new }
+    }
 
     /// Length of one occurrence (a running entry: up to `now`).
     public func minutes(now: Date = Date()) -> Int {
@@ -192,7 +207,7 @@ public struct DayEntry: Hashable, Identifiable, Sendable {
         case .sensor, .calendar: return true
         case .plan: return taskId == nil
         // Said before it began ("Valorant at 9:30 tonight") = a plan of yours; said live or afterwards = what happened.
-        case .you: return entry.repeats != nil || entry.createdAt < start.addingTimeInterval(-60)
+        case .you: return entry.repeats != nil || entry.saidAhead
         }
     }
 
@@ -200,13 +215,13 @@ public struct DayEntry: Hashable, Identifiable, Sendable {
     /// record: it only becomes tracked time if you start it (or say you did it).
     public var isPlannedSession: Bool {
         guard taskId != nil, mark != .confirmed, !running else { return false }
-        return source == .plan || (source == .you && entry.createdAt < start.addingTimeInterval(-60))
+        return source == .plan || (source == .you && entry.saidAhead)
     }
 
     /// Schedule's Planned column: the plan, calendar events, series, and anything set ahead of its time.
     public var showsAsPlanned: Bool {
         source == .plan || source == .calendar || entry.repeats != nil || isPlannedSession
-            || (source == .you && entry.createdAt < start.addingTimeInterval(-60))
+            || (source == .you && entry.saidAhead)
     }
 
     /// Who wins when two cover the same minute (B.0). What you said about that specific time beats anything
@@ -222,13 +237,12 @@ public struct DayEntry: Hashable, Identifiable, Sendable {
     }
 }
 
-/// Refs the box uses (Part 0.2): `e…` entry (series), `e…@yyyy-MM-dd` one occurrence, `t…` task, `u…` rule.
+/// Entry, task and rule refs (`Ref.parse`): `e…` entry (series), `e…@yyyy-MM-dd` one occurrence, `t…` task, `u…` rule.
 /// Short refs are the first 6 hex digits of the id.
 public enum EntryRef {
     public static func entry(_ id: UUID, occurrence: DayKey? = nil) -> String {
         "e" + Ref.short(id.uuidString) + (occurrence.map { "@\($0)" } ?? "")
     }
-    public static func task(_ id: UUID) -> String { Ref.task(id) }
     public static func rule(_ id: UUID) -> String { "u" + Ref.short(id.uuidString) }
 
     public enum Kind: Hashable, Sendable { case entry, task, rule }
@@ -240,29 +254,16 @@ public enum EntryRef {
         public var occurrence: DayKey?
     }
 
+    static let kinds: [Character: Kind] = ["e": .entry, "t": .task, "u": .rule]
+
     public static func parse(_ raw: String) -> Parsed? {
-        let r = raw.trimmingCharacters(in: .whitespaces).lowercased()
-        guard let p = r.first else { return nil }
-        let kind: Kind
-        switch p {
-        case "e": kind = .entry
-        case "t": kind = .task
-        case "u": kind = .rule
-        default: return nil
-        }
-        let parts = r.dropFirst().split(separator: "@", maxSplits: 1).map(String.init)
-        guard let id = parts.first, !id.isEmpty else { return nil }
-        let occ = parts.count > 1 ? parts[1] : nil
-        if let occ, occ.split(separator: "-").count != 3 { return nil }
-        if kind != .entry && occ != nil { return nil }
-        return Parsed(kind: kind, id: id, occurrence: occ)
+        guard let p = Ref.parse(raw, prefixes: Set(kinds.keys), occurring: ["e"]), let kind = kinds[p.prefix] else { return nil }
+        return Parsed(kind: kind, id: p.id, occurrence: p.occurrence)
     }
 
     /// Whether a parsed ref names this id (full UUID, the 6-digit short ref, or an unambiguous ≥4-digit prefix).
     public static func matches(_ p: Parsed, _ id: UUID) -> Bool {
-        if p.id == id.uuidString.lowercased() { return true }
-        let mine = Ref.short(id.uuidString)
-        return p.id.count >= 4 && p.id.allSatisfy(\.isHexDigit) && mine.hasPrefix(p.id)
+        Ref.matches(Ref.Parsed(prefix: "e", id: p.id), full: id.uuidString)
     }
 
     /// The one entry a ref names, or nil if none or more than one match.
@@ -285,7 +286,7 @@ extension WorkItem {
     /// Open: the planner schedules it. Done and dropped tasks are both out of the plan; only `done` counts as done.
     public var isOpen: Bool { state == .open }
     /// Light enough for open time (a spare, lunch): easy, or short.
-    public var isLight: Bool { difficulty <= 1 || estimateMinutes - completedMinutes <= 20 }
+    public var isLight: Bool { difficulty <= 1 || estimateMinutes <= 20 }
 }
 
 // MARK: - Plan output as Entries
@@ -293,27 +294,34 @@ extension WorkItem {
 public enum PlanEntries {
     /// The plan's future blocks as `plan` Entries (O3). Blocks that came from an Entry are left out (they already
     /// are one), and so are free / gap / break windows: free time is the absence of an entry.
-    public static func from(_ plan: Plan, items: [WorkItem], now: Date, calendar cal: Calendar = .current) -> [Entry] {
-        let byId = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    public static func from(_ plan: Plan, items: [WorkItem] = [], tree: CategoryTree = CategoryTree(), now: Date,
+                            calendar cal: Calendar = .current) -> [Entry] {
         // The wake alarm on a school morning says when to leave (it's the planned Sleep's end).
         let leave = Dictionary(plan.wakePlans.compactMap { w in w.leaveBy.map { (w.wake, $0) } }, uniquingKeysWith: { a, _ in a })
         return plan.blocks.compactMap { b -> Entry? in
             guard b.end > now, !(b.sourceId?.hasPrefix("entry:") ?? false) else { return nil }
             let category: CategoryID
             switch b.kind {
-            case .work, .review: category = b.itemId.flatMap { byId[$0]?.category } ?? CategoryTree.studying
+            // v2.0 D1: work has no clock time. Its blocks are a forecast of the queue (the Schedule draws them as one);
+            // they never become entries, so nothing is there to be missed.
+            case .work, .review: return nil
             case .sleep: category = CategoryTree.sleep
             case .windDown: category = CategoryTree.windDown
             case .meal: category = CategoryTree.meals
             case .routine:
                 if let s = b.sourceId, s.hasPrefix("habit:") { category = String(s.dropFirst(6)) }
                 else { category = b.sourceId?.hasSuffix("school") == true ? CategoryTree.travel : CategoryTree.gettingReady }
-            case .commitment, .event: category = CategoryTree.other
+            case .commitment, .event: category = CategoryTree.unlabelled
             case .free, .gap, .breakTime: return nil
             }
-            var note = b.hint
-            if b.kind == .sleep, let l = leave[b.end] { note = "Leave by \(NudgePlanner.clock(l, cal))" }
-            return Entry(id: b.id, title: b.title, start: b.start, end: b.end, category: category, note: note,
+            var note = b.hint, title = b.title
+            if b.kind == .sleep, let l = leave[b.end] { note = "Leave by \(TimeText.clock12(l, cal))" }
+            // v2.0: the planned trip is the same activity a sensed or tracked one is.
+            if let way = Commute.Direction.allCases.first(where: { b.sourceId == "routine:\($0.routineId)" }) {
+                title = Commute.title
+                note = way.rawValue
+            }
+            return Entry(id: b.id, title: title, start: b.start, end: b.end, category: category, note: note,
                          taskId: b.itemId, alert: b.kind == .sleep ? .wake : nil, source: .plan, createdAt: plan.generatedAt)
         }
     }

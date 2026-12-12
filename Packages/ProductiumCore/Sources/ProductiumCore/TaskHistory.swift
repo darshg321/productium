@@ -39,11 +39,11 @@ public struct TaskHistory: Codable, Hashable, Sendable {
     static let keep = 300
 
     /// The record for a task as it ends. Done = done; cleared or expired with no time = dropped; with time = partly.
-    public static func record(_ t: WorkItem, cleared: Bool, why: String? = nil, entries: [Entry], now: Date,
+    public static func record(_ t: WorkItem, why: String? = nil, entries: [Entry], now: Date,
                               calendar cal: Calendar) -> TaskRecord {
         let mine = TaskProgress.sessions(t.id, entries: entries, now: now).filter { !$0.isRunning }
         let logged = TaskProgress.minutes(in: mine, now: now)
-        let actual = max(logged, t.completedMinutes)
+        let actual = logged
         var byHour: [Int: Int] = [:]
         for e in mine { byHour[cal.component(.hour, from: e.start), default: 0] += e.minutes(now: now) }
         let outcome: TaskRecord.Outcome = t.isDone ? .done : (actual >= 5 ? .partly : .dropped)
@@ -65,7 +65,7 @@ public struct TaskHistory: Codable, Hashable, Sendable {
     public mutating func expire(_ items: [WorkItem], entries: [Entry], now: Date, calendar cal: Calendar) -> [UUID] {
         var out: [UUID] = []
         for t in items where t.isOpen && t.parentId == nil && t.due < now.addingTimeInterval(-86400) && !records.contains(where: { $0.id == t.id }) {
-            add(Self.record(t, cleared: false, entries: entries, now: now, calendar: cal))
+            add(Self.record(t, entries: entries, now: now, calendar: cal))
             out.append(t.id)
         }
         return out
@@ -98,8 +98,7 @@ public struct TaskHistory: Codable, Hashable, Sendable {
         let recent = Array(rs.suffix(8))
         let dropped = recent.filter { $0.outcome != .done }.count
         let putOff = recent.isEmpty ? 0 : Double(recent.reduce(0) { $0 + $1.putOff }) / Double(recent.count)
-        let hours = recent.compactMap(\.hour).sorted()
-        let median = hours.isEmpty ? nil : hours[hours.count / 2]
+        let median = recent.compactMap(\.hour).median
         return Rate(dropped: dropped, of: recent.count, usualPutOff: putOff, lateHour: median.flatMap { $0 >= 21 ? $0 : nil })
     }
 
@@ -109,15 +108,21 @@ public struct TaskHistory: Codable, Hashable, Sendable {
         return r.of >= 3 && r.share >= 0.5
     }
 
-    /// "You've dropped 4 of the last 5 reading tasks; they're usually put off to after 9 pm."
+    /// Time and estimates, not a drop count: "The last 5 reading tasks got about 8 min each, against 45 min
+    /// estimated; most of it after 9 pm".
     public func warning(for t: WorkItem) -> String? {
         let s = similar(to: t)
         let r = rate(s)
         guard r.of >= 3, r.share >= 0.5 else { return nil }
+        let recent = s.suffix(8)
         let noun = t.kind == .other ? "tasks like this" : "\(t.kind.rawValue) tasks"
-        var line = "You've dropped \(r.dropped) of the last \(r.of) \(noun)"
-        if let h = r.lateHour { line += "; they're usually put off to after \(h % 12 == 0 ? 12 : h % 12) pm" }
-        else if r.usualPutOff >= 2 { line += "; they usually get put off \(Int(r.usualPutOff.rounded())) times" }
+        let actual = recent.reduce(0) { $0 + $1.actual } / recent.count
+        let estimate = recent.reduce(0) { $0 + ($1.originalEstimate ?? $1.estimate) } / recent.count
+        var line = actual >= 5
+            ? "The last \(r.of) \(noun) got about \(minutesLabel(actual, .long)) each, against \(minutesLabel(estimate, .long)) estimated"
+            : "The last \(r.of) \(noun) got little time before they were due (\(minutesLabel(estimate, .long)) estimated each)"
+        if let h = r.lateHour { line += "; most of it after \(h % 12 == 0 ? 12 : h % 12) pm" }
+        else if r.usualPutOff >= 2 { line += "; they usually moved \(Int(r.usualPutOff.rounded())) times before starting" }
         return line
     }
 

@@ -24,9 +24,8 @@ struct TasksView: View {
                             Section { PastDueCard(now: now) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                         }
                         Section {
-                            NavigationLink { SkillsProgressView().navigationTitle("Goals and Progress") } label: {
-                                let p = model.stepProgress
-                                LabeledContent("Goals and Progress", value: "\(p.thisWeek) done this week")
+                            NavigationLink { SkillsProgressView().navigationTitle("Goals") } label: {
+                                LabeledContent("Goals", value: "Level \(model.overallLevel.level) · \(Levels.hours(model.overallLevel.minutes))")
                             }
                         }
                         if let board = model.whiteboardBoard, board == WhiteboardClient()?.board {
@@ -78,7 +77,6 @@ struct TasksView: View {
                     Button("Add Task", systemImage: "plus") { adding = true }
                 }
             }
-            .streakToolbar()
             .sheet(item: $clearing) { ClearSheet(item: $0) }
             .sheet(isPresented: $adding) { TaskEditor() }
             .sheet(isPresented: $reviewingWhiteboard) { WhiteboardRequests() }
@@ -119,9 +117,9 @@ struct TaskSummaryCard: View {
             if s.minutesLeft > 0 {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("\(durationLabel(s.minutesLeft)) of work left").font(.subheadline.weight(.semibold))
+                        Text("\(minutesLabel(s.minutesLeft, .long)) of work left").font(.subheadline.weight(.semibold))
                         Spacer()
-                        Text("\(durationLabel(s.minutesPlanned)) planned").font(.subheadline).foregroundStyle(.secondary)
+                        Text("\(minutesLabel(s.minutesPlanned, .long)) planned").font(.subheadline).foregroundStyle(.secondary)
                     }
                     ProgressView(value: Double(s.minutesPlanned), total: Double(max(1, s.minutesLeft)))
                         .tint(s.minutesPlanned >= s.minutesLeft ? Theme.focus : .orange)
@@ -152,10 +150,11 @@ struct TaskRow: View {
     var onClear: (WorkItem) -> Void = { _ in }
 
     var body: some View {
-        let steps = model.state.items.filter { $0.parentId == item.id }
-        let left = TaskBoard.minutesLeft(item, steps: steps, factor: 1, entries: model.state.entries)
-        let logged = TaskProgress.logged(item.id, entries: model.state.entries, now: Date())
-        let next = TaskBoard.nextSession(for: item, steps: steps, plan: model.state.plan, now: now)
+        let facts = model.taskRowFacts(now: now)[item.id]
+        let steps = facts?.steps ?? []
+        let left = facts?.left ?? 0
+        let logged = facts?.logged ?? 0
+        let next = TaskBoard.nextAsk(for: item, steps: steps, plan: model.state.plan)
         let short = (model.state.plan.shortfalls[item.id] ?? 0) > 0
         NavigationLink { TaskDetailView(itemId: item.id) } label: {
             HStack(spacing: 12) {
@@ -183,7 +182,7 @@ struct TaskRow: View {
                     .font(.caption)
                     if item.isOpen {
                         if let n = next {
-                            Label("\(n.start.dayAndDate), \(n.start.hm)", systemImage: "calendar.badge.clock")
+                            Label("\(Theme.dayTitle(n.day, calendar: model.cal)) · \(minutesLabel(n.minutes, .long))", systemImage: "list.number")
                                 .font(.caption).foregroundStyle(Theme.focus)
                         } else if left > 0 && item.due > now {
                             Label("Not planned yet", systemImage: "calendar.badge.exclamationmark")
@@ -199,7 +198,7 @@ struct TaskRow: View {
                                 .accessibilityLabel("Not enough time planned")
                         }
                         if left > 0 {
-                            Text(durationLabel(left)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(minutesLabel(left, .long)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
                         if steps.isEmpty && logged > 0 {
                             ProgressView(value: min(1, Double(logged) / Double(max(1, logged + left))))
@@ -241,5 +240,37 @@ struct TaskRow: View {
         if !steps.isEmpty { parts.append("\(steps.filter(\.isDone).count)/\(steps.count) steps") }
         if item.isOpen, let p = item.putOffLabel { parts.append(p) }
         return parts.joined(separator: " · ")
+    }
+}
+
+struct PastDueCard: View {
+    @Environment(AppModel.self) private var model
+    let now: Date
+
+    var body: some View {
+        let queue = model.state.items.filter { $0.isOpen && $0.due < now }.sorted { $0.due < $1.due }
+        if let t = queue.first {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeader("Past Due")
+                PeekStack(remaining: queue.count, next: queue.dropFirst().first?.title,
+                          onLeft: { model.clear(t.id, why: "past due") }, onRight: { model.moveToTomorrow(t.id) }) {
+                    HStack(alignment: .top) {
+                        IconTile(symbol: "exclamationmark.circle.fill", color: Theme.alert)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(t.title).font(.body).lineLimit(2)
+                            Text("Was due \(t.due.formatted(.dateTime.weekday(.abbreviated).hour().minute()))")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    HStack {
+                        Button("Tomorrow") { model.moveToTomorrow(t.id) }.buttonStyle(.borderedProminent)
+                        Button("Done") { model.complete(t.id) }.buttonStyle(.bordered)
+                        Button("Drop", role: .destructive) { model.clear(t.id, why: "past due") }.buttonStyle(.bordered)
+                    }
+                    .font(.subheadline)
+                    .id(t.id)
+                }
+            }
+        }
     }
 }

@@ -3,7 +3,7 @@ import Foundation
 /// v1.6 E3 / F1: something that's on but isn't working (a permission iOS took away or never gave after a reinstall,
 /// an automation sending "App"). Today shows them first in Heads Up, once a day each, with a way to fix it.
 public struct SetupProblem: Hashable, Identifiable, Sendable {
-    public enum Fix: String, Sendable { case settings, shortcutsGuide, health, backupFolder, backupSettings }
+    public enum Fix: String, Sendable { case settings, shortcutsGuide, health, backupSettings }
     public var id: String
     public var title: String
     public var message: String
@@ -20,6 +20,8 @@ public enum SetupProblems {
         public var serverConnected = false
         public var serverBackupAt: Date?
         public var hasFolder = false
+        /// The folder's last write failed (`BackupState.failing`): it doesn't count as a copy.
+        public var folderFailing = false
         public var locationWanted = false
         /// iOS's answer: "always", "whenInUse", "denied", "notDetermined".
         public var location = "notDetermined"
@@ -45,7 +47,7 @@ public enum SetupProblems {
     public static func find(_ x: Input) -> [SetupProblem] {
         var out: [SetupProblem] = []
         if let message = Recovery.problem(serverConnected: x.serverConnected, serverAt: x.serverBackupAt,
-                                          hasFolder: x.hasFolder, now: x.now) {
+                                          hasFolder: x.hasFolder && !x.folderFailing, now: x.now) {
             out.append(SetupProblem(id: "backups", title: "No Recent Backup Off This Phone", message: message,
                                     fix: .backupSettings, fixTitle: "Open Backup"))
         }
@@ -98,7 +100,7 @@ public enum Recovery {
         return now.timeIntervalSince(at) < staleAfter ? .current(at) : .stale(at)
     }
 
-    /// Nil when a recent server copy or an export folder exists.
+    /// Nil when a recent server copy or a working export folder exists.
     public static func problem(serverConnected: Bool, serverAt: Date?, hasFolder: Bool, now: Date) -> String? {
         guard !hasFolder else { return nil }
         switch status(serverConnected: serverConnected, serverAt: serverAt, now: now) {

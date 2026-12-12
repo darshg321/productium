@@ -35,15 +35,21 @@ public struct BuiltNight: Hashable, Sendable {
 }
 
 public enum SleepNights {
+    /// A night really slept and over: Sleep (not a nap), not planned, repeating or skipped, at least 3 hours (any length
+    /// when titled Sleep and `titledAnyLength`).
+    public static func isRealNight(_ e: Entry, now: Date, calendar cal: Calendar, titledAnyLength: Bool = false) -> Bool {
+        guard e.repeats == nil, e.category == CategoryTree.sleep, e.source != .plan, e.source != .calendar,
+              e.title.plainKey != "nap", let end = e.end, end <= now, end > e.start,
+              end.timeIntervalSince(e.start) >= 3 * 3600 || (titledAnyLength && e.title.plainKey == "sleep") else { return false }
+        return e.marks[DayKeys.key(e.start, cal)] != .skipped
+    }
+
     public static func measured(_ entries: [Entry], wakingIn range: DateInterval, now: Date,
                                 calendar cal: Calendar) -> [DateInterval] {
         var nights: [Date: DayEntry] = [:]
         for e in entries {
-            guard e.repeats == nil, e.category == CategoryTree.sleep, e.source != .plan, e.source != .calendar,
-                  e.title.plainKey != "nap", let end = e.end, end <= now, end >= range.start, end < range.end,
-                  end.timeIntervalSince(e.start) >= 3 * 3600 else { continue }
+            guard isRealNight(e, now: now, calendar: cal), let end = e.end, end >= range.start, end < range.end else { continue }
             let mark = e.marks[DayKeys.key(e.start, cal)]
-            guard mark != .skipped else { continue }
             let day = cal.startOfDay(for: end)
             let candidate = DayEntry(entry: e, occurrence: nil, start: e.start, end: end, running: false, mark: mark)
             if let previous = nights[day], !TimeLog.beats(previous, candidate) { continue }
@@ -60,7 +66,7 @@ public enum SleepNights {
     /// the most asleep minutes wins; otherwise the source with the most time in bed. Naps come back separately.
     public static func build(_ samples: [SleepSample], day: Date, calendar cal: Calendar) -> BuiltNight? {
         let d = cal.startOfDay(for: day)
-        guard let from = cal.date(byAdding: .hour, value: -6, to: d), let to = cal.date(byAdding: .hour, value: 15, to: d) else { return nil }
+        let from = Days.clock(d, hours: -6, cal), to = Days.clock(d, hours: 15, cal)
         let inWindow = samples.filter { $0.end > from && $0.start < to && $0.end > $0.start }
             .map { s -> SleepSample in var c = s; c.start = max(s.start, from); c.end = min(s.end, to); return c }
         func minutes(_ xs: [SleepSample]) -> Double { merge(xs.map { ($0.start, $0.end) }).reduce(0) { $0 + $1.1.timeIntervalSince($1.0) } / 60 }
@@ -123,7 +129,6 @@ extension HealthDay {
         if let v = fresh.restingHeartRate { o.restingHeartRate = v }
         if let v = fresh.exerciseMinutes { o.exerciseMinutes = v }
         if let v = fresh.workoutMinutes { o.workoutMinutes = v }
-        if let v = fresh.hrv { o.hrv = v }
         return o
     }
 }

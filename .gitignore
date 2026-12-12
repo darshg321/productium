@@ -11,16 +11,14 @@ build/
 Packages/ProductiumCore/.build/
 *.mobileprovision
 .DS_Store
-scripts/repair/input/
 .claude-server.key
 
-# Wrangler cache
-.wrangler/
 # Test run output (scripts/test)
 test-runs/
 
-# Plans stay local
+# Plans stay local (plan_v1.8.md predates this: untrack it with `git rm --cached plan_v1.8.md`)
 *plan.md
+plan_v*.md
 
 # Python (server/)
 __pycache__/
