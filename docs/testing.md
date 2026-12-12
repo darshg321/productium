@@ -19,7 +19,7 @@ Dev builds (`dev` branch → `dev-build` pre-release, "Productium Dev", bundle i
 | `scenario <name>` | replace all data with a seeded state: `fresh`, `today`, `history`, `evening`, `alerts`, `leaderboard` (`Scenarios.swift`) |
 | `reset` | empty state (onboarding) |
 | `tab <today\|schedule\|tasks\|review\|group\|settings>` | switch tab (closes sheets) |
-| `scroll <card>` | one of `TestHooks.cards` (Today: `upnext grid gaps`; Review: `week note progress time goals mood group`); any other id fails the run |
+| `scroll <card>` | one of `TestHooks.cards` (Today: `upnext grid gaps tomorrow`; Review: `week where mood note progress time group`); any other id fails the run |
 | `review` | the Review tab |
 | `now <action>` | a Now Live Activity button: `stop`, `start:<title>`, `answer:<id>:<answer>`, `yes:<ref>`, `no:<ref>`, `task:<id>` |
 | `backup` | write the daily backup now (needs a folder picked) |

@@ -32,17 +32,17 @@ scenario history
 review
 shot 10-review
 scroll week
-shot 11-review-week
-scroll note
-shot 12-review-note
-scroll progress
-shot 13-review-progress
-scroll time
-shot 14-review-time
-scroll goals
-shot 15-review-goals
+shot 11-review-pace
+scroll where
+shot 12-review-where
 scroll mood
-shot 16-review-mood
+shot 13-review-trends
+scroll note
+shot 14-review-findings
+scroll progress
+shot 15-review-goals
+scroll time
+shot 16-review-time
 scroll group
 shot 17-review-group
 tab tasks
@@ -52,6 +52,12 @@ dump history
 scenario evening
 scroll gaps
 shot 20-evening-gaps
+scroll tomorrow
+shot 20a-evening-close-card
+open productium-dev://close
+wait 1
+shot 20b-close-the-day
+tab today
 tab schedule
 shot 21-evening-schedule
 confirm-today
