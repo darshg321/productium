@@ -14,7 +14,7 @@ How the plan is made (`Planner.swift`) and what it learns. The first table is th
 | Categories | `Categories.swift` (`CategoryTree`, `TaskPurpose`, `CategoryRetire`), `CategoryRules.swift`, `Taxonomy.swift` | the tree, filing rules, the tidy-up pass. |
 | Doing and seeing | `QuickStart.swift` (the grid, templates, ranking, `Habits`), `activity_identity.swift`, `GridTidy.swift`, `Ring.swift` (`RingModel`), `DayRings.swift`, `Metrics.swift`, `NowActivity.swift`, `now_action.swift`, `activity_toggle.swift`, `TrackPrompts.swift`, `PromptSettings.swift`, `Nudges.swift`, `nudge_filter.swift`, `nudge_mute.swift`, `notification_action.swift`, `Alarms.swift`, `reminder_mirror.swift`, `Rewards.swift`, `group_activity.swift`, `Leaderboard.swift` | the grid, rings, the Now activity, prompts and their severities, notifications, alarms, celebrations, the group. |
 | Learning | `Beliefs.swift`, `CapacityLearner.swift`, `Personalization.swift` (`LearnedModel`, `EnergyModel`, `AdherenceLearner`), `free_day_midpoints.swift`, `behaviour_policy.swift`, `Patterns.swift`, `InsightPass.swift`, `insight_input.swift`, `Insights.swift`, `ChangeLog.swift`, `Avoidance.swift`, `Evidence.swift`, `Wellbeing.swift`, `work_done.swift` (`WorkDone`), `weekly_review.swift` (`WeekReview` → `WeekSummary`) | track record, patterns, the quiet weekly pass, Review's week. |
-| Sensing | `Inference.swift`, `inference_entries.swift`, `Places.swift`, `Motion.swift`, `Sleep.swift`, `SleepNights.swift`, `sleep_markers.swift`, `HealthStatus.swift`, `Scrolling.swift`, `scroll_friction.swift`, `ScreenTime.swift`, `ScreenTaper.swift`, `screen_ocr.swift` (legacy Screen Time screenshots) | signals → inferences, places, nights, scrolling. |
+| Sensing | `Inference.swift`, `inference_entries.swift`, `Places.swift`, `location_need.swift` (when GPS runs), `Motion.swift`, `Sleep.swift`, `SleepNights.swift`, `sleep_markers.swift`, `HealthStatus.swift`, `Scrolling.swift`, `scroll_friction.swift`, `ScreenTime.swift`, `ScreenTaper.swift`, `screen_ocr.swift` (legacy Screen Time screenshots) | signals → inferences, places, nights, scrolling. |
 | Support | `AppState.swift`, `state_queries.swift`, `Migrations.swift`, `lenient_decode.swift`, `Backup.swift`, `Export.swift`, `Telemetry.swift`, `SetupProblems.swift`, `AppVersion.swift`, `time_text.swift` (`TimeText`: clock and duration text), `Util.swift`, `Scenarios.swift` (test runner states) | |
 
 ### 3.1 Planner (`Planner.swift`)
@@ -73,6 +73,15 @@ blocks, warnings, shortfalls). `allocateBatch` runs five passes, each placing wi
 - `PlanHistory.record` (from `AppModel.replan`, before replacing the plan) snapshots finished days.
 - What follows a replan (notifications, the calendar export, alarms, the Live Activity) is `applyPlanEffects`
   (App `plan_effects.swift`); what's scheduled is compared with the last run and left alone when nothing changed.
+- Time zones: plans follow the phone's current zone (`AppModel.cal` is `Calendar.current`). The timetable and every
+  series are local clock times: after a zone change (`followTimeZone`, also on `significantTimeChangeNotification` /
+  `NSSystemTimeZoneDidChange`, foreground and refresh) `Days.rezone` moves each series (not Calendar's, not one-offs)
+  so it reads the same on the new clock, then everything is replanned and rescheduled. Notification and pre-AlarmKit
+  alarm triggers carry the zone they were made in, so one never fires at the same clock time in another zone.
+- DST: day arithmetic is calendar arithmetic (`cal.date(byAdding: .day…)`, `bySettingHour`; windows like "18:00 the
+  evening before to 14:00" use `Days.clock`), so school, routines, meals, wakes, quiet hours and nudges keep their clock
+  times on the days the clocks change. Sleep is planned as time asleep, so that night's bedtime moves an hour on the
+  clock instead (`DSTPlannerTests`).
 
 ### 3.2 Learning and beliefs
 

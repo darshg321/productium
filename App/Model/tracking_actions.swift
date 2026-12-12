@@ -186,10 +186,13 @@ extension AppModel {
         if Date().timeIntervalSince(m.at) < 3 * 3600 { rewardMoment = m }
     }
 
+    /// Re-plans, then a toast says what that changed today (or just acknowledges it).
     func logMood(_ mood: Int, energy: Int?, note: String?) {
+        let before = state.plan
         state.moods.append(MoodEntry(mood: mood, energy: energy, note: note))
         if state.integrations.health { HealthService.shared.logStateOfMind(mood) }
         commit(.replan)
+        toast = MoodReplan.message(before: before, after: state.plan, next: nextActions.first, now: Date(), calendar: cal)
     }
 
     var todayMood: MoodEntry? { state.moods.filter { cal.isDateInToday($0.at) }.max { $0.at < $1.at } }

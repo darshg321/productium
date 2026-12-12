@@ -16,7 +16,8 @@ when to grant background execution; the next launch or foreground catches a miss
   out of the export's `files`; lost if the app is deleted); or a folder you pick (iCloud Drive; `BackupService`,
   security-scoped bookmark in the Keychain so a reinstall can find it). Files are named by `BackupFiles.name`
   (`Productium-<yyyy-MM-dd>-<epoch>.json`), the newest `BackupFiles.keep` kept. Onboarding offers "Restore from
-  Friday's backup" when the remembered folder has one, else a file picker. Restores go through the migrations.
+  Friday's backup" when the remembered folder has one, else a file picker. Restores go through the migrations (a
+  bad element of an array is dropped, the rest restored; a newer backup is refused).
 - **Server:** each backup is also sent to the server (`ServerBackup`): zlib-compressed, sealed with AES-GCM under
   SHA-256("productium-backup:" + the API key), `PUT /v1/backup` (the server keeps the newest few per key and can't
   read them). The API key lives in the Keychain, which survives an uninstall, so a fresh install's onboarding offers

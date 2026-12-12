@@ -341,3 +341,58 @@ final class NeighborhoodTests: XCTestCase {
         XCTAssertLessThanOrEqual(Planner.squeeze(Planner.plan(input)), Planner.squeeze(fresh))
     }
 }
+
+extension Fx {
+    /// A clock time in Vancouver (2026-03-08 springs forward at 2:00, 2026-11-01 falls back at 2:00).
+    static func at(_ y: Int, _ mo: Int, _ d: Int, _ h: Int = 0, _ m: Int = 0) -> Date {
+        cal.date(from: DateComponents(year: y, month: mo, day: d, hour: h, minute: m))!
+    }
+}
+
+/// Plans across a DST change keep the clock: school, routines, meals and wake times land where they do in a normal week.
+final class DSTPlannerTests: XCTestCase {
+    let cal = Fx.cal
+
+    /// School Mon–Fri 8:30–15:00, an essay due Wednesday night, planned from Saturday noon for five days.
+    func plan(saturday: Date) -> (Plan, WorkItem) {
+        let monday = cal.date(byAdding: .day, value: -5, to: saturday)!
+        let school = Entry(title: "School", start: cal.date(bySettingHour: 8, minute: 30, second: 0, of: monday)!,
+                           end: cal.date(bySettingHour: 15, minute: 0, second: 0, of: monday)!, category: CategoryTree.school,
+                           repeats: .weekly([2, 3, 4, 5, 6]), source: .you)
+        let due = cal.date(bySettingHour: 23, minute: 59, second: 0, of: cal.date(byAdding: .day, value: 4, to: saturday)!)!
+        let essay = WorkItem(title: "Essay", kind: .essay, due: due, estimateMinutes: 240)
+        let input = PlannerInput(now: cal.date(bySettingHour: 12, minute: 0, second: 0, of: saturday)!, calendar: cal, items: [essay],
+                                 preferences: Preferences(), learned: LearnedModel(), health: [], moods: [], routines: Routine.defaults,
+                                 horizonDays: 5, entries: [school])
+        return (Planner.plan(input), essay)
+    }
+
+    func clockLayout(_ p: Plan, from saturday: Date) -> [String] {
+        func c(_ d: Date) -> String { TimeText.clock(d, cal) }
+        func day(_ d: Date) -> Int { cal.dateComponents([.day], from: cal.startOfDay(for: saturday), to: cal.startOfDay(for: d)).day! }
+        let fixed = p.blocks.filter { [.commitment, .routine, .meal].contains($0.kind) }
+            .map { "\(day($0.start)) \($0.kind) \($0.title) \(c($0.start))–\(c($0.end))" }
+        let wakes = p.blocks.filter { $0.kind == .sleep }.map { "\(day($0.end)) sleep ends \(c($0.end))" }
+        let plans = p.wakePlans.map { "\(day($0.wake)) wake \(c($0.wake)) leave \($0.leaveBy.map(c) ?? "-")" }
+        return (fixed + wakes + plans).sorted()
+    }
+
+    func check(normal: Date, dst: Date) {
+        let (before, _) = plan(saturday: normal)
+        let (across, essay) = plan(saturday: dst)
+        XCTAssertEqual(clockLayout(across, from: dst), clockLayout(before, from: normal))
+        XCTAssertTrue(clockLayout(across, from: dst).contains("2 commitment School 8:30–15:00"))
+        XCTAssertEqual(across.minutes(for: essay.id), essay.estimateMinutes)
+        let fixed = across.blocks.filter { [.commitment, .sleep, .routine, .meal].contains($0.kind) }
+        for b in across.blocks where b.isStudy {
+            XCTAssertFalse(fixed.contains { b.start < $0.end && $0.start < b.end }, "\(b.title) at \(b.start) overlaps")
+        }
+        // Sleep is planned as time asleep: the night the clocks change, bedtime moves on the clock instead.
+        let need = max(SleepPolicy.hardFloorMinutes, Preferences().sleepNeedMinutes)
+        XCTAssertTrue(across.blocks.filter { $0.kind == .sleep }.allSatisfy { $0.minutes == need })
+    }
+
+    func testSpringForwardWeek() { check(normal: Fx.at(2026, 2, 28), dst: Fx.at(2026, 3, 7)) }
+
+    func testFallBackWeek() { check(normal: Fx.at(2026, 10, 24), dst: Fx.at(2026, 10, 31)) }
+}

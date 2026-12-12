@@ -19,8 +19,12 @@ struct EntrySheet: View {
 
     var body: some View {
         let tree = model.state.categories
+        let how = model.sessionHow(day)
         NavigationStack {
             Form {
+                if let how {
+                    Section("How to Do This Session") { Text(how).font(.subheadline) }
+                }
                 Section {
                     TextField("Title", text: $title)
                     DatePicker("Start", selection: $start)
@@ -65,7 +69,7 @@ struct EntrySheet: View {
                 end = day.end
                 category = day.category
                 topics = day.entry.topics.joined(separator: ", ")
-                note = day.entry.note ?? ""
+                note = planNote ? "" : day.entry.note ?? ""
             }
             .alert("Also move similar ones?", isPresented: $askSimilar) {
                 Button("Move \(model.similarCount(title, besides: day.entry.id, category: category))") {
@@ -78,6 +82,9 @@ struct EntrySheet: View {
             }
         }
     }
+
+    /// A planned session's note is the planner's instruction (shown above), so the Note field starts empty.
+    private var planNote: Bool { day.source == .plan && day.taskId != nil }
 
     private var status: String {
         var parts: [String] = [day.source.label]
@@ -93,7 +100,7 @@ struct EntrySheet: View {
         let t = topics.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
         let moved = category != day.category
         model.save(day, title: title, start: start, end: day.running ? nil : end, category: category, topics: t,
-                   note: note.isEmpty ? nil : note)
+                   note: note.isEmpty ? (planNote ? day.entry.note : nil) : note)
         if moved, model.similarCount(title, besides: day.entry.id, category: category) > 0 { askSimilar = true } else { dismiss() }
     }
 }

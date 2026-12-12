@@ -3,8 +3,8 @@ import Charts
 import UniformTypeIdentifiers
 import ProductiumCore
 
-// Today is "now", top to bottom: what's running or paused, the box, anything waiting on you, Next, Start / Switch To,
-// mood, then Catch Up. How the day and week went is Review.
+// Today is "now", top to bottom: what's running or paused, the box, anything waiting on you, Tomorrow (from wind-down
+// on), Next, Start / Switch To, mood, then Catch Up. How the day and week went is Review.
 
 struct TodayView: View {
     @Environment(AppModel.self) private var model
@@ -44,6 +44,7 @@ struct TodayView: View {
                             ForEach(model.state.inference.pending) { QuestionCard(question: $0) }
                         }
                         if let ask = model.progressToAsk { ProgressAskCard(item: ask.item) }
+                        if let brief = model.tomorrowBrief(now: now) { TomorrowCard(brief: brief).id("tomorrow") }
                         NextCard(now: now).id("upnext")
                         StartList(now: now).id("grid")
                         MoodButtons(now: now)

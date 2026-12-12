@@ -1,5 +1,6 @@
 import Foundation
 import HealthKit
+import UIKit
 import ProductiumCore
 
 final class HealthService {
@@ -184,14 +185,17 @@ final class HealthService {
 
     private var observingSleep = false
 
-    /// Once per launch: turning Health on later starts it too.
-    func observeSleep(_ handler: @escaping () -> Void) {
+    /// Once per launch: turning Health on later starts it too. HealthKit is told it's done after `handler` (skipped while
+    /// the phone is locked: Health can't be read, and the unlock read in `launch` catches up).
+    func observeSleep(_ handler: @escaping @MainActor () async -> Void) {
         guard available, !observingSleep else { return }
         observingSleep = true
         let type = HKCategoryType(.sleepAnalysis)
         let q = HKObserverQuery(sampleType: type, predicate: nil) { _, completion, _ in
-            handler()
-            completion()
+            Task { @MainActor in
+                if UIApplication.shared.isProtectedDataAvailable { await handler() }
+                completion()
+            }
         }
         store.execute(q)
         store.enableBackgroundDelivery(for: type, frequency: .immediate) { _, _ in }

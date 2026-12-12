@@ -9,6 +9,7 @@ struct WhiteboardView: View {
     @State private var error: String?
     @State private var showRequests = false
     @State private var showDevices = false
+    @State private var renewed = false
 
     var body: some View {
         NavigationStack {
@@ -17,7 +18,12 @@ struct WhiteboardView: View {
                     if let session, session.scope == client.board {
                         WhiteboardCanvas(url: client.url, session: session) { event in
                             if event == "review" { showRequests = true }
-                            if event == "signedOut" { self.session = nil; error = "This session was disconnected." }
+                            if event == "signedOut" {
+                                // An idle session lapses (server `WB_SESSION_IDLE_DAYS`): get a new one once before showing the error.
+                                self.session = nil
+                                if renewed { error = "This session was disconnected." }
+                                else { renewed = true; Task { await connect(reset: true) } }
+                            }
                             if event == "failed" { self.session = nil; error = "The Whiteboard page couldn't load." }
                         }
                         .id(session.id)

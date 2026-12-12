@@ -242,9 +242,7 @@ final class ClaudeClient {
     func send<T>(_ req: AIRequest, feature: AIFeature, read: (AIResponse) -> T?) async throws -> (value: T, response: AIResponse, tokens: TokenCount) {
         let first = try await complete(req, feature: feature)
         if let v = read(first) { return (v, first, first.tokens) }
-        var again = req
-        again.cacheTTL = nil
-        let second = try await complete(again, feature: feature, attempt: 2)
+        let second = try await complete(req.retry(after: first), feature: feature, attempt: 2)
         guard let v = read(second) else { throw AIError.unusable(second.text.isEmpty ? first.text : second.text) }
         return (v, second, first.tokens + second.tokens)
     }
@@ -252,7 +250,7 @@ final class ClaudeClient {
     func structured<T: Decodable>(feature: AIFeature, system: String, user: String, schema: JSONValue, as type: T.Type,
                                   maxTokens: Int, cacheTTL: Int? = nil, model: String? = nil, effort: String? = nil,
                                   accept: @escaping (T) -> Bool = { _ in true }) async throws -> T {
-        let route = feature.route
+        let route = feature.route(hackClub: provider == .hackClub)
         let model = model ?? route.model
         let effort = effort ?? route.effort
         let req = AIRequest(model: model, system: system, messages: [AIMessage(role: "user", content: user)],

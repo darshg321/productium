@@ -2,13 +2,13 @@
 
 Elements merge one by one the way Excalidraw reconciles them (higher `version` wins, ties go to the lower
 `versionNonce`); a losing edit to an element that changed since the client last saw it is kept in `conflicts`, never
-dropped (it stays in the database for repair by hand). Every accepted change bumps the board's revision, so clients pull only what changed (`since`). Pasted images
-are stored by Excalidraw file id with their SHA-256; the same id with different bytes is refused. Checkpoints keep whole
-Task approvals are queued operations the phone applies and answers. Old push receipts, answered approvals and kept
+dropped (it stays in the database for repair by hand). Every accepted change bumps the board's revision, so clients
+pull only what changed (`since`). Pasted images are stored by Excalidraw file id with their SHA-256; the same id with
+different bytes is refused. Task approvals are queued operations the phone applies and answers. Old push receipts, answered approvals and kept
 conflicts are pruned (`prune`); the scene and its images never expire.
 
 Browsers never hold the API key: the phone asks for a one-use pairing code, the browser trades it for a session
-token (stored as SHA-256, revocable).
+token (stored as SHA-256, revocable; it lapses after `defaults.WB_SESSION_IDLE_DAYS` unseen).
 """
 from __future__ import annotations
 
@@ -43,14 +43,14 @@ def _wins(new: dict, old: dict) -> bool:
 
 
 class Whiteboard:
-    MAX_ELEMENTS_PER_PUSH = 2000
-    MAX_ELEMENT_BYTES = 64 << 10
+    MAX_ELEMENTS_PER_PUSH, MAX_ELEMENT_BYTES = defaults.WB_ELEMENTS_PER_PUSH, defaults.WB_ELEMENT_BYTES
     MAX_FILE_BYTES, MAX_PUSH_BYTES = defaults.WB_FILE_BYTES, defaults.WB_PUSH_BYTES
     MAX_OP_BODY, MAX_SMALL_BODY, MAX_SESSION_BODY = 64 << 10, 4096, 1024
     PAIRING_SECONDS = 600
     SEEN_EVERY = 300
     KEEP_PUSHES = 1000
     KEEP_SETTLED_DAYS = 30
+    SESSION_IDLE_SECONDS = defaults.WB_SESSION_IDLE_DAYS * 86400
 
     def __init__(self, root: Path):
         self.files = root / "whiteboard-files"
@@ -98,6 +98,7 @@ class Whiteboard:
             return self._session(owner, label)
 
     def _session(self, owner: str, label: str) -> tuple[str, str]:
+        self.db.execute("DELETE FROM sessions WHERE revoked = 1 OR seen < ?", (time.time() - self.SESSION_IDLE_SECONDS,))
         token, sid = secrets.token_urlsafe(32), secrets.token_hex(8)
         self.db.execute("INSERT INTO sessions (token, id, owner, label, at, seen) VALUES (?, ?, ?, ?, ?, ?)",
                         (_hash(token), sid, owner, label[:60], time.time(), time.time()))
@@ -107,7 +108,8 @@ class Whiteboard:
         if not token or len(token) > 200:
             return None
         with self._lock, self.db:
-            row = self.db.execute("SELECT owner, seen FROM sessions WHERE token = ? AND revoked = 0", (_hash(token),)).fetchone()
+            row = self.db.execute("SELECT owner, seen FROM sessions WHERE token = ? AND revoked = 0 AND seen >= ?",
+                                  (_hash(token), time.time() - self.SESSION_IDLE_SECONDS)).fetchone()
             # Every request asks; writing `seen` each time would wear the Pi's SD card, so at most every SEEN_EVERY.
             if row and time.time() - (row[1] or 0) > self.SEEN_EVERY:
                 self.db.execute("UPDATE sessions SET seen = ? WHERE token = ?", (time.time(), _hash(token)))
@@ -115,8 +117,8 @@ class Whiteboard:
 
     def sessions(self, owner: str) -> list[dict]:
         with self._lock:
-            rows = self.db.execute("SELECT id, label, at, seen FROM sessions WHERE owner = ? AND revoked = 0 ORDER BY at",
-                                   (owner,)).fetchall()
+            rows = self.db.execute("SELECT id, label, at, seen FROM sessions WHERE owner = ? AND revoked = 0 AND seen >= ? "
+                                   "ORDER BY at", (owner, time.time() - self.SESSION_IDLE_SECONDS)).fetchall()
         return [{"id": r[0], "label": r[1], "at": r[2], "seen": r[3]} for r in rows]
 
     def revoke(self, owner: str, sid: str) -> bool:
@@ -198,9 +200,13 @@ class Whiteboard:
             self.db.execute("INSERT INTO files VALUES (?, ?, ?, ?, ?, ?)", (owner, fid, mime, digest, len(data), time.time()))
         return "stored"
 
-    def get_file(self, owner: str, fid: str) -> tuple[str, bytes] | None:
+    def file_info(self, owner: str, fid: str) -> tuple[str, str] | None:
+        """(mime, sha256) of a stored image, without reading it."""
         with self._lock:
-            row = self.db.execute("SELECT mime, sha256 FROM files WHERE owner = ? AND id = ?", (owner, fid)).fetchone()
+            return self.db.execute("SELECT mime, sha256 FROM files WHERE owner = ? AND id = ?", (owner, fid)).fetchone()
+
+    def get_file(self, owner: str, fid: str) -> tuple[str, bytes] | None:
+        row = self.file_info(owner, fid)
         if not row:
             return None
         data = self._file_path(owner, fid).read_bytes()
@@ -259,14 +265,20 @@ class Whiteboard:
             return True
 
 
-def clean_element(e) -> dict | None:
+def element_bytes(e: dict) -> int:
+    """An element's size as the page measures it: compact UTF-8 JSON."""
+    return len(json.dumps(e, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+def element_problem(e) -> str | None:
+    """Why a pushed element can't be kept ("bad element", "too big"), or None when it can."""
     if not isinstance(e, dict) or not isinstance(e.get("id"), str) or not ELEMENT_ID.match(e["id"]):
-        return None
+        return "bad element"
     if not isinstance(e.get("version", 0), int) or not isinstance(e.get("versionNonce", 0), int):
-        return None
-    if len(json.dumps(e)) > Whiteboard.MAX_ELEMENT_BYTES:
-        return None
-    return e
+        return "bad element"
+    if element_bytes(e) > Whiteboard.MAX_ELEMENT_BYTES:
+        return "too big"
+    return None
 
 
 def clean_op(o) -> dict | None:

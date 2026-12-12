@@ -22,6 +22,7 @@ extension AppModel {
         log(.sensor, "visit", ["arrival": "\(v.arrival)", "departure": v.departure.map { "\($0)" } ?? "open",
                                "place": state.placeBook.place(for: v)?.title ?? "new"])
         commit(.save)
+        applyLocationNeed()
     }
 
     /// E2: the address names a new place when nothing better does (a school, "12 Oak St").

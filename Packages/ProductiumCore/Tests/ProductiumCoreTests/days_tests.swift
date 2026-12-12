@@ -104,6 +104,23 @@ final class DaysTests: XCTestCase {
         BoxApplier.undo(receipt, in: &s)
         XCTAssertEqual(Set(s.entries), Set(logged))
     }
+
+    /// Plans follow the phone's zone: after a move the timetable is still 8:30–15:00 on the new clock.
+    func testRezoneKeepsSeriesOnTheClock() {
+        var es = Fx.timetable
+        let flight = Entry(title: "Flight", start: Fx.mon(9, plusDays: 2), end: Fx.mon(14, plusDays: 2), category: CategoryTree.travel, source: .you)
+        var event = Fx.timetable[1]
+        event.source = .calendar
+        es += [flight, event]
+        XCTAssertEqual(Days.rezone(&es, from: Fx.cal.timeZone, to: Fx.toronto.timeZone), 2)
+        let toronto = Fx.toronto
+        let monday = toronto.date(from: DateComponents(year: 2026, month: 11, day: 23, hour: 12))!
+        let school = Days.on(monday, es, now: monday, calendar: toronto).first { $0.title == "School" }!
+        XCTAssertEqual(TimeText.clock(school.start, toronto) + "–" + TimeText.clock(school.end, toronto), "8:30–15:00")
+        XCTAssertEqual(es[2].start, flight.start, "a one-off is a moment")
+        XCTAssertEqual(es[3].start, event.start, "Calendar's own series follow Calendar")
+        XCTAssertEqual(Days.rezone(&es, from: Fx.toronto.timeZone, to: Fx.toronto.timeZone), 0)
+    }
 }
 
 private extension Entry {

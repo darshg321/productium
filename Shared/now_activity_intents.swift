@@ -16,6 +16,7 @@ struct NowActionIntent: LiveActivityIntent {
     func perform() async throws -> some IntentResult {
         #if !WIDGET_EXTENSION
         AppModel.shared.nowAction(action)
+        AppModel.shared.saveNow()
         #endif
         return .result()
     }
@@ -35,6 +36,7 @@ struct StopActivityIntent: LiveActivityIntent {
         AppModel.shared.log(.intent, "StopActivityIntent")
         let title = AppModel.shared.running?.title
         AppModel.shared.stopRunning(source: "intent")
+        AppModel.shared.saveNow()
         return .result(dialog: title.map { "Stopped \($0)." } ?? "Nothing was running.")
         #endif
     }

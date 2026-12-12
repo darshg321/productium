@@ -237,3 +237,31 @@ def test_caddy_limits_never_undercut_the_server():
     assert (upstream, backup) == ("127.0.0.1:8787", "40MiB")
     assert wb == "12MiB" and max(Whiteboard.MAX_FILE_BYTES, Whiteboard.MAX_PUSH_BYTES) == 12 << 20
     assert defaults.site("PRODUCTIUM_SERVER_MAX_BACKUP=1000")[1] == "1000"
+
+
+def render_site(target: str) -> str:
+    """deploy/site.caddy filled the way install.sh fills it."""
+    import subprocess
+    other = "preview" if target == "prod" else "prod"
+    script = ["s|@HOSTS@|example.test|", "s|@LOG@|test|", "s|@PORT@|8790|", "s|@UPSTREAM@|127.0.0.1:8787|",
+              "s|@MAX_BACKUP@|40MiB|", "s|@MAX_WB@|12MiB|", f"/^@{other}\\b/d", f"s|^@{target}||"]
+    site = Path(__file__).resolve().parents[1] / "deploy" / "site.caddy"
+    args = [a for e in script for a in ("-e", e)]
+    return subprocess.run(["sed", *args, str(site)], check=True, capture_output=True, text=True).stdout
+
+
+@pytest.mark.parametrize("target", ["prod", "preview"])
+def test_caddy_logs_never_keep_keys(target):
+    import shutil
+    import subprocess
+    caddyfile = render_site(target)
+    start = caddyfile.index("\tlog {")
+    log = caddyfile[start:caddyfile.index("\n\t}\n", start)]
+    assert "format filter {" in log and "wrap json" in log
+    for header in ("X-Api-Key", "Authorization", "Cookie"):
+        assert f"request>headers>{header} delete" in log
+    assert "request>uri query {" in log
+    if shutil.which("caddy"):
+        adapted = subprocess.run(["caddy", "adapt", "--adapter", "caddyfile", "--config", "/dev/stdin"],
+                                 input=caddyfile, capture_output=True, text=True)
+        assert adapted.returncode == 0, adapted.stderr

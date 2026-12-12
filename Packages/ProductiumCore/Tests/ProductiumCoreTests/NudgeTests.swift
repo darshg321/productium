@@ -520,3 +520,43 @@ final class TaskNotificationTests: XCTestCase {
         XCTAssertNil(NudgePlanner.plan(input).first { $0.kind == .weeklyReview }, "Saturday isn't over")
     }
 }
+
+final class DSTNudgeTests: XCTestCase {
+    let cal = Fx.cal
+
+    /// Intentions, the evening-before deadline and Sunday's review stay on the clock on the morning the clocks change.
+    func testNudgesKeepTheirClockTimes() {
+        for now in [Fx.at(2026, 3, 8, 1), Fx.at(2026, 11, 1, 0, 30)] {
+            let tomorrow = cal.date(byAdding: .day, value: 1, to: now)!
+            let item = WorkItem(title: "Essay", kind: .essay, due: cal.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow)!, estimateMinutes: 60)
+            let policy = BehaviourPolicy(intentions: [IntentionNudge(trigger: .time, time: TimeOfDay(7, 30), text: "Stretch")])
+            var input = Fx.nudgeInput(now: now, calendar: cal, plan: .empty, items: [item], settings: NudgeSettings(), policy: policy)
+            input.weekWorkMinutes = 600
+            let n = NudgePlanner.plan(input)
+            func at(_ prefix: String) -> String? { n.first { $0.id.hasPrefix(prefix) }.map { TimeText.clock($0.at, cal) } }
+            XCTAssertEqual(at("intent."), "7:30")
+            XCTAssertEqual(at("plan.due."), "18:00")
+            XCTAssertEqual(at("plan.review."), "10:00")
+        }
+    }
+
+    func testTrackPromptsKeepClockHoursAcrossDST() {
+        for (y, m, d) in [(2026, 3, 8), (2026, 11, 1)] {
+            func t(_ h: Int, _ mi: Int = 0) -> Date { Fx.at(y, m, d, h, mi) }
+            let late = TrackPromptInput(now: t(22, 25), calendar: cal, entries: [Fx.told("Gaming", t(21), t(22, 20))], plan: .empty)
+            XCTAssertEqual(TrackPrompts.plan(late).filter { $0.id.hasPrefix("track.live") }.map { TimeText.clock($0.at, cal) }, ["22:32"],
+                           "quiet from 23:00 on the clock")
+            // Without a planned wake, the day starts at 7:00 on the clock.
+            let morning = TrackPromptInput(now: t(8, 35), calendar: cal,
+                                           entries: [Fx.told("Shower", t(6), t(7)), Fx.told("Breakfast", t(7, 40), t(8, 30))], plan: .empty)
+            XCTAssertEqual(TrackPrompts.plan(morning).first { $0.id == "track.past" }?.title, "Nothing logged 7:00–7:40")
+            let early = TrackPromptInput(now: t(7, 35), calendar: cal,
+                                         entries: [Fx.told("Shower", t(5, 30), t(6, 5)), Fx.told("Breakfast", t(6, 40), t(7, 30))], plan: .empty)
+            XCTAssertNil(TrackPrompts.plan(early).first { $0.id == "track.past" }, "6:05–6:40 is before 7:00")
+            let est = Entry(title: "Sleep", start: cal.date(byAdding: .day, value: -1, to: t(23, 20))!, end: t(7, 5), category: CategoryTree.sleep, source: .sensor)
+            let q = TrackPrompts.sleepQuestion(entries: [est], now: t(8), log: PromptLog(), calendar: cal)
+            XCTAssertEqual(q?.at, t(10))
+            XCTAssertEqual(q?.title, "Slept about 23:20–7:05?")
+        }
+    }
+}

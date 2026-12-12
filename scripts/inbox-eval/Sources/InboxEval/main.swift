@@ -4,7 +4,8 @@ import ProductiumCore
 
 // v1.2 cases from real prompts (cases.swift): `--v12-reference` checks the cases with reference answers, no
 // network; `--v12-nothing` checks that doing nothing fails every case; `--v12` asks the model through the box.
-// `--v12 <case id part>` runs only matching cases; `-v` prints every transcript.
+// `--v12 <case id part>` runs only matching cases; `-v` prints every transcript. Only the `-reference` and `-nothing`
+// modes run offline (CI runs them); `--insight` and `--taxonomy` ask the model.
 if let mode = CommandLine.arguments.dropFirst().first, mode.hasPrefix("--v12q") {
     let rest = CommandLine.arguments.dropFirst(2)
     exit(await V12Queries.run(reference: mode == "--v12q-reference", nothing: mode == "--v12q-nothing",
@@ -49,8 +50,9 @@ func send(_ req: AIRequest) async throws -> AIResponse {
 }
 
 if CommandLine.arguments.dropFirst().first == "--insight" {
-    // v1.1 D6: the insight pass (one Sonnet call at low effort) on a fixture week: a task put off often, repeated late
-    // starts, three weak days. Prints the note, what the model asked for, and what the code applied or refused.
+    // v1.1 D6: the insight pass (`AIFeature.review.route`) on a fixture week: a task put off often, repeated late
+    // starts, three weak days. Prints the note, what the model asked for, and what the code applied or refused; fails
+    // on more than 3 changes, any refused, a headline of 10+ words, or a pattern whose numbers aren't the code's.
     var essay = s.items[2]
     essay.deferralLog = (0..<4).map { DeferralEvent(at: now.addingTimeInterval(-Double($0) * 86400), kind: .snoozed, reason: $0 == 0 ? "too tired after soccer" : nil) }
     s.items[2] = essay
@@ -73,7 +75,18 @@ if CommandLine.arguments.dropFirst().first == "--insight" {
     print("asked for \(out.changes.count) changes, model said:", out.changes.map { "\($0.type): \($0.reason)" })
     print("APPLIED:", log.applied.map(\.title))
     print("REFUSED:", problems)
-    exit(0)
+    let nums = { (s: String) in Set(s.split(whereSeparator: { !$0.isNumber }).map(String.init)) }
+    let badPatterns = (out.patterns ?? []).filter { line in
+        guard let p = input.patterns.first(where: { $0.id == line.id }) else { return true }
+        return !nums(line.text).isSubset(of: nums(p.text + " " + p.evidence.joined(separator: " ")))
+    }
+    var fails: [String] = []
+    if out.changes.count > 3 { fails.append("\(out.changes.count) changes") }
+    if !problems.isEmpty { fails.append("refused \(problems.count)") }
+    if out.headline.split(separator: " ").count >= 10 { fails.append("headline of 10+ words") }
+    if !badPatterns.isEmpty { fails.append("patterns with other numbers: \(badPatterns.map(\.text))") }
+    print(fails.isEmpty ? "PASS" : "FAIL " + fails.joined(separator: "; "))
+    exit(fails.isEmpty ? 0 : 1)
 }
 
 if CommandLine.arguments.dropFirst().first == "--taxonomy" {

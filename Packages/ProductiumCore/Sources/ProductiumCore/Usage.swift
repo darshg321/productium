@@ -41,8 +41,12 @@ public enum AIFeature: String, Codable, CaseIterable, Sendable {
     public var isBackground: Bool { self != .box }
 
     /// v1.8: interactive work is Sonnet at low effort; Opus at medium effort only runs in the background.
-    public var route: AIRoute {
+    public var route: AIRoute { route(hackClub: false) }
+
+    /// On Hack Club AI (paid in dollars) refine, run once per approved task, is Sonnet; the weekly note stays Opus.
+    public func route(hackClub: Bool) -> AIRoute {
         switch self {
+        case .refine where hackClub: return AIRoute(model: AIModel.sonnet, effort: "medium")
         case .refine, .review: return AIRoute(model: AIModel.opus, effort: "medium")
         default: return AIRoute(model: AIModel.sonnet, effort: "low")
         }

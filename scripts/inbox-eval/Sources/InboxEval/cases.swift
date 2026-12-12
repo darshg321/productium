@@ -510,7 +510,7 @@ enum V12 {
                     input.trackRecord = c.trackRecord
                     context = BoxContext.make(input)
                     if ProcessInfo.processInfo.environment["V12_CTX"] != nil { print("----- context, turn \(i + 1)\n" + context) }
-                    let (req, userContent) = BoxTurn.request(convo, context: context, text: text, canRevise: lastReceipt != nil)
+                    let (req, userContent) = BoxTurn.request(convo, context: context, text: text, canRevise: lastReceipt != nil, now: at)
                     content = userContent
                     do {
                         let res = try await send(req)

@@ -32,6 +32,25 @@ what they hold, and docs an agent can afford to read.
 - Server: one auth and body path; an oversized Whiteboard body gets 413 (the page drops it instead of retrying);
   Caddy's Whiteboard cap is 12 MiB; failed Create Task ops can be retried; old pushes, ops and conflicts are pruned;
   a failed Whiteboard build stops the deploy.
+- After the cleanup, in the same release:
+  - Today: the Next row says how to do the session (the planner's instruction or the first step); one line of the
+    day's fixed points ("Chem 13:10 · free from 19:40 · bed 22:30"); a Tomorrow card from wind-down (wake, leave-by,
+    first class, what's due, planned work); a mood tap says what it changed. The task editor suggests an estimate
+    from your last 3+ tasks of that kind (never applied by itself); the track-record line states times, not drops.
+  - A sourced deadline is never moved for you: Doesn't Fit offers Ask for an Extension (a Box draft to the teacher),
+    and Got the Extension moves the due date while keeping the original as "Extended From".
+  - Data: a save from a newer build shows "Update the app" and is never touched; one unreadable element drops only
+    itself, not its whole list; Lock Screen, notification and background actions save before they finish; a Box send
+    can't get the app killed in the background; nothing replans or touches alarms before onboarding / first unlock.
+  - GPS runs only when moving is plausible (leaving, commuting, travel, near dismissal), capped at 45 min a window;
+    plans follow the device's time zone (series keep their clock time; everything replans on a zone change);
+    DST-day windows keep their clock times.
+  - AI: Hack Club caches the conversation, has thinking headroom, retries a truncated reply with a higher limit, and
+    refines on Sonnet; old screenshots aren't re-sent once the cache can't be reused; offline Box evals run in CI.
+  - Server and Whiteboard: Caddy logs drop keys and auth headers; a push keeps its valid elements and names the
+    refused ones (per-element cap 512 KiB); the page splits pushes, backs off, pauses while hidden, revokes its
+    session on Disconnect; sessions lapse after 90 idle days; images are cached by hash. On phones the board opens
+    on a locked text tool with a + button for a quick note.
 
 **For agents**
 - AGENTS.md is the only always-read file; DESIGN.md became `docs/` (current behaviour only; history here).

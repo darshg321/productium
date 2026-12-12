@@ -32,8 +32,24 @@ extension AppModel {
             Task { @MainActor in self?.noteVisit(visit) }
         }
         LocationService.shared.onPoint = { [weak self] point in
-            Task { @MainActor in if self?.state.trace.add(point) == true { self?.save() } }
+            Task { @MainActor in if self?.state.trace.add(point) == true { self?.save(); self?.applyLocationNeed() } }
         }
+        LocationService.shared.onNeedLapsed = { [weak self] in
+            Task { @MainActor in self?.applyLocationNeed() }
+        }
+        // Travel and DST: plans follow the phone's zone; a zone, day or clock change replans and reschedules.
+        for name in [UIApplication.significantTimeChangeNotification, NSNotification.Name.NSSystemTimeZoneDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let by = note.name.rawValue
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.log(.lifecycle, "time_changed", ["by": by])
+                    self.followTimeZone()
+                    if self.state.onboarded { self.commit(.replan) }
+                }
+            }
+        }
+        followTimeZone()
         if state.integrations.location {
             LocationService.shared.monitor(state.places)
             LocationService.shared.visitsWanted = true
@@ -53,7 +69,7 @@ extension AppModel {
     /// Health's sleep observer, once Health is on (at launch, or when it's turned on later).
     func observeSleepIfOn() {
         guard state.integrations.health else { return }
-        HealthService.shared.observeSleep { [weak self] in Task { @MainActor in await self?.refresh(full: false) } }
+        HealthService.shared.observeSleep { [weak self] in await self?.refresh(full: false); self?.saveNow() }
     }
 
     /// A launch before first unlock couldn't read state.json (saves were refused); adopt it once it can be read.
@@ -83,6 +99,7 @@ extension AppModel {
             deepLink = link
             LocalStore.defaults.removeObject(forKey: LocalStore.Key.pendingDeepLink)
         }
+        followTimeZone()
         if Date().timeIntervalSince(lastRefresh) > 5 * 60 {
             Task { await refresh() }
         } else if refreshing == nil {
@@ -94,6 +111,7 @@ extension AppModel {
     /// One refresh at a time, at most every 15 s (`force`: pull-to-refresh, the test runner): foregrounding, unlocking
     /// and Health's observer used to run it 3–4 times in the same second.
     func refresh(full: Bool = true, force: Bool = false) async {
+        guard canAct else { return }
         if let running = refreshing { await running.value; return }
         guard force || Date().timeIntervalSince(lastRefresh) > 15 else { return }
         lastRefresh = Date()
@@ -173,6 +191,7 @@ extension AppModel {
         }
         state.prune(now: Date())
         recordMissedBlocks()
+        followTimeZone()
         commit(.replan)
         await logDailyMetrics()
     }

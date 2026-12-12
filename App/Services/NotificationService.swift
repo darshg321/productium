@@ -177,7 +177,10 @@ enum NotificationService {
 
     private static func add(_ center: UNUserNotificationCenter, _ id: String, _ content: UNMutableNotificationContent, at date: Date) {
         content.sound = .default
-        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let cal = Calendar.current
+        var comps = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        // The zone the plan was made in: after a zone change it still fires at the same moment (then it's replanned).
+        comps.timeZone = cal.timeZone
         center.add(UNNotificationRequest(identifier: id, content: content,
                                          trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
     }

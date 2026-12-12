@@ -25,6 +25,8 @@ enum Persistence {
     /// Set while a stored file exists but couldn't be read (locked before first unlock, or damaged and not set aside):
     /// saving then would overwrite it with an empty state, so `save` refuses until `reloadIfBlocked` succeeds.
     nonisolated(unsafe) static var blocked = false
+    /// The schema of a state.json from a newer build: left in place, never saved over, and `RootView` asks for an update.
+    nonisolated(unsafe) static var newerSchema: Int?
 
     static func load() -> AppState {
         let files = FileManager.default
@@ -35,6 +37,7 @@ enum Persistence {
             loadError = "Couldn't read state.json: \(error)"
             return AppState()
         }
+        if let newer = Migrations.newer(data) { return refuse(newer) }
         if Migrations.storedSchema(data) < Migrations.oldest {
             var copy = LocalStore.containerURL.appendingPathComponent("state-pre-1.6.json")
             if files.fileExists(atPath: copy.path) {
@@ -84,6 +87,8 @@ enum Persistence {
                 s.telemetry.events.removeAll { $0.at < cutoff }
             }
             return s
+        } catch let newer as NewerSchema {
+            return refuse(newer)
         } catch {
             loadError = "\(error) (\(data.count) bytes)"
             do { try files.moveItem(at: url, to: aside("state-unreadable")) } catch { blocked = true }
@@ -93,9 +98,16 @@ enum Persistence {
 
     /// After a locked launch: the stored state once it can be read (nil while it still can't, or if nothing was blocked).
     static func reloadIfBlocked() -> AppState? {
-        guard blocked else { return nil }
+        guard blocked, newerSchema == nil else { return nil }
         let s = load()
         return blocked ? nil : s
+    }
+
+    private static func refuse(_ newer: NewerSchema) -> AppState {
+        newerSchema = newer.schema
+        blocked = true
+        loadError = "state.json is schema \(newer.schema); this build reads up to \(AppState.schema)"
+        return AppState()
     }
 
     private static func aside(_ name: String) -> URL {

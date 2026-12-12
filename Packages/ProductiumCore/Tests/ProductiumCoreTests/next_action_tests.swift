@@ -47,3 +47,35 @@ final class NextActionChoiceTests: XCTestCase {
         XCTAssertTrue(next.contains { $0.itemId == a.id && $0.kind == .resume })
     }
 }
+
+final class NextActionHowTests: XCTestCase {
+    func testTheSessionsInstructionComesWithIt() {
+        let test = WorkItem(title: "Chem test", kind: .test, due: Fx.mon(9, plusDays: 2), estimateMinutes: 90)
+        let now = Fx.mon(15, 30)
+        let plan = Planner.plan(Fx.input(now: now, items: [test]))
+        let first = try? XCTUnwrap(NextActions.make(plan: plan, items: [test], entries: [], running: nil, now: now, calendar: Fx.cal).first)
+        let block = plan.blocks.first { $0.id == first?.blockId }
+        XCTAssertNotNil(first?.how, "\(plan.study(for: test.id).map(\.start))")
+        XCTAssertEqual(first?.how, block?.hint, "the planner's study instruction for that session")
+    }
+
+    func testWithoutAnInstructionTheFirstStep() {
+        var essay = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(23, plusDays: 3))
+        XCTAssertNil(NextActions.how(essay, hint: nil, items: [essay]))
+        let outline = WorkItem.step(of: essay, title: "Essay: Outline", minutes: 30, after: nil, createdAt: Fx.mon(8))
+        let draft = WorkItem.step(of: essay, title: "Essay: Draft", minutes: 90, after: outline.id, createdAt: Fx.mon(9))
+        XCTAssertEqual(NextActions.how(essay, hint: nil, items: [essay, draft, outline]), "First step: Outline")
+        essay.firstStep = "Reread the prompt"
+        XCTAssertEqual(NextActions.how(essay, hint: NextActions.pinnedHint, items: [essay]), "First step: Reread the prompt",
+                       "a session you placed yourself has no instruction")
+        XCTAssertEqual(NextActions.how(essay, hint: "Write first, edit later.", items: [essay]), "Write first, edit later.")
+    }
+
+    func testThePinnedHintIsThePlannersWording() {
+        let reading = WorkItem(title: "Reading", kind: .reading, due: Fx.mon(23, plusDays: 3), estimateMinutes: 120)
+        let pinned = Entry(title: "Reading", start: Fx.mon(16), end: Fx.mon(17), category: CategoryTree.studying, taskId: reading.id,
+                           source: .you, createdAt: Fx.mon(8))
+        let plan = Planner.plan(Fx.input(now: Fx.mon(10), items: [reading], entries: Fx.timetable + [pinned]))
+        XCTAssertTrue(plan.blocks.contains { $0.itemId == reading.id && $0.hint == NextActions.pinnedHint }, "\(plan.blocks.compactMap(\.hint))")
+    }
+}

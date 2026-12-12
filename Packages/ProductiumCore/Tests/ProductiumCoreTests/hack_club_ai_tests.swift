@@ -54,4 +54,55 @@ final class HackClubAITests: XCTestCase {
         XCTAssertEqual(l.dollars(on: Fx.mon(12), calendar: Fx.cal), 0.7, accuracy: 1e-9)
         XCTAssertEqual(l.dollarsByFeature(on: Fx.mon(12), calendar: Fx.cal).first?.feature, .box)
     }
+
+    func testConversationCachesTheContextAndTheNewestMessageAndDropsOldScreenshots() throws {
+        let shot = AIImage(mediaType: "image/png", base64: "OLDSHOTB64")
+        var c = Conversation(startedAt: Fx.mon(9))
+        let first = ConversationPolicy.userContent(for: c, text: "this", images: [shot], fullContext: "ctx")
+        c.add(ConversationTurn(at: Fx.mon(9), text: "this", images: [shot], userContent: first,
+                               assistantContent: .array([["type": "tool_use", "id": "t1", "name": "apply", "input": ["reply": "ok"]]])))
+        let (req, _) = BoxTurn.request(c, context: "ctx 2", text: "and that", images: [AIImage(mediaType: "image/png", base64: "NEWSHOTB64")],
+                                       now: Fx.mon(9, 2))
+        guard case .object(let b) = HackClubAI.body(req), case .array(let ms)? = b["messages"] else { return XCTFail() }
+        XCTAssertEqual(b["max_tokens"], .number(Double(3000 + HackClubAI.thinkingHeadroom)))
+        func parts(_ m: JSONValue) -> [[String: JSONValue]] {
+            guard case .object(let o) = m, case .array(let ps)? = o["content"] else { return [] }
+            return ps.compactMap { if case .object(let p) = $0 { return p }; return nil }
+        }
+        let cached = ms.flatMap(parts).filter { $0["cache_control"] != nil }
+        XCTAssertEqual(cached.compactMap { $0["text"]?.stringValue.map { String($0.prefix(7)) } },
+                       [String(BoxPrompt.system().prefix(7)), "Context", "Student"])
+        XCTAssertTrue(cached.allSatisfy { $0["cache_control"] == ["type": "ephemeral"] })
+        XCTAssertEqual(cached.last?["text"], "Student:\nand that", "the newest user part is the next turn's cache")
+        let body = String(decoding: try JSONEncoder().encode(HackClubAI.body(req)), as: UTF8.self)
+        XCTAssertFalse(body.contains("OLDSHOTB64"), "the earlier screenshot is not sent again")
+        XCTAssertTrue(body.contains("[image]"))
+        XCTAssertTrue(body.contains("base64,NEWSHOTB64"), "the new one is sent")
+    }
+
+    func testOneShotRequestsOnlyCacheTheSystemPrompt() {
+        let req = AIRequest(system: "s", messages: [AIMessage(role: "user", content: "u")], schema: Schemas.decomposition, maxTokens: 700)
+        let body = String(decoding: try! JSONEncoder().encode(HackClubAI.body(req)), as: UTF8.self)
+        XCTAssertEqual(body.components(separatedBy: "cache_control").count, 2)
+    }
+
+    func testReplyReadsCacheWritesAndATruncationRetriesWithMoreRoom() throws {
+        let raw = #"{"choices":[{"finish_reason":"length","message":{"content":"{\"ops\":["}}],"usage":{"prompt_tokens":5000,"completion_tokens":1500,"prompt_tokens_details":{"cached_tokens":3000,"cache_write_tokens":1500}}}"#
+        let r = try XCTUnwrap(HackClubAI.reply(Data(raw.utf8), requestedModel: "sonnet"))
+        XCTAssertEqual(r.tokens, TokenCount(input: 500, output: 1500, cacheRead: 3000, cacheWrite: 1500))
+        XCTAssertTrue(r.isTruncated)
+        var req = AIRequest(system: "s", messages: [AIMessage(role: "user", content: "u")], maxTokens: 1500, cacheTTL: 3600)
+        req = req.retry(after: r)
+        XCTAssertEqual(req.max_tokens, 3000)
+        XCTAssertNil(req.cacheTTL)
+        let fine = AIResponse(model: nil, text: "x", usage: nil, stopReason: "end_turn")
+        XCTAssertEqual(req.retry(after: fine).max_tokens, 3000, "an unreadable but finished reply retries the same size")
+    }
+
+    func testRefineIsSonnetOnHackClub() {
+        XCTAssertEqual(AIFeature.refine.route.model, AIModel.opus)
+        XCTAssertEqual(AIFeature.refine.route(hackClub: true).model, AIModel.sonnet)
+        XCTAssertEqual(AIFeature.review.route(hackClub: true).model, AIModel.opus)
+        XCTAssertEqual(AIFeature.box.route(hackClub: true), AIFeature.box.route)
+    }
 }

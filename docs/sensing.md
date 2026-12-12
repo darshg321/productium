@@ -36,8 +36,19 @@ What the phone notices.
 
 ## 7. Places, signals, inferences
 
-- `LocationService`: visits and significant changes always (Always permission, `location` background mode), a
-  `CLBackgroundActivitySession` while an entry runs, coarse points ≤1 per 5 min into `LocationTrace` (fixes failing `TracePoint.isUsable`, worse than 200 m, are dropped;
+- GPS (`LocationNeed.decide`, `location_need.swift`; App `applyLocationNeed` after every replan, on a visit, a geofence
+  exit, a saved point and when a window lapses). Continuous, first match: a running Travel entry; within 20 min of
+  leaving a place (a visit's departure or a geofence exit) and not at one yet; then, unless asleep (planned Sleep or
+  wind-down, before the planned wake, 23:00–6:00), a Travel entry or planned trip from 15 min before it to its end
+  and a leave-by ±15 min (both not once at school), school's end −10 / +30 min (not at home), and a running entry at no
+  known place (to find where it is). Everything else pauses to significant changes: asleep, at school before
+  dismissal, at home with no trip or leave-by near, a running entry at a known place, nothing planned. A window runs
+  continuous updates at most `LocationNeed.capMinutes` (`LocationSession`, from its first start) and never past its
+  end; iOS pausing updates (you stopped) ends them too. Visits and geofences wake it up again.
+
+- `LocationService`: visits, significant changes and the Home / School geofences always (Always permission, `location`
+  background mode); continuous GPS (50 m apart, with a `CLBackgroundActivitySession`) only while `LocationNeed` says
+  moving is plausible (below); coarse points ≤1 per 5 min into `LocationTrace` (fixes failing `TracePoint.isUsable`, worse than 200 m, are dropped;
   kept 180 days), reverse geocoding
   to name new places (a landmark iOS knows there, else the street address; never the nearest business). `PlaceBook.cluster`
   (150 m, centre = mean of its visits); names: yours > what you logged there (≥3, ≥60%) > the address. Settings → Places

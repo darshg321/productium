@@ -66,7 +66,7 @@ public enum SleepNights {
     /// the most asleep minutes wins; otherwise the source with the most time in bed. Naps come back separately.
     public static func build(_ samples: [SleepSample], day: Date, calendar cal: Calendar) -> BuiltNight? {
         let d = cal.startOfDay(for: day)
-        guard let from = cal.date(byAdding: .hour, value: -6, to: d), let to = cal.date(byAdding: .hour, value: 15, to: d) else { return nil }
+        let from = Days.clock(d, hours: -6, cal), to = Days.clock(d, hours: 15, cal)
         let inWindow = samples.filter { $0.end > from && $0.start < to && $0.end > $0.start }
             .map { s -> SleepSample in var c = s; c.start = max(s.start, from); c.end = min(s.end, to); return c }
         func minutes(_ xs: [SleepSample]) -> Double { merge(xs.map { ($0.start, $0.end) }).reduce(0) { $0 + $1.1.timeIntervalSince($1.0) } / 60 }

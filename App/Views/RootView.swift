@@ -11,6 +11,10 @@ struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        if Persistence.newerSchema != nil { NewerSaveView() } else { planner }
+    }
+
+    private var planner: some View {
         Group {
             if model.state.onboarded && !model.needsSetup {
                 TabView(selection: $tab) {
@@ -99,6 +103,17 @@ struct RootView: View {
         }
         else { tab = 0 }
         model.deepLink = nil
+    }
+}
+
+/// state.json is from a newer Productium: nothing opens or saves until the app is updated.
+private struct NewerSaveView: View {
+    var body: some View {
+        ContentUnavailableView {
+            Label("Update Productium", systemImage: "arrow.down.app")
+        } description: {
+            Text("This save is from a newer Productium. Update the app to open it.")
+        }
     }
 }
 

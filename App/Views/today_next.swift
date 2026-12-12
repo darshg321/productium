@@ -1,8 +1,9 @@
 import SwiftUI
 import ProductiumCore
 
-/// One recommended next action with its reason, two alternates on request, the group's pick for you, and
-/// the day's last material plan change in one line. Windows are suggestions: any order gets the same credit.
+/// One recommended next action with its reason and how to do it, two alternates on request, the rest of today's
+/// fixed points in one line, the group's pick for you, and the day's last material plan change in one line.
+/// Windows are suggestions: any order gets the same credit.
 struct NextCard: View {
     @Environment(AppModel.self) private var model
     let now: Date
@@ -32,6 +33,11 @@ struct NextCard: View {
                 } else {
                     Text(model.running == nil ? "Nothing else planned today. The rest of the day is yours." : "Nothing else planned today.")
                         .font(.subheadline).foregroundStyle(.secondary)
+                }
+                if let anchors = model.dayAnchors(now: now) {
+                    Label(anchors, systemImage: "clock")
+                        .font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                        .accessibilityLabel("Later today: \(anchors)")
                 }
                 ForEach(Array(model.groupPicks), id: \.key) { group, pick in
                     if !pick.done {
@@ -64,6 +70,10 @@ struct NextCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(a.title).font(primary ? .headline : .body).lineLimit(2)
                     Text(a.line).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if primary, let how = a.how {
+                        Text(how).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true).padding(.top, 2)
+                    }
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { showing = item }

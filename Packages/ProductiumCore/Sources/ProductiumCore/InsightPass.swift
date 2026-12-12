@@ -79,9 +79,9 @@ public struct InsightInput {
     }
 }
 
-/// v1.1 D.2: one Sonnet call that writes the Weekly Note (the only visible output) and quietly applies small
-/// changes to how Productium behaves (`ChangeLog.apply`). Replaces the approval-gated Opus reflection and the
-/// separate weekly review.
+/// v1.1 D.2: one call (`AIFeature.review.route`: Opus, medium effort) that writes the Weekly Note (the only visible
+/// output) and quietly applies small changes to how Productium behaves (`ChangeLog.apply`). Replaces the
+/// approval-gated reflection and the separate weekly review.
 public enum InsightPass {
     public static func deferrals(items: [WorkItem], since: Date) -> [Deferral] {
         items.filter { $0.isOpen }.compactMap { item in

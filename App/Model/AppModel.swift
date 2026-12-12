@@ -84,7 +84,8 @@ final class AppModel {
     }
     var deepLink: String?
     var questionReplyID: String?
-    let cal = Calendar.current
+    /// The phone's calendar now: plans follow the current time zone (`followTimeZone`).
+    nonisolated var cal: Calendar { Calendar.current }
     @ObservationIgnored var saveTask: Task<Void, Never>?
     @ObservationIgnored var lastRefresh: Date = .distantPast
     @ObservationIgnored var refreshing: Task<Void, Never>?
@@ -102,6 +103,7 @@ final class AppModel {
     /// What `applyPlanEffects` last handed to iOS (0: cleared because notifications are off).
     @ObservationIgnored var lastScheduled: Int?
     @ObservationIgnored var lastEffects: Int?
+    @ObservationIgnored var lastLocationNeed: LocationNeed?
     var whiteboardPending: [WhiteboardRequest] = []
     var whiteboardBoard: String?
     var whiteboardSyncing = false

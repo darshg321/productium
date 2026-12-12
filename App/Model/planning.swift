@@ -21,6 +21,7 @@ extension AppModel {
     var itemsById: [UUID: WorkItem] { Dictionary(uniqueKeysWithValues: state.items.map { ($0.id, $0) }) }
 
     func replan() {
+        guard canAct else { save(); return }
         let now = Date()
         let started = SuspendingClock.now
         let locked = lockedBlocks(now: now)
@@ -54,6 +55,7 @@ extension AppModel {
         let entries = state.entries.filter { $0.source != .plan }
         var hash = Hasher()
         hash.combine(Int(now.timeIntervalSince1970 / 900))
+        hash.combine(cal.timeZone.identifier)
         hash.combine(entries)
         hash.combine(state.items)
         hash.combine(state.rules)
@@ -124,10 +126,37 @@ extension AppModel {
 
     /// Every replan ends here, whether or not the plan changed.
     private func afterReplan() {
-        LocationService.shared.tracking(running != nil)
+        applyLocationNeed()
         syncNowActivity()
         applyPlanEffects()
         save()
+    }
+
+    /// GPS only while moving is plausible (`LocationNeed`); visits, significant changes and geofences stay on.
+    func applyLocationNeed() {
+        let need = state.integrations.location ? LocationNeed.decide(state, now: Date(), calendar: cal) : .locationOff
+        if need.mode != lastLocationNeed?.mode || need.reason != lastLocationNeed?.reason {
+            log(.sensor, "location_need", ["mode": need.mode.rawValue, "why": need.reason])
+        }
+        lastLocationNeed = need
+        LocationService.shared.apply(need)
+    }
+
+    /// Plans follow the phone's current time zone. After it changes, series keep their clock time (`Days.rezone`)
+    /// and everything is planned and scheduled again; the caller replans.
+    func followTimeZone() {
+        NSTimeZone.resetSystemTimeZone()
+        let zone = cal.timeZone
+        let saved = LocalStore.defaults.string(forKey: LocalStore.Key.planTimeZone)
+        guard saved != zone.identifier else { return }
+        LocalStore.defaults.set(zone.identifier, forKey: LocalStore.Key.planTimeZone)
+        guard let saved, let old = TimeZone(identifier: saved) else { return }
+        let moved = Days.rezone(&state.entries, from: old, to: zone)
+        lastPlanInput = nil
+        lastEffects = nil
+        lastScheduled = nil
+        memoInputs = nil
+        log(.lifecycle, "time_zone", ["from": saved, "to": zone.identifier, "series": "\(moved)"])
     }
 
     func plannerInput(now: Date, locked: [PlannedBlock] = []) -> PlannerInput {
@@ -171,4 +200,9 @@ extension AppModel {
                                             "adherence": "\(Int(learned.adherence * 100))%",
                                             "goodHours": learned.goodHours().map(String.init).joined(separator: ",")])
     }
+}
+
+extension LocalStore.Key {
+    /// The time zone the plan was last made in (`followTimeZone`).
+    static let planTimeZone = "time.planZone"
 }

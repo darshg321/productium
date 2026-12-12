@@ -28,9 +28,9 @@ struct ClaudeSettings: View {
 
             Section {
                 LabeledContent("Inbox and Whiteboard", value: AIFeature.box.route.title)
-                LabeledContent("In the background", value: AIFeature.refine.route.title)
+                LabeledContent("In the background", value: AIFeature.refine.route(hackClub: model.aiProvider == .hackClub).title)
             } header: { Text("Model") } footer: {
-                Text("What you type is read by Sonnet at low effort, so it answers quickly. Opus only runs in the background, after your task is already saved: a second look at a task's steps and the weekly review. If it's unavailable, what you saved stays as it is.")
+                Text("What you type is read at low effort, so it answers quickly. The background model only runs after your task is already saved: a second look at a task's steps and the weekly review. If it's unavailable, what you saved stays as it is.")
             }
 
             UsageSections()

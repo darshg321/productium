@@ -173,4 +173,12 @@ final class BoxSideOpsTests: XCTestCase {
         let plan = Planner.plan(Fx.input(now: now, items: [], prefs: s.prefs))
         XCTAssertFalse(plan.blocks.contains { $0.kind == .sleep || $0.kind == .windDown })
     }
+
+    func testProseWithoutAToolCallOnlyStandsAsAQuestion() {
+        let claim = AIResponse(model: nil, text: "Done! I added your bio quiz for Friday.", usage: nil)
+        XCTAssertNil(BoxResult.read(claim, timeZone: cal.timeZone), "nothing was applied, so it's retried, not shown")
+        let ask = AIResponse(model: nil, text: "Which day is the bio quiz?", usage: nil)
+        XCTAssertEqual(BoxResult.read(ask, timeZone: cal.timeZone)?.reply, "Which day is the bio quiz?")
+        XCTAssertEqual(BoxResult.read(.object(["ops": [], "reply": "Nothing to change."]), timeZone: cal.timeZone)?.ops, [])
+    }
 }

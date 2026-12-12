@@ -24,6 +24,23 @@ extension AppModel {
         commit(.replan)
     }
 
+    // MARK: Today's fixed points and the Tomorrow card
+
+    /// "Chem 13:10 · free from 19:40 · bed 22:30".
+    func dayAnchors(now: Date) -> String? { DayAnchors.line(plan: state.plan, now: now, calendar: cal) }
+
+    /// From tonight's wind-down on.
+    func tomorrowBrief(now: Date) -> TomorrowBrief? {
+        TomorrowBrief.make(plan: state.plan, items: state.items, windDownMinutes: state.prefs.windDownMinutes, now: now, calendar: cal)
+    }
+
+    /// How to do a planned task session: the planner's instruction for it, else the task's first step.
+    func sessionHow(_ day: DayEntry) -> String? {
+        guard day.isPlannedSession, let id = day.taskId, let item = state.items.first(where: { $0.id == id }) else { return nil }
+        let hint = state.plan.blocks.first { $0.id == day.entry.id }?.hint ?? (day.source == .plan ? day.entry.note : nil)
+        return NextActions.how(item, hint: hint, items: state.items)
+    }
+
     // MARK: D: the rings
 
     var ringLimit: Int { DayRings.limit(goals: state.goals, taper: state.taper, tree: state.categories) }

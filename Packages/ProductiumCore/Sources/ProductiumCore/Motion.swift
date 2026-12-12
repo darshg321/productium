@@ -70,8 +70,7 @@ public enum MotionTimeline {
     }
 
     public static func overnightStill(_ spans: [MotionSpan], morningOf day: Date, calendar cal: Calendar) -> MotionSpan? {
-        let dayStart = cal.startOfDay(for: day)
-        let from = dayStart.addingTimeInterval(-6 * 3600), to = dayStart.addingTimeInterval(12 * 3600)
+        let from = Days.clock(day, hours: -6, cal), to = Days.clock(day, hours: 12, cal)
         return spans.filter { $0.kind == .stationary && $0.end > from && $0.start < to && $0.minutes >= 180 }
             .max { $0.minutes < $1.minutes }
     }

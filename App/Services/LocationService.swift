@@ -12,8 +12,12 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored var onVisit: ((PlaceVisit) -> Void)?
     /// E1: a coarse point while moving (significant changes, fixes), for the location history.
     @ObservationIgnored var onPoint: ((TracePoint) -> Void)?
-    /// E1: kept while an entry runs, so updates keep coming and the entry's place is right (iOS 17+).
+    /// E1: kept while continuous updates run (`LocationNeed`), so they keep coming in the background (iOS 17+).
     @ObservationIgnored private var session: AnyObject?
+    @ObservationIgnored private var need: LocationNeed?
+    @ObservationIgnored private var budget = LocationSession()
+    /// Continuous updates stopped on their own (the window ended or used its cap): decide again.
+    @ObservationIgnored var onNeedLapsed: (() -> Void)?
     @ObservationIgnored private var pendingFix: CheckedContinuation<CLLocation?, Never>?
     private(set) var status: CLAuthorizationStatus = .notDetermined
 
@@ -100,18 +104,28 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    /// E1: while something is being tracked live, keep a background activity session so its place is known.
-    func tracking(_ on: Bool) {
+    /// Continuous updates only while `LocationNeed` says moving is plausible, at most `LocationNeed.capMinutes` a window.
+    func apply(_ need: LocationNeed) {
+        self.need = need
+        continuous(budget.allows(need, now: Date()))
+    }
+
+    private func continuous(_ on: Bool) {
         guard #available(iOS 17.0, *), manager.authorizationStatus == .authorizedAlways else { return }
         if on, session == nil {
             session = CLBackgroundActivitySession()
+            manager.distanceFilter = 50
             manager.startUpdatingLocation()
         } else if !on, let s = session as? CLBackgroundActivitySession {
             s.invalidate()
             session = nil
             manager.stopUpdatingLocation()
+            manager.distanceFilter = kCLDistanceFilterNone
         }
     }
+
+    /// iOS saw you stop moving: continuous updates end here (visits and geofences wake them again).
+    func locationManagerDidPauseLocationUpdates(_ m: CLLocationManager) { continuous(false) }
 
     /// E2: a place's street address ("12 Oak St, Toronto") and a name for it: a landmark iOS knows there (a school, a
     /// park), else the street address. Not the nearest business, which is often a neighbour's.
@@ -144,6 +158,10 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         for l in locations {
             let p = TracePoint(at: l.timestamp, latitude: l.coordinate.latitude, longitude: l.coordinate.longitude, accuracy: l.horizontalAccuracy)
             if p.isUsable { onPoint?(p) }
+        }
+        if session != nil, let need, !budget.allows(need, now: Date()) {
+            continuous(false)
+            onNeedLapsed?()
         }
     }
 

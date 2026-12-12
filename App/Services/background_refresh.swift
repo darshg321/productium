@@ -32,12 +32,16 @@ enum BackgroundRefresh {
             let work = Task {
                 await MainActor.run { AppModel.shared.log(.lifecycle, "background_refresh") }
                 await handler()
+                await MainActor.run { _ = AppModel.shared.saveNow() }
                 done.finish(success: true)
             }
-            // The refresh inside doesn't stop when this is cancelled, so iOS is told at once.
+            // The refresh inside doesn't stop when this is cancelled: what it has so far is written, then iOS is told.
             task.expirationHandler = {
                 work.cancel()
-                done.finish(success: false)
+                Task { @MainActor in
+                    AppModel.shared.saveNow()
+                    done.finish(success: false)
+                }
             }
         }
     }

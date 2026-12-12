@@ -12,7 +12,7 @@ on localhost. Hosts and ports: deploy/install.sh and `defaults.py`.
   GET     /v1/backup                         the newest one
   GET     /v1/backup/list                    [{at, bytes}], newest first (also for reading a backup by hand)
   GET     /v1/backup/proposal?after=         a backup staged for the phone to offer (204: none newer)
-  /v1/wb/pair, /session(s), /scene, /view/:client, /files/:id, /ops[/:id]   Whiteboard (`whiteboard.py`)
+  /v1/wb/pair, /session(s)[/:id], /scene, /view/:client, /files/:id, /ops[/:id]   Whiteboard (`whiteboard.py`)
   GET     /, /whiteboard, /whiteboard/assets/*                             the Whiteboard page (built from web/)
   GET     /health                            liveness (only reachable on the Pi)
 
@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from . import defaults
 from .backups import BackupStore
 from .board import DAY, Board, clean, clean_activity, ID
-from .whiteboard import FILE_ID, MIME, OP_ID, Whiteboard, clean_element, clean_op
+from .whiteboard import FILE_ID, MIME, OP_ID, Whiteboard, clean_op, element_problem
 
 WEB = Path(__file__).resolve().parent / "web"
 
@@ -276,23 +276,34 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     async def wb_revoke(sid: str, owner: str = Depends(wb_user)):
         return json_response({"ok": await run(wb.revoke, owner, sid)})
 
+    limits = {"element": Whiteboard.MAX_ELEMENT_BYTES, "push": Whiteboard.MAX_PUSH_BYTES,
+              "elements": Whiteboard.MAX_ELEMENTS_PER_PUSH}
+
     @app.get("/v1/wb/scene")
     async def wb_pull(since: int = 0, owner: str = Depends(wb_user)):
-        return json_response(await run(wb.pull, owner, max(0, since)))
+        return json_response({**await run(wb.pull, owner, max(0, since)), "limits": limits})
 
     @app.post("/v1/wb/scene")
     async def wb_push(request: Request, owner: str = Depends(wb_user)):
+        """Merges the valid elements; the rest come back in `refused` ({id, reason}) so one can't hold up the others."""
         body = await read_json(request, Whiteboard.MAX_PUSH_BYTES)
         op = body.get("op") if isinstance(body, dict) else None
         raw = body.get("elements") if isinstance(body, dict) else None
-        if not isinstance(op, str) or not OP_ID.match(op) or not isinstance(raw, list) or len(raw) > Whiteboard.MAX_ELEMENTS_PER_PUSH:
+        if not isinstance(op, str) or not OP_ID.match(op) or not isinstance(raw, list):
             return json_response({"error": "bad push"}, 400)
-        elements = [clean_element(e) for e in raw]
-        if any(e is None for e in elements):
-            return json_response({"error": "bad element"}, 400)
+        if len(raw) > Whiteboard.MAX_ELEMENTS_PER_PUSH:
+            return json_response({"error": "too many elements", "limits": limits}, 400)
+        elements, refused = [], []
+        for e in raw:
+            problem = element_problem(e)
+            if problem:
+                eid = e.get("id") if isinstance(e, dict) and isinstance(e.get("id"), str) else None
+                refused.append({"id": eid[:64] if eid else None, "reason": problem})
+            else:
+                elements.append(e)
         seen = body.get("seen") if isinstance(body.get("seen"), dict) else {}
         seen = {k: v for k, v in seen.items() if isinstance(k, str) and isinstance(v, int)}
-        return json_response(await run(wb.push, owner, op, elements, seen))
+        return json_response({**await run(wb.push, owner, op, elements, seen), "refused": refused})
 
     @app.api_route("/v1/wb/view/{client}", methods=["GET", "PUT"])
     async def wb_view(client: str, request: Request, owner: str = Depends(wb_user)):
@@ -311,13 +322,24 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         if not FILE_ID.match(fid):
             return json_response({"error": "bad file id"}, 400)
         if request.method == "GET":
+            info = await run(wb.file_info, owner, fid)
+            if not info:
+                return json_response({"error": "not found"}, 404)
+            # An id always holds the same bytes (a different upload is refused), so browsers may keep it for good.
+            headers = {"etag": f'"{info[1]}"', "cache-control": "private, max-age=31536000, immutable",
+                       "vary": "Authorization, X-Api-Key", "x-content-type-options": "nosniff"}
+            if info[0] == "image/svg+xml":
+                headers["content-security-policy"] = "sandbox"
+            asked = {t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")}
+            if headers["etag"] in asked or "*" in asked:
+                return Response(status_code=304, headers=headers)
             try:
                 got = await run(wb.get_file, owner, fid)
             except OSError:
                 return json_response({"error": "damaged"}, 500)
             if not got:
                 return json_response({"error": "not found"}, 404)
-            return Response(got[1], media_type=got[0], headers={"cache-control": "no-store"})
+            return Response(got[1], media_type=got[0], headers=headers)
         mime = request.headers.get("content-type", "").split(";")[0].strip()
         if not MIME.match(mime):
             return json_response({"error": "images only"}, 415)

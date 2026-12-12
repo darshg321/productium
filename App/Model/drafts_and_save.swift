@@ -63,6 +63,10 @@ extension AppModel {
         return Persistence.save(state, replacingTelemetry: replacingTelemetry)
     }
 
+    /// Off before onboarding and while the stored state can't be used (locked, or from a newer build): refresh, replan
+    /// and plan effects then never clear notifications or cancel alarms from an empty state.
+    var canAct: Bool { state.onboarded && !Persistence.blocked }
+
     enum Commit { case save, replan }
 
     /// A `commit` log line, as `log(_:_:level:_:)` takes it.

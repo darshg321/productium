@@ -265,3 +265,24 @@ final class SleepSignalTests: XCTestCase {
         XCTAssertEqual((plain?.minutes ?? 0) - (n?.minutes ?? 0), 20 + 0)
     }
 }
+
+final class DSTSleepTests: XCTestCase {
+    let cal = Fx.cal
+
+    func night(_ morning: Date, phone: [Date] = [], pickup: Date? = nil, motion: [MotionSpan] = []) -> SleepNight? {
+        SleepEstimator.nightBase(morningOf: morning, health: nil, markers: [], motion: motion, phoneUse: phone, plannedWake: nil,
+                                 sleepNeedMinutes: 540, calendar: cal, firstPickup: pickup, charging: nil)
+    }
+
+    /// A night's window is 18:00 the evening before to 14:00 on the clock, a wake from 3:00, a first pickup before 12:00.
+    func testNightWindowsStayOnTheClock() {
+        XCTAssertEqual(night(Fx.at(2026, 11, 1), pickup: Fx.at(2026, 11, 1, 11, 30))?.wake, Fx.at(2026, 11, 1, 11, 30))
+        XCTAssertNil(night(Fx.at(2026, 3, 8), pickup: Fx.at(2026, 3, 8, 12, 30)))
+        XCTAssertEqual(night(Fx.at(2026, 3, 8), phone: [Fx.at(2026, 3, 7, 22), Fx.at(2026, 3, 8, 3, 30)])?.wake, Fx.at(2026, 3, 8, 3, 30))
+        let still = MotionSpan(start: Fx.at(2026, 11, 1, 11, 30), end: Fx.at(2026, 11, 1, 14, 40), kind: .stationary, confidence: 2)
+        XCTAssertEqual(MotionTimeline.overnightStill([still], morningOf: Fx.at(2026, 11, 1), calendar: cal), still)
+        XCTAssertEqual(Days.clock(Fx.at(2026, 3, 8, 12), hours: -6, cal), Fx.at(2026, 3, 7, 18))
+        XCTAssertEqual(Days.clock(Fx.at(2026, 3, 8, 12), hours: 14, cal), Fx.at(2026, 3, 8, 14))
+        XCTAssertEqual(Days.clock(Fx.at(2026, 10, 31, 12), hours: 27, cal), Fx.at(2026, 11, 1, 3))
+    }
+}

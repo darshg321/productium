@@ -67,7 +67,8 @@ public enum SleepEstimator {
         let dayStart = cal.startOfDay(for: day)
         if let n = fromHealth(health, dayStart) { return n }
         let c = NightClues(dayStart: dayStart, markers: markers, still: MotionTimeline.overnightStill(motion, morningOf: dayStart, calendar: cal),
-                           phoneUse: phoneUse, firstPickup: firstPickup, charging: charging, awake: awake, sleepNeedMinutes: sleepNeedMinutes)
+                           phoneUse: phoneUse, firstPickup: firstPickup, charging: charging, awake: awake, sleepNeedMinutes: sleepNeedMinutes,
+                           calendar: cal)
         if let n = c.fromCheckIns() ?? c.fromWakeCheckIn() ?? c.fromPhoneGap() ?? c.fromStillness() ?? c.fromFirstPickup() { return n }
         guard let w = plannedWake else { return nil }
         return SleepNight(day: dayStart, bedtime: w.addingTimeInterval(-Double(sleepNeedMinutes) * 60), wake: w, source: .plan)
@@ -81,7 +82,8 @@ public enum SleepEstimator {
     /// What a night without Health is estimated from, one source per method, tried in order.
     struct NightClues {
         let dayStart: Date
-        let from: Date, to: Date
+        /// 18:00 the evening before to 14:00 on the clock; a wake from 3:00, a first pickup 3:00–12:00.
+        let from: Date, to: Date, earliestWake: Date, latestPickup: Date
         let wakes: [CheckIn], beds: [CheckIn]
         let still: MotionSpan?
         let phoneUse: [Date]
@@ -91,11 +93,13 @@ public enum SleepEstimator {
         let sleepNeedMinutes: Int
 
         init(dayStart: Date, markers: [CheckIn], still: MotionSpan?, phoneUse: [Date], firstPickup: Date?, charging: Date?,
-             awake: [Date], sleepNeedMinutes: Int) {
+             awake: [Date], sleepNeedMinutes: Int, calendar cal: Calendar) {
             self.dayStart = dayStart
-            let from = dayStart.addingTimeInterval(-6 * 3600), to = dayStart.addingTimeInterval(14 * 3600)
+            let from = Days.clock(dayStart, hours: -6, cal), to = Days.clock(dayStart, hours: 14, cal)
             self.from = from
             self.to = to
+            earliestWake = Days.clock(dayStart, hours: 3, cal)
+            latestPickup = Days.clock(dayStart, hours: 12, cal)
             let window = markers.filter { $0.at >= from && $0.at < to }.sorted { $0.at < $1.at }
             wakes = window.filter(SleepEstimator.isWake)
             beds = window.filter(SleepEstimator.isBedtime)
@@ -126,7 +130,6 @@ public enum SleepEstimator {
             let uses = Array(Set(phoneUse + (firstPickup.map { [$0] } ?? []))).sorted()
             var gap: (Date, Date)?
             var longest: TimeInterval = 0
-            let earliestWake = dayStart.addingTimeInterval(3 * 3600)
             for (bed, wake) in zip(uses, uses.dropFirst()) {
                 let duration = wake.timeIntervalSince(bed)
                 guard bed >= from, wake > earliestWake, wake < to, duration >= 10_800, duration <= 50_400,
@@ -161,7 +164,7 @@ public enum SleepEstimator {
 
         /// A morning first pickup: the night started at the charger, else a full night before it.
         func fromFirstPickup() -> SleepNight? {
-            guard let p = firstPickup, p > dayStart.addingTimeInterval(3 * 3600), p < dayStart.addingTimeInterval(12 * 3600) else { return nil }
+            guard let p = firstPickup, p > earliestWake, p < latestPickup else { return nil }
             let bed = charging.flatMap { $0 < p.addingTimeInterval(-4 * 3600) && $0 > p.addingTimeInterval(-14 * 3600) ? $0 : nil }
                 ?? p.addingTimeInterval(-Double(sleepNeedMinutes) * 60)
             return SleepNight(day: dayStart, bedtime: bed, wake: p, source: .motion)

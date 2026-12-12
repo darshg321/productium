@@ -10,6 +10,8 @@ public struct NextAction: Hashable, Identifiable, Sendable {
     public let minutes: Int
     public let reason: String
     public let blockId: UUID?
+    /// How to do it: the session's instruction from the planner, else the task's first step.
+    public var how: String? = nil
     public var id: UUID { itemId }
 
     public var line: String { "\(minutesLabel(minutes)) · \(reason)" }
@@ -41,10 +43,11 @@ public enum NextActions {
             let minutes = max(5, min(block?.minutes ?? left, left))
             let done = resumed[item.id] ?? 0
             let kind: NextAction.Kind = done >= 5 ? .resume : .start
+            let hint = (block ?? plan.blocks.first { $0.itemId == item.id && $0.isStudy && $0.end > now })?.hint
             out.append(NextAction(kind: kind, itemId: item.id, title: item.title, minutes: minutes,
                                   reason: reason(item, block: block, minutes: minutes, doneToday: done, anchors: anchors,
                                                  now: now, calendar: cal),
-                                  blockId: block?.id))
+                                  blockId: block?.id, how: how(item, hint: hint, items: items)))
         }
         for b in today { if let id = b.itemId, let item = open[id] { add(item, block: b) } }
         let unfinished = resumed.keys.compactMap { open[$0] }.sorted { $0.due < $1.due }
@@ -53,6 +56,18 @@ public enum NextActions {
         if let current = today.first(where: { $0.start <= now }), let first = out.first, first.blockId == current.id { return Array(out.prefix(3)) }
         if let i = out.firstIndex(where: { $0.kind == .resume }), i > 0 { out.insert(out.remove(at: i), at: 0) }
         return Array(out.prefix(3))
+    }
+
+    /// What the planner notes on a session you placed yourself: it says nothing about how to do it.
+    static let pinnedHint = "You chose this time"
+
+    /// The session's instruction ("Retrieval practice: …"), else the task's first step or its first open step.
+    public static func how(_ item: WorkItem, hint: String?, items: [WorkItem]) -> String? {
+        if let hint = hint?.trimmingCharacters(in: .whitespacesAndNewlines), !hint.isEmpty, hint != pinnedHint { return hint }
+        if let step = item.firstStep?.trimmingCharacters(in: .whitespacesAndNewlines), !step.isEmpty { return "First step: \(step)" }
+        guard let open = items.filter({ $0.parentId == item.id && $0.isOpen }).min(by: WorkItem.stepOrder) else { return nil }
+        let prefix = item.title + ": "
+        return "First step: " + (open.title.hasPrefix(prefix) ? String(open.title.dropFirst(prefix.count)) : open.title)
     }
 
     static func reason(_ item: WorkItem, block: PlannedBlock?, minutes: Int, doneToday: Int, anchors: [PlannedBlock],

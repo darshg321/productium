@@ -11,10 +11,15 @@ Tomorrow or Yesterday, else the date; clock and duration text come from core (`T
   with what Claude is doing in the background (`AppModel.aiWorking`), the running entry (or a paused session) as one
   row, the Box (compose field and thread: receipts, Approve / Decline, Undo, charts), the alert card (`AlertCard`, one
   at a time: setup problems with Fix · Not Now, Refresh Needed in the 2 days before the build's signature expires,
-  then Heads Up deadline decisions, `FitDecisionView`), approvals and inference questions; then "How far along?" after
-  you stop unfinished task work (`ProgressAskCard`), Next (`NextCard`, `"upnext"`: one recommended task with its
-  reason and up to two alternates; Not Now hides one for the day), Start / Switch To (`StartList`, `"grid"`), mood
-  (`MoodButtons`), and Catch Up (`CatchUpCard`, `"gaps"`: untracked stretches and "Did these happen?"). Toolbar:
+  then Heads Up deadline decisions, `FitDecisionView`: a deadline from a source (a quote, a file, the calendar) offers
+  Ask for an Extension instead of Move Due a Day, which puts a request in the Box for Claude to draft the note and
+  moves nothing; `FitDecisions.options`), approvals and inference questions; then "How far along?" after
+  you stop unfinished task work (`ProgressAskCard`), from tonight's wind-down on the Tomorrow card (`TomorrowCard`,
+  `"tomorrow"`, `TomorrowBrief`: up / leave-by and the first class, what's due with tests first, work planned), Next
+  (`NextCard`, `"upnext"`: one recommended task with its reason, how to do the session under it (`NextAction.how`: the
+  planner's instruction, else the first step), and up to two alternates; Not Now hides one for the day; a footnote
+  with the rest of today's fixed points, `DayAnchors`: "Chem 13:10 · free from 19:40 · bed 22:30"), Start / Switch To
+  (`StartList`, `"grid"`), mood (`MoodButtons`: a tap re-plans and a toast says what changed, `MoodReplan`), and Catch Up (`CatchUpCard`, `"gaps"`: untracked stretches and "Did these happen?"). Toolbar:
   Whiteboard (full screen) and Group. Tap the running timer to change when it started (`StartTimeSheet`); long press a
   start button for "5 · 10 · 15 · 30 min ago · Pick a Time".
 - **Schedule** (`schedule_view.swift`, the grid in `day_grid.swift`): week strip + the day on an hour grid: Planned
@@ -23,8 +28,11 @@ Tomorrow or Yesterday, else the date; clock and duration text come from core (`T
   days, pinch to zoom (`schedule.zoom`), drag an upcoming task session's handles in five-minute steps. Tap a block for
   the entry sheet; long press: It Happened / Everything Until Here / Start / Edit / Didn't Happen.
 - **Tasks** (`TasksView.swift`): the Past Due card (Tomorrow · Done · Drop), a smart list with Add Task (`TaskEditor`,
-  `task_editor.swift`) and Edit; swipes Done / Start / Clear (asks why, `ClearSheet`) / Delete; a task sheet
-  (`TaskDetailView`: first step, steps, the track-record warning) with Start / Done / Clear / Delete. Toolbar:
+  `task_editor.swift`: with 3+ finished tasks of the kind, "Your last 4 essays took 1.5× your first estimate" and a
+  Use button, never applied by itself, `EstimateSuggestion`) and Edit; swipes Done / Start / Clear (asks why,
+  `ClearSheet`) / Delete; a task sheet (`TaskDetailView`: first step, steps, the track record as time against
+  estimates, Got the Extension for a sourced deadline, which moves the date and keeps the source's date as Extended
+  From) with Start / Done / Clear / Delete. Toolbar:
   Whiteboard; Review Whiteboard Selections when the board sent some. The Box adds tasks too.
 - **Review** (`ReviewView.swift`): the week's finding, what changed and one optional experiment (`WeekReviewCard`,
   `"week"`), the Weekly Note (`WeeklyNoteCard`, `"note"`: the insight pass's headline, wins, suggestions and patterns, and alarm proposals to
@@ -33,7 +41,7 @@ Tomorrow or Yesterday, else the date; clock and duration text come from core (`T
   Month and Where Your Time Went with how it's known; tap a category for its entries, `DrillSheet`), Goals (`"goals"`,
   each over its calendar week or month), Mood (`"mood"`), Partner (`"group"`). There are no rings, scores, streaks, levels or
   recap on Review.
-- **Entry sheet** (`EntrySheet.swift`): title, times, category picker (+ New), topics, note, place; Yes / No for
+- **Entry sheet** (`EntrySheet.swift`): how to do a planned task session (`AppModel.sessionHow`), title, times, category picker (+ New), topics, note, place; Yes / No for
   assumed time; delete; "also move similar".
 - **Settings** (`settings_root.swift`, one `settings_*.swift` file per screen): Claude (tokens or dollars used today;
   provider, key, AI usage) · Past Prompts | Sleep · Screen Time · Notifications (every prompt kind with its severity,

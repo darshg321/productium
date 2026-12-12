@@ -8,8 +8,22 @@
 			disable_http_challenge
 		}
 	}
+	# Keys never reach the log: x-api-key is the device key (backups are filed under it); Caddy only hides Authorization.
 	log {
 		output file /var/log/caddy/@LOG@.log
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Api-Key delete
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>uri query {
+					delete key
+					delete api_key
+					delete token
+				}
+			}
+		}
 	}
 	request_body /v1/backup {
 		max_size @MAX_BACKUP@

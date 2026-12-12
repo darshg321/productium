@@ -29,8 +29,9 @@ public struct BoxResult: Hashable, Sendable {
     /// `timeZone` is the app's: dates inside day rules ("on": ["2026-11-20"]) are local days.
     public static func read(_ res: AIResponse, timeZone: TimeZone = .current) -> BoxResult? {
         for c in res.candidates { if let r = read(c, timeZone: timeZone) { return r } }
+        // No tool call means no changes: prose only stands when it asks the student something.
         let prose = ModelText.clean(res.text)
-        guard res.candidates.isEmpty, prose.filter(\.isLetter).count >= 3, !prose.contains("{") else { return nil }
+        guard res.candidates.isEmpty, prose.contains("?"), prose.filter(\.isLetter).count >= 3, !prose.contains("{") else { return nil }
         return BoxResult(ops: [], reply: String(prose.prefix(600)))
     }
 
@@ -435,11 +436,12 @@ public enum BoxTurn {
     /// The request for one message, continuing the conversation (the server keeps the session and cache).
     public static func request(_ convo: Conversation, context: String, text: String, images: [AIImage] = [],
                                maxTokens: Int = 3000, model: String = AIModel.sonnet, effort: String? = nil,
-                               canRevise: Bool = false) -> (AIRequest, JSONValue) {
+                               canRevise: Bool = false, now: Date = Date()) -> (AIRequest, JSONValue) {
         let message = canRevise ? "(The preceding box turn can be undone.)\n" + text : text
-        let content = ConversationPolicy.userContent(for: convo, text: message, images: images, fullContext: context)
+        let content = ConversationPolicy.userContent(for: convo, text: message, images: images, fullContext: context,
+                                                     live: !convo.cacheExpired(now: now))
         let req = convo.request(system: BoxPrompt.system(), tool: ConversationPolicy.tool(schema: BoxSchema.result),
-                                userContent: content, maxTokens: maxTokens, model: model, effort: effort)
+                                userContent: content, maxTokens: maxTokens, model: model, effort: effort, now: now)
         return (req, content)
     }
 

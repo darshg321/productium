@@ -536,6 +536,30 @@ struct AlertCard: View {
     }
 }
 
+/// From tonight's wind-down on: tomorrow's morning and first class, what's due (tests first) and the work planned.
+struct TomorrowCard: View {
+    let brief: TomorrowBrief
+
+    var body: some View {
+        Card {
+            CardHeader(title: "Tomorrow", symbol: "moon.stars", color: .indigo, detail: brief.workLine)
+            if !brief.morningLine.isEmpty {
+                Text(brief.morningLine).font(.subheadline)
+            }
+            ForEach(brief.due) { d in
+                HStack(spacing: 8) {
+                    Image(systemName: d.isTest ? "graduationcap.fill" : "calendar")
+                        .foregroundStyle(d.isTest ? Theme.focus : Color.secondary)
+                    Text(d.title).font(d.isTest ? Font.subheadline.weight(.semibold) : Font.subheadline).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(d.when).font(.footnote).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
 /// How short a deadline is, and the options in order, each saying whether it makes the work fit.
 struct FitDecisionView: View {
     @Environment(AppModel.self) private var model

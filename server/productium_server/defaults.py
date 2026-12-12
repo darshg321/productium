@@ -9,6 +9,9 @@ UPSTREAM = "http://127.0.0.1:8787"  # claude-server
 MAX_BACKUP_BYTES = 40 << 20
 WB_PUSH_BYTES = 8 << 20
 WB_FILE_BYTES = 12 << 20
+WB_ELEMENT_BYTES = 512 << 10  # one element; a bigger one is refused on its own, the rest of its push still lands
+WB_ELEMENTS_PER_PUSH = 2000
+WB_SESSION_IDLE_DAYS = 90  # a Whiteboard session not seen this long stops working
 
 
 def caddy_size(n: int) -> str:

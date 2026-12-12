@@ -111,8 +111,9 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
     public var title: String
     public var kind: TaskKind
     public var subject: String?
+    /// A typed deadline goes when the date changes; a sourced one stays as provenance (`extendedFrom`).
     public var due: Date {
-        didSet { if due != oldValue { deadline = nil } }
+        didSet { if due != oldValue && !hasSourcedDeadline { deadline = nil } }
     }
     public var deadline: TaskDeadline?
     public var sourceLinks: [TaskSourceLink]?

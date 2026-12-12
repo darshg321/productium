@@ -119,6 +119,12 @@ public enum Migrations {
         return (try? ExportBundle.decoder().decode(Head.self, from: data))?.schema ?? 0
     }
 
+    /// Stored data from a newer build: refused as it is, never decoded, set aside or saved over.
+    public static func newer(_ data: Data) -> NewerSchema? {
+        let stored = storedSchema(data)
+        return stored > AppState.schema ? NewerSchema(schema: stored) : nil
+    }
+
     /// Runs the steps from `stored` up to the current schema. Returns the schemas it migrated through.
     @discardableResult
     public static func upgrade(_ s: inout AppState, from stored: Int, now: Date = Date()) -> [Int] {

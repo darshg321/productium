@@ -31,6 +31,33 @@ final class LenientDecodeTests: XCTestCase {
         XCTAssertEqual(good.s, "a")
     }
 
+    struct Things: Decodable {
+        var xs: [Int]
+        var unread: [String]
+        enum CodingKeys: String, CodingKey { case xs }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            var unread: [String] = []
+            xs = c.lossy(.xs, [9]) { unread.append($0) }
+            self.unread = unread
+        }
+    }
+
+    func testLossyArrayKeepsTheReadableElements() throws {
+        func things(_ json: String) throws -> Things { try JSONDecoder().decode(Things.self, from: Data(json.utf8)) }
+        let mixed = try things(#"{"xs":[1,"two",null,{"n":3},[4],5]}"#)
+        XCTAssertEqual(mixed.xs, [1, 5])
+        XCTAssertEqual(mixed.unread, ["xs (4 of 6 dropped)"])
+        let clean = try things(#"{"xs":[1,2]}"#)
+        XCTAssertEqual(clean.xs, [1, 2])
+        XCTAssertEqual(clean.unread, [])
+        XCTAssertEqual(try things("{}").xs, [9])
+        XCTAssertEqual(try things("{}").unread, [])
+        let notAList = try things(#"{"xs":{"a":1}}"#)
+        XCTAssertEqual(notAList.xs, [9])
+        XCTAssertEqual(notAList.unread, ["xs"])
+    }
+
     func testStoredTypesUseIt() throws {
         let r = try JSONDecoder().decode(RewardSettings.self, from: Data(#"{"level":"loud","sound":true}"#.utf8))
         XCTAssertEqual(r.level, .full)

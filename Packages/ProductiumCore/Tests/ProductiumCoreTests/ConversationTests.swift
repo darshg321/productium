@@ -98,4 +98,36 @@ final class ConversationTests: XCTestCase {
         XCTAssertEqual(back.raw, raw)
         XCTAssertEqual(back.content, "hello")
     }
+
+    func testOldScreenshotsAreDroppedOnlyAfterTheCacheExpiresAndStayDropped() throws {
+        let t0 = Date(timeIntervalSince1970: 1_000_000), ttl = ConversationPolicy.cacheTTL
+        let shot = AIImage(mediaType: "image/png", base64: "SHOT")
+        var c = Conversation(startedAt: t0)
+        func turn(_ at: Date, _ n: Int, images: [AIImage] = []) throws {
+            let (_, content) = BoxTurn.request(c, context: "ctx \(n)", text: "m\(n)", images: images, now: at)
+            c.add(ConversationTurn(at: at, text: "m\(n)", images: images, userContent: content, assistantContent: try reply(n).rawContent))
+        }
+        try turn(t0, 1, images: [shot])
+        let live = BoxTurn.request(c, context: "ctx 2", text: "m2", now: t0.addingTimeInterval(60)).0
+        XCTAssertEqual(try encoded(Array(live.messages.prefix(2))), try encoded(c.messages), "a live session gets its history unchanged")
+        XCTAssertEqual(live.messages[0].images.count, 1)
+        try turn(t0.addingTimeInterval(60), 2, images: [shot])
+        guard case .array(let b2) = c.turns[1].userContent, case .object(let result) = b2[0],
+              case .array(let inResult)? = result["content"] else { return XCTFail() }
+        XCTAssertEqual(inResult.count, 2, "a live session reads the screenshot from the tool result")
+
+        let late = t0.addingTimeInterval(60 + ttl)
+        let (expired, content3) = BoxTurn.request(c, context: "ctx 3", text: "m3", images: [shot], now: late)
+        XCTAssertEqual(expired.messages.dropLast().flatMap(\.images).count, 0, "nothing cached reads old screenshots")
+        XCTAssertTrue(expired.messages[0].content.contains("[image]"))
+        XCTAssertEqual(expired.messages.last?.images.count, 1, "the new one is still sent")
+        guard case .array(let b3) = content3, case .object(let r3) = b3[0], case .array(let inResult3)? = r3["content"] else { return XCTFail() }
+        XCTAssertEqual(inResult3.count, 1, "no session to read the tool result's copy")
+        c.add(ConversationTurn(at: late, text: "m3", images: [shot], userContent: content3, assistantContent: try reply(3).rawContent))
+
+        let next = BoxTurn.request(c, context: "ctx 4", text: "m4", now: late.addingTimeInterval(60)).0
+        XCTAssertEqual(try encoded(Array(next.messages.dropLast())), try encoded(expired.messages + [AIMessage(role: "assistant", raw: try reply(3).rawContent!)]),
+                       "after the gap, the new session's history is what was sent then")
+        XCTAssertEqual(next.messages[4].images.count, 1, "the turn sent after the gap keeps its screenshot")
+    }
 }

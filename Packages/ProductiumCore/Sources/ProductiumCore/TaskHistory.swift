@@ -108,15 +108,21 @@ public struct TaskHistory: Codable, Hashable, Sendable {
         return r.of >= 3 && r.share >= 0.5
     }
 
-    /// "You've dropped 4 of the last 5 reading tasks; they're usually put off to after 9 pm."
+    /// Time and estimates, not a drop count: "The last 5 reading tasks got about 8 min each, against 45 min
+    /// estimated; most of it after 9 pm".
     public func warning(for t: WorkItem) -> String? {
         let s = similar(to: t)
         let r = rate(s)
         guard r.of >= 3, r.share >= 0.5 else { return nil }
+        let recent = s.suffix(8)
         let noun = t.kind == .other ? "tasks like this" : "\(t.kind.rawValue) tasks"
-        var line = "You've dropped \(r.dropped) of the last \(r.of) \(noun)"
-        if let h = r.lateHour { line += "; they're usually put off to after \(h % 12 == 0 ? 12 : h % 12) pm" }
-        else if r.usualPutOff >= 2 { line += "; they usually get put off \(Int(r.usualPutOff.rounded())) times" }
+        let actual = recent.reduce(0) { $0 + $1.actual } / recent.count
+        let estimate = recent.reduce(0) { $0 + ($1.originalEstimate ?? $1.estimate) } / recent.count
+        var line = actual >= 5
+            ? "The last \(r.of) \(noun) got about \(minutesLabel(actual, .long)) each, against \(minutesLabel(estimate, .long)) estimated"
+            : "The last \(r.of) \(noun) got little time before they were due (\(minutesLabel(estimate, .long)) estimated each)"
+        if let h = r.lateHour { line += "; most of it after \(h % 12 == 0 ? 12 : h % 12) pm" }
+        else if r.usualPutOff >= 2 { line += "; they usually moved \(Int(r.usualPutOff.rounded())) times before starting" }
         return line
     }
 

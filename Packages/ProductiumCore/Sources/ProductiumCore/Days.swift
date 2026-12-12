@@ -168,6 +168,39 @@ public enum Days {
         return DateInterval(start: s, end: cal.date(byAdding: .day, value: 1, to: s) ?? s.addingTimeInterval(86400))
     }
 
+    /// After the phone's time zone changes, a series keeps its clock time (school at 8:30 is 8:30 where you are now):
+    /// each repeating entry's start, end and range move to read the same on the new zone's clock. Calendar series
+    /// follow Calendar; one-off entries are moments and stay. Returns how many moved.
+    @discardableResult
+    public static func rezone(_ entries: inout [Entry], from old: TimeZone, to new: TimeZone) -> Int {
+        guard old.identifier != new.identifier else { return 0 }
+        var before = Calendar(identifier: .gregorian), after = before
+        before.timeZone = old
+        after.timeZone = new
+        func move(_ d: Date) -> Date { after.date(from: before.dateComponents([.year, .month, .day, .hour, .minute, .second], from: d)) ?? d }
+        var moved = 0
+        for i in entries.indices where entries[i].repeats != nil && ![.calendar, .plan].contains(entries[i].source) {
+            let e = entries[i], start = move(e.start)
+            guard start != e.start else { continue }
+            entries[i].start = start
+            entries[i].end = e.end.map { start.addingTimeInterval($0.timeIntervalSince(e.start)) }
+            entries[i].repeats?.from = e.repeats?.from.map(move)
+            entries[i].repeats?.until = e.repeats?.until.map(move)
+            moved += 1
+        }
+        return moved
+    }
+
+    /// `hours` on the clock from the start of `day` (negative: the evening before; over 24: the next day), so a window
+    /// like "18:00 the evening before to 14:00" stays on the clock across a DST change.
+    public static func clock(_ day: Date, hours: Int, _ cal: Calendar) -> Date {
+        let days = Int((Double(hours) / 24).rounded(.down)), h = hours - days * 24
+        let start = cal.startOfDay(for: day)
+        guard let d = cal.date(byAdding: .day, value: days, to: start),
+              let at = cal.date(bySettingHour: h, minute: 0, second: 0, of: d) else { return start.addingTimeInterval(Double(hours) * 3600) }
+        return at
+    }
+
     /// 23:59 on `day`: what a due date without a time means.
     public static func endOfDay(_ day: Date, _ cal: Calendar) -> Date { dayInterval(day, cal).end.addingTimeInterval(-60) }
 

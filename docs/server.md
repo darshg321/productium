@@ -24,12 +24,26 @@ as `/etc/caddy/<site>.caddy`, imported from `/etc/caddy/Caddyfile`:
   It is a local proxy for subscription usage, not a reservation of Anthropic capacity.
 - `/`, `/whiteboard`, `/whiteboard/*`, `/v1/wb/*` → productium-server: the Whiteboard (`whiteboard.py`: one synced
   Excalidraw canvas per device key; the page is built from `server/web` by `install.sh`). Browsers pair with a one-use
-  code from the phone and get a revocable session token, never the API key. Edits merge per element (higher version
-  wins; a losing concurrent edit is kept in `conflicts`); pasted images are stored by id with their SHA-256 (PNG /
-  JPEG / GIF / WebP / SVG up to `defaults.WB_FILE_BYTES`; a pushed scene up to `defaults.WB_PUSH_BYTES`; Caddy's cap is
-  the larger of the two; the page drops a file the server refuses); task approvals are queued ops the phone answers.
-  Push receipts, answered ops and conflicts are pruned after a while; a session's last-seen is written at most every 5
-  minutes. SQLite and file writes run in worker threads.
+  code from the phone and get a revocable session token, never the API key; a session unseen for
+  `defaults.WB_SESSION_IDLE_DAYS` stops working (and is cleared), "Disconnect This Browser" revokes it on the server
+  (`DELETE /v1/wb/sessions/:id`), and the app gets itself a new one once when its own lapses. Edits merge per element
+  (higher version wins; a losing concurrent edit is kept in `conflicts`). A push holds at most
+  `defaults.WB_ELEMENTS_PER_PUSH` elements and `defaults.WB_PUSH_BYTES` (400 / 413 past them); an element over
+  `defaults.WB_ELEMENT_BYTES` or malformed comes back in `refused` (`{id, reason}`) while the rest land. The scene pull
+  carries these `limits`; the page splits its queue into pushes under them, halves a push the server still turns away,
+  and keeps refused elements on that device only (IndexedDB `refused`, a notice in the status pill) until they change.
+  Pasted images are stored by id with their SHA-256 (PNG / JPEG / GIF / WebP / SVG up to `defaults.WB_FILE_BYTES`;
+  Caddy's cap is the larger of that and the push cap; the page drops a file the server refuses) and served with that
+  hash as ETag, `private, max-age=31536000, immutable` (an id never changes bytes), `nosniff`, and `sandbox` CSP for
+  SVG; `If-None-Match` gets a 304. Task approvals are queued ops the phone answers. Push receipts, answered ops and
+  conflicts are pruned after a while; a session's last-seen is written at most every 5 minutes. SQLite and file writes
+  run in worker threads. The page syncs every 5 s while visible (none while hidden, at once on return or when back
+  online), doubling the wait up to 2 min while the server can't be reached; a failed first load is retried the same way.
+- Whiteboard on phones (touch screen under 600 px on its short side, the app's web view included): it opens on the
+  text tool, locked, so a tap writes a note; a + button opens a note sheet whose text lands in view below what's
+  already there (never on top of another element); the menu keeps only Search, Theme and (in a browser) Disconnect; touch targets are
+  44 px and the page honours the safe area and doesn't zoom on focus. Search (find text and jump to it) is Excalidraw's
+  own, in the menu. Desktop and tablets are unchanged.
 - anything else → the install page (`/var/www/productium`, re-signed by `/opt/productium-ota`) on production, a 404
   on preview.
 - preview: `preview.productium.darsh.app` → its own copy on `defaults.PORT` + 1 (`install.sh preview`), deployed from
@@ -39,6 +53,10 @@ Every route reads its body through one `read_body(request, limit)` (413 past the
 `Refused` errors become JSON) and authenticates through one dependency per kind of caller: `member_key` (a group
 member's `Authorization: Bearer` key), `phone` (the device's `x-api-key`), `wb_user` (the phone or a Whiteboard
 session).
+
+Caddy's access log (`/var/log/caddy/<site>.log`) drops `X-Api-Key`, `Authorization` and `Cookie` request headers and
+`key` / `api_key` / `token` query values (`format filter` in `site.caddy`); the device key is what backups are filed
+under, so it must never be logged.
 
 `server/deploy/install.sh` (root, idempotent) installs the code to `/opt/productium-server` with its own venv and the
 `productium-server` systemd unit (data in `/var/lib/productium-server`, settings in `/etc/productium-server.env`, from

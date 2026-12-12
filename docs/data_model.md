@@ -6,9 +6,15 @@
 
 The current schema is `AppState.schema`; the oldest readable one is `Migrations.oldest`. `AppState.init(from:)` decodes leniently, then
 `Migrations.upgrade` runs one named step per bump (`MigrationTests` checks the chain is unbroken). A schema newer than this
-build's throws `NewerSchema` (a restore is refused, not emptied); fields that fail to decode are reported (`DecodeReport`) and
-state.json is kept as `state-unread-<time>.json`. An unreadable state.json is moved aside, and one that can't be read yet
-(before first unlock) blocks saving until it can (`Persistence.blocked`). Fields a migration stopped storing are listed in
+build's throws `NewerSchema` (a restore is refused, not emptied); a newer state.json (`Migrations.newer`) stays in place,
+blocks saving for the whole run and the app shows only "Update the app to open it" (`Persistence.newerSchema`). Fields
+that fail to decode are reported (`DecodeReport`) and state.json is kept as `state-unread-<time>.json`; the arrays of
+user data (`entries`, `items`, …) decode element by element (`lossy`), so a bad element is dropped and reported as
+"entries (1 of 450 dropped)" instead of emptying its array. An unreadable state.json is moved aside, and one that can't
+be read yet (before first unlock) blocks saving until it can (`Persistence.blocked`); while blocked or before onboarding
+`AppModel.canAct` is false, so refresh, replan and the plan's effects (notifications, alarms) don't run on the empty
+state. Background work (Live Activity buttons, notification actions, background refresh, Health's observer, a box
+send's background task) ends with `saveNow()` before telling iOS it's done. Fields a migration stopped storing are listed in
 `Migrations.retired`. State, restores and backups all go through it. Below `Migrations.oldest` throws `BeforeBaseline`:
 a restore says "This backup is from before 1.6", and a 1.5 state.json is moved to `state-pre-1.6.json` at launch
 (onboarding says so). `MigrationTests` decode `Tests/…/Fixtures/state-1.6.json` (the `history` scenario; rewrite it

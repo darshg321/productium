@@ -66,9 +66,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             AppModel.shared.log(.notification, "answered", ["action": r.actionId, "id": r.id, "kind": r.kind ?? "",
                                                             "typed": r.text.isEmpty ? "" : "\(r.text.count) chars"].filter { !$0.value.isEmpty })
             Self.handle(r)
+            AppModel.shared.saveNow()
         }
         guard !r.text.isEmpty, r.action?.isQuestion != true else { return }
         await Self.submitTyped(r)
+        await MainActor.run { _ = AppModel.shared.saveNow() }
     }
 
     @MainActor private static func handle(_ r: NotificationReply) {

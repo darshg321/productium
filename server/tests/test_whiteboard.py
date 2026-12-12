@@ -126,3 +126,59 @@ def test_every_board_route_needs_a_session_or_the_phone(client):
     web = browser(client)
     assert client.post("/v1/wb/ops", headers=web, content=b"{").json() == {"error": "bad op"}
     assert client.post("/v1/wb/ops", headers=web, content=b"[" * (65 << 10)).status_code == 413
+
+
+def test_one_bad_element_doesnt_hold_up_the_push(client):
+    from productium_server.whiteboard import Whiteboard
+    web = browser(client)
+    scene = client.get("/v1/wb/scene", headers=web).json()
+    assert scene["limits"] == {"element": Whiteboard.MAX_ELEMENT_BYTES, "push": Whiteboard.MAX_PUSH_BYTES,
+                               "elements": Whiteboard.MAX_ELEMENTS_PER_PUSH}
+    huge = el("huge", text="x" * Whiteboard.MAX_ELEMENT_BYTES)
+    push = {"op": "push-00000001", "elements": [el("a"), huge, {"id": "bad id!"}, "junk", el("b")]}
+    r = client.post("/v1/wb/scene", headers=web, json=push).json()
+    refused = [{"id": "huge", "reason": "too big"}, {"id": "bad id!", "reason": "bad element"}, {"id": None, "reason": "bad element"}]
+    assert r["accepted"] == ["a", "b"] and r["refused"] == refused
+    again = client.post("/v1/wb/scene", headers=web, json=push).json()
+    assert again["repeat"] and again["refused"] == refused, "a retry learns what was refused too"
+    assert [e["id"] for e in client.get("/v1/wb/scene", headers=PHONE).json()["elements"]] == ["a", "b"]
+    many = {"op": "push-00000002", "elements": [el(f"e{i}") for i in range(Whiteboard.MAX_ELEMENTS_PER_PUSH + 1)]}
+    assert client.post("/v1/wb/scene", headers=web, json=many).json()["error"] == "too many elements"
+
+
+def test_images_are_cached_by_their_hash(client):
+    import hashlib
+    web = browser(client)
+    svg = b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"
+    url = "/v1/wb/files/file-svgsvgsvg"
+    client.put(url, headers={**web, "content-type": "image/svg+xml"}, content=svg)
+    got = client.get(url, headers=web)
+    etag = f'"{hashlib.sha256(svg).hexdigest()}"'
+    assert got.content == svg and got.headers["etag"] == etag
+    assert got.headers["cache-control"] == "private, max-age=31536000, immutable"
+    assert got.headers["x-content-type-options"] == "nosniff" and got.headers["content-security-policy"] == "sandbox"
+    cached = client.get(url, headers={**web, "if-none-match": f'W/"other", {etag}'})
+    assert cached.status_code == 304 and not cached.content and cached.headers["etag"] == etag
+    assert client.get(url, headers={**web, "if-none-match": '"other"'}).status_code == 200
+    client.put("/v1/wb/files/file-pngpngpng", headers={**web, "content-type": "image/png"}, content=b"png")
+    assert "content-security-policy" not in client.get("/v1/wb/files/file-pngpngpng", headers=web).headers
+    missing = client.get("/v1/wb/files/file-notthere", headers=web)
+    assert missing.status_code == 404 and missing.headers["cache-control"] == "no-store"
+
+
+def test_a_browser_can_disconnect_itself_and_idle_sessions_lapse(client, settings):
+    from productium_server import defaults
+    code = client.post("/v1/wb/pair", headers=PHONE).json()["code"]
+    session = client.post("/v1/wb/session", json={"code": code}).json()
+    web = {"Authorization": f"Bearer {session['token']}"}
+    assert client.delete(f"/v1/wb/sessions/{session['id']}", headers=web).json() == {"ok": True}
+    assert client.get("/v1/wb/scene", headers=web).status_code == 401
+    idle = browser(client)
+    db = sqlite3.connect(settings.data_dir / "whiteboard.db")
+    with db:
+        db.execute("UPDATE sessions SET seen = seen - ?", (defaults.WB_SESSION_IDLE_DAYS * 86400 + 60,))
+    assert client.get("/v1/wb/scene", headers=idle).status_code == 401
+    assert client.get("/v1/wb/sessions", headers=PHONE).json() == {"sessions": []}
+    fresh = browser(client)
+    assert client.get("/v1/wb/scene", headers=fresh).status_code == 200
+    assert db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1, "lapsed and revoked rows are cleared"

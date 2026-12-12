@@ -9,6 +9,7 @@ extension AppModel {
     private func planEffectsKey(now: Date) -> Int {
         var h = Hasher()
         h.combine(Int(now.timeIntervalSince1970 / 300))
+        h.combine(cal.timeZone.identifier)
         h.combine(state.plan)
         h.combine(state.entries)
         h.combine(state.items)
@@ -28,6 +29,7 @@ extension AppModel {
     }
 
     func applyPlanEffects() {
+        guard canAct else { return }
         let now = Date()
         guard planEffectsKey(now: now) != lastEffects else { return }
         defer { lastEffects = planEffectsKey(now: now) }
@@ -88,6 +90,7 @@ extension AppModel {
 
     /// Both alarm toggles feed one wanted list; an off toggle means its alarms are cancelled, not left behind.
     func syncAlarms(_ input: NudgeInput? = nil) {
+        guard canAct else { return }
         // O4: the wake alarm is the planned Sleep's alert; your own alarms are entries' alerts (approved only, J).
         let entryAlarms = AlarmPlanner.entryAlarms(state.entries, now: Date(), allowed: state.integrations.alarms,
                                                    wake: state.prefs.prompts[.wake] == .alarm, book: state.dayRules, calendar: cal)

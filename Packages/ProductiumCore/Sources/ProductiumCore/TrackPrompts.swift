@@ -117,7 +117,7 @@ public enum TrackPrompts {
                                   in: DateInterval(start: today.start, end: now), now: now, calendar: cal)
 
         // Past tense: closed untracked stretches today, ≥ `goalMinutes`, after wake, not asked yet. One question at a time.
-        let wake = x.plan.wakePlans.first { cal.isDate($0.wake, inSameDayAs: now) }?.wake ?? today.start.addingTimeInterval(7 * 3600)
+        let wake = x.plan.wakePlans.first { cal.isDate($0.wake, inSameDayAs: now) }?.wake ?? Days.clock(now, hours: 7, cal)
         let open = slices.last.map { $0.entry == nil && $0.end >= now.addingTimeInterval(-60) } ?? false
         let closed = TimeLog.untracked(open ? Array(slices.dropLast()) : slices, atLeast: goalMinutes)
             .filter { $0.start >= wake.addingTimeInterval(-60) && !quiet($0.start.addingTimeInterval(60), x) }
@@ -171,7 +171,7 @@ public enum TrackPrompts {
         let day = cal.startOfDay(for: now)
         let key = DayKeys.key(day, cal)
         guard !log.sleepAnswered.contains(key), let ten = cal.date(bySettingHour: 10, minute: 0, second: 0, of: day), now < ten else { return nil }
-        let night = DateInterval(start: day.addingTimeInterval(-6 * 3600), end: day.addingTimeInterval(13 * 3600))
+        let night = DateInterval(start: Days.clock(day, hours: -6, cal), end: Days.clock(day, hours: 13, cal))
         let occ = Days.expand(entries, in: night, now: now, book: book, calendar: cal).filter { $0.category == CategoryTree.sleep || $0.title == "Sleep" }
         if occ.contains(where: { $0.source == .health || ($0.source == .you && !$0.assumed) || $0.mark == .confirmed
             || ($0.source == .sensor && $0.entry.note == "estimated from last phone use and first pickup") }) { return nil }

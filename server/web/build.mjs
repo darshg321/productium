@@ -13,7 +13,7 @@ await build({
 cpSync("node_modules/@excalidraw/excalidraw/dist/prod/fonts", `${out}assets/fonts`, { recursive: true });
 writeFileSync(`${out}index.html`, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Whiteboard · Productium</title>
 <link rel="stylesheet" href="/whiteboard/assets/app.css">
 </head><body><div id="root"></div><script type="module" src="/whiteboard/assets/app.js"></script></body></html>

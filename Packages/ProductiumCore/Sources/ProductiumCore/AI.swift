@@ -192,6 +192,14 @@ public struct AIRequest: Encodable, Sendable {
         self.tool_choice = ToolChoice(name: tool.name)
     }
 
+    /// The second attempt: no cache TTL, and twice the room when the first ran out of tokens.
+    public func retry(after res: AIResponse) -> AIRequest {
+        var again = self
+        again.cacheTTL = nil
+        if res.isTruncated { again.max_tokens = max_tokens * 2 }
+        return again
+    }
+
     public var answerSchema: JSONValue? {
         output_config?.format?.schema ?? tool_choice.flatMap { c in tools?.first { $0.name == c.name }?.input_schema }
     }

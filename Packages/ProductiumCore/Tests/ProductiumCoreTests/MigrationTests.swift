@@ -163,7 +163,11 @@ final class MigrationTests: XCTestCase {
     func testNothingIsLost() throws {
         let data = try Self.fixture()
         let old = withoutRetired(try object(data))
-        let s = try decoder().decode(AppState.self, from: data)
+        let dec = decoder()
+        let report = DecodeReport()
+        dec.userInfo[DecodeReport.key] = report
+        let s = try dec.decode(AppState.self, from: data)
+        XCTAssertEqual(report.unreadKeys, [])
         XCTAssertEqual(s.schema, AppState.schema)
         XCTAssertTrue(s.onboarded)
         let new = try object(try encoder().encode(s))
@@ -178,6 +182,27 @@ final class MigrationTests: XCTestCase {
         XCTAssertEqual(s.quickStarts.buttons.count, (old["quickStarts"] as? [String: Any])?["buttons"].flatMap { $0 as? [Any] }?.count)
         XCTAssertGreaterThan(s.entries.count, 100)
         XCTAssertFalse(s.items.isEmpty)
+    }
+
+    func testOneBadElementKeepsTheRestOfItsArray() throws {
+        let data = try Self.fixture()
+        let clean = try decoder().decode(AppState.self, from: data)
+        var o = try object(data)
+        var entries = try XCTUnwrap(o["entries"] as? [Any])
+        var broken = try XCTUnwrap(entries[2] as? [String: Any])
+        broken["start"] = "yesterday"
+        entries[2] = broken
+        entries.insert("oops", at: 1)
+        entries.append(NSNull())
+        o["entries"] = entries
+        o["items"] = (o["items"] as? [Any] ?? []) + [42]
+        let dec = decoder()
+        let report = DecodeReport()
+        dec.userInfo[DecodeReport.key] = report
+        let s = try dec.decode(AppState.self, from: JSONSerialization.data(withJSONObject: o))
+        XCTAssertEqual(s.entries.map(\.id), clean.entries.map(\.id).enumerated().filter { $0.offset != 2 }.map(\.element))
+        XCTAssertEqual(s.items.map(\.id), clean.items.map(\.id))
+        XCTAssertEqual(report.unreadKeys, ["entries (3 of \(entries.count) dropped)", "items (1 of \(clean.items.count + 1) dropped)"])
     }
 
     func testOutboxAttachmentsDecodeAcrossSchemaChange() throws {
@@ -256,6 +281,10 @@ final class MigrationTests: XCTestCase {
             guard case ExportBundle.ReadError.newerFormat(let schema) = $0 else { return XCTFail("\($0)") }
             XCTAssertEqual(schema, AppState.schema + 1)
         }
+        XCTAssertEqual(Migrations.newer(Data(#"{"schema":\#(AppState.schema + 1),"entries":[]}"#.utf8))?.schema, AppState.schema + 1)
+        XCTAssertNil(Migrations.newer(Data(#"{"schema":\#(AppState.schema)}"#.utf8)))
+        XCTAssertNil(Migrations.newer(try Self.fixture()))
+        XCTAssertNil(Migrations.newer(Data("not json".utf8)))
     }
 
     func testStoredSchemaIsReadAlone() {

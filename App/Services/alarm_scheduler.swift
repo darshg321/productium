@@ -139,7 +139,9 @@ actor AlarmScheduler {
             c.title = w.kind == .wake ? "Good morning" : w.title
             c.body = w.kind == .wake ? w.title : ""
             c.sound = .default
-            let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: w.at)
+            let cal = Calendar.current
+            var comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: w.at)
+            comps.timeZone = cal.timeZone
             try? await center.add(UNNotificationRequest(identifier: "alarm.\(w.key)", content: c,
                                                         trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
         }

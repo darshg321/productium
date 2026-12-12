@@ -1,5 +1,5 @@
 # Builds Productium without a Mac.
-#  • core-tests: the planning engine, on Linux (every push)
+#  • core-tests: the planning engine and the offline Box evals, on Linux (every push)
 #  • ios-compile: unsigned simulator check when a device build won't compile the same source
 #  • ios-free-ipa: on a push to main or dev that changes code (see `paths` below), builds the free-account .ipa.
 #      main only releases when App, Shared, Packages, Widgets or project.yml differ from the last v* tag.
@@ -35,11 +35,23 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
-          path: Packages/ProductiumCore/.build
+          path: |
+            Packages/ProductiumCore/.build
+            scripts/inbox-eval/.build
           key: core-build-${{ runner.os }}-6.2.1-${{ hashFiles('Packages/ProductiumCore/Package.swift', 'Packages/ProductiumCore/Package.resolved') }}
           restore-keys: core-build-${{ runner.os }}-6.2.1-
       - run: swift test
         working-directory: Packages/ProductiumCore
+      # The Box evals' reference answers and do-nothing checks: offline, no model tokens (--insight/--taxonomy ask Claude).
+      - name: Inbox evals (offline)
+        working-directory: scripts/inbox-eval
+        run: |
+          swift build || { rm -rf .build; swift build; }  # a restored cache can name renamed files
+          for mode in --v12-reference --v12-nothing --v12q-reference --v12q-nothing; do
+            echo "::group::InboxEval $mode"
+            .build/debug/InboxEval "$mode" || { echo "::error::InboxEval $mode failed"; exit 1; }
+            echo "::endgroup::"
+          done
 
   ios-compile:
     needs: code-changed

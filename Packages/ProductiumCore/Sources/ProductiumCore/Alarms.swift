@@ -29,7 +29,7 @@ public enum AlarmPlanner {
     /// The next `wakeCount` days of entry alarms (wake alarms and the ones you set), as the device should have them.
     public static func entryAlarms(_ entries: [Entry], now: Date, allowed: Bool, wake: Bool, book: DayRuleBook = DayRuleBook(),
                                    calendar cal: Calendar) -> [PlannedAlarm] {
-        let soon = DateInterval(start: now, duration: Double(wakeCount) * 86400)
+        let soon = DateInterval(start: now, end: cal.date(byAdding: .day, value: wakeCount, to: now) ?? now.addingTimeInterval(Double(wakeCount) * 86400))
         let wanted = entries.filter { wake || !($0.source == .plan && $0.category == CategoryTree.sleep) }
         return EntryAlerts.alarms(Days.expand(wanted, in: soon, now: now, book: book, calendar: cal), now: now, allowed: allowed)
     }

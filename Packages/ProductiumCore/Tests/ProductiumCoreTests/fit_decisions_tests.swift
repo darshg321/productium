@@ -57,4 +57,54 @@ final class FitDecisionTests: XCTestCase {
         XCTAssertEqual(dinners.first?.minutes, 15)
         XCTAssertGreaterThan(dinners.last?.minutes ?? 0, 15, "after it's due, meals are back to usual")
     }
+    private func sourced(_ item: WorkItem) -> WorkItem {
+        var t = item
+        t.deadline = TaskDeadline(date: t.due, precision: .time, timeZone: Fx.cal.timeZone, sourceKey: "wb:1", quote: "due Wednesday 9am")
+        return t
+    }
+
+    func testASourcedDeadlineAsksForAnExtensionInsteadOfMoving() throws {
+        let (plain, steps) = essay()
+        let root = sourced(plain)
+        let input = Fx.input(now: now, items: [root] + steps)
+        let plan = Planner.plan(input)
+        let d = try XCTUnwrap(FitDecisions.make(plan: plan, items: input.items, now: now).first)
+        let outcomes = FitDecisions.outcomes(for: d, input: input, shortfalls: plan.shortfalls)
+        XCTAssertEqual(outcomes.map(\.option), [.shorten, .askExtension, .meals, .sleep])
+        XCTAssertTrue(try XCTUnwrap(outcomes.first { $0.option == .askExtension }).detail.contains("only once it's granted"))
+        var items = input.items
+        FitDecisions.apply(.askExtension, to: d, items: &items, shortfalls: plan.shortfalls, entries: [], now: now, calendar: Fx.cal)
+        XCTAssertEqual(items, input.items, "asking changes nothing")
+        let ask = FitDecisions.extensionRequest(for: d, items: items, now: now, calendar: Fx.cal)
+        XCTAssertTrue(ask.contains("“Uni essay”") && ask.contains("Wednesday") && ask.contains("don't change the task"), ask)
+    }
+
+    func testGotTheExtensionMovesTheDateAndKeepsTheSource() {
+        let (plain, steps) = essay()
+        let root = sourced(plain)
+        var lastStep = steps[2]
+        lastStep.due = root.due
+        var items = [root, steps[0], lastStep]
+        let newDue = Fx.mon(9, 0, plusDays: 4)
+        XCTAssertFalse(FitDecisions.grantExtension(root.id, to: Fx.mon(9), items: &items), "an extension is later")
+        XCTAssertTrue(FitDecisions.grantExtension(root.id, to: newDue, items: &items))
+        XCTAssertEqual(items[0].due, newDue)
+        XCTAssertEqual(items[0].deadline?.quote, "due Wednesday 9am", "the source stays as provenance")
+        XCTAssertEqual(items[0].extendedFrom, root.due)
+        XCTAssertEqual(items[2].due, newDue, "a step due with it moves too")
+        XCTAssertEqual(items[1].due, steps[0].due, "an earlier step stays")
+    }
+
+    func testATypedDeadlineStillGoesWhenTheDateMoves() {
+        var t = WorkItem(title: "HW", kind: .assignment, due: Fx.mon(23))
+        t.deadline = TaskDeadline(date: t.due, timeZone: Fx.cal.timeZone)
+        XCTAssertFalse(t.hasSourcedDeadline)
+        t.due = Fx.mon(23, plusDays: 1)
+        XCTAssertNil(t.deadline)
+        XCTAssertNil(t.extendedFrom)
+        var s = sourced(WorkItem(title: "Lab", kind: .assignment, due: Fx.mon(23)))
+        XCTAssertNil(s.extendedFrom)
+        s.due = Fx.mon(23, plusDays: 1)
+        XCTAssertEqual(s.extendedFrom, Fx.mon(23))
+    }
 }

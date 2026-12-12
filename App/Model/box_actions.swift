@@ -100,7 +100,7 @@ extension AppModel {
         let context = BoxContext.make(input)
         let route = AIFeature.box.route
         let (req, content) = BoxTurn.request(state.conversation, context: context, text: text, images: images,
-                                             model: route.model, effort: route.effort, canRevise: revisionId != nil)
+                                             model: route.model, effort: route.effort, canRevise: revisionId != nil, now: now)
         do {
             let tz = cal.timeZone
             let sent = SuspendingClock.now
@@ -316,11 +316,15 @@ extension AppModel {
             return false
         }
         boxPhase = .working
-        let bg = UIApplication.shared.beginBackgroundTask(withName: "box") { }
-        defer { UIApplication.shared.endBackgroundTask(bg) }
-        if await dump(item) { return true }
-        failOutbox(item.id)
-        return false
+        // Out of background time: the send is cancelled and the item stays in the outbox for the next flush.
+        let send = Task { await dump(item) }
+        let bg = BoxBackgroundTask("box") { send.cancel() }
+        let sent = await withTaskCancellationHandler { await send.value } onCancel: { send.cancel() }
+        if !sent { failOutbox(item.id) }
+        // The reply and the outbox item's removal are on disk together before iOS may suspend the app.
+        saveNow()
+        bg.end()
+        return sent
     }
 
     /// Replies saved while offline go out now (launch, foreground, background refresh).
@@ -424,5 +428,25 @@ extension AppModel {
     func discardOutbox(_ id: UUID) {
         state.outbox.sent(id)
         commit(.save, log: LogLine(.box, "outbox_deleted"))
+    }
+}
+
+/// A UIKit background task that ends exactly once: when the work is done, or when iOS's time runs out (after `onExpiry`).
+@MainActor private final class BoxBackgroundTask {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(_ name: String, onExpiry: @escaping @MainActor @Sendable () -> Void) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated {
+                onExpiry()
+                self?.end()
+            }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }

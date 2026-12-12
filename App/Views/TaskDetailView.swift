@@ -7,6 +7,8 @@ struct TaskDetailView: View {
     let itemId: UUID
     @State private var clearing: WorkItem?
     @State private var editing = false
+    @State private var extending = false
+    @State private var newDue = Date()
 
     init(itemId: UUID) { self.itemId = itemId }
 
@@ -37,6 +39,10 @@ struct TaskDetailView: View {
                     if let deadline = item.deadline, let quote = deadline.quote {
                         LabeledContent("Deadline Source", value: quote)
                     }
+                    if let from = item.extendedFrom {
+                        LabeledContent("Extended From", value: from.dayAndDate)
+                    }
+                    extensionRows(item)
                     LabeledContent("Estimated Work", value: minutesLabel(total, .long))
                     if let start = item.notBefore {
                         LabeledContent("Not Before", value: "\(start.dayAndDate), \(start.hm)")
@@ -190,4 +196,25 @@ struct TaskDetailView: View {
         }
     }
 
+    /// A sourced deadline isn't moved by the app; once the teacher says yes, the new date goes here.
+    @ViewBuilder private func extensionRows(_ item: WorkItem) -> some View {
+        if item.isOpen, item.parentId == nil, item.hasSourcedDeadline {
+            if extending {
+                DatePicker("New Due Date", selection: $newDue, in: item.due.addingTimeInterval(60)...)
+                HStack(spacing: 16) {
+                    Button("Save") {
+                        model.grantExtension(item.id, to: newDue)
+                        extending = false
+                    }
+                    Button("Cancel") { extending = false }.foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+            } else {
+                Button("Got the Extension") {
+                    newDue = model.cal.date(byAdding: .day, value: 1, to: item.due) ?? item.due
+                    extending = true
+                }
+            }
+        }
+    }
 }

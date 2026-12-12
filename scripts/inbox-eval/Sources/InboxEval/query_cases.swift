@@ -98,7 +98,7 @@ enum V12Queries {
                 reply = "{q1.total}"
             } else {
                 let context = BoxContext.make(BoxContextInput(now: now, calendar: W.cal, state: s, settings: W.settings))
-                let (req, _) = BoxTurn.request(Conversation(startedAt: now), context: context, text: c.text)
+                let (req, _) = BoxTurn.request(Conversation(startedAt: now), context: context, text: c.text, now: now)
                 do {
                     let res = try await V12.send(req)
                     guard let r = BoxResult.read(res, timeZone: W.cal.timeZone) else {
