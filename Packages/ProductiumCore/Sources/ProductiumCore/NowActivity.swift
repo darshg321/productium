@@ -251,7 +251,9 @@ public enum NowActivity {
         let title = b.itemId.flatMap { id in x.items.first { $0.id == id }?.title } ?? b.title
         // v1.6 C5: the planned session, or the next most urgent task instead.
         let instead = nextTask(x, besides: b.itemId).map { [taskButton($0)] } ?? []
-        let card = NowCard(kind: .upNext, title: "\(title) · \(minutesLabel(b.minutes)) at \(hm(b.start, x))",
+        // v2.0 D1: only a session you pinned has a clock time; the queue's next item is a forecast.
+        let pinned = b.sourceId?.hasPrefix("entry:") ?? false
+        let card = NowCard(kind: .upNext, title: "\(title) · \(minutesLabel(b.minutes))" + (pinned ? " at \(hm(b.start, x))" : ""),
                            subtitle: "Up next",
                            buttons: (b.itemId.map { [NowButton(NowAction(.task, $0.uuidString), "Start", "play.fill")] } ?? []) + instead)
         return NowState(card: card, until: b.end)

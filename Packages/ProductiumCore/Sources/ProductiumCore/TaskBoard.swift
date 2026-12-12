@@ -90,6 +90,17 @@ public enum TaskBoard {
         return left(item)
     }
 
+    /// v2.0: the first day whose queue holds the task (or one of its steps) and the minutes it asks: a day, never a
+    /// clock time.
+    public static func nextAsk(for item: WorkItem, steps: [WorkItem], plan: Plan) -> (day: Date, minutes: Int)? {
+        let ids = Set([item.id] + steps.map(\.id))
+        for d in plan.days ?? [] {
+            let minutes = d.queue.filter { ids.contains($0.itemId) }.reduce(0) { $0 + $1.minutes }
+            if minutes > 0 { return (d.day, minutes) }
+        }
+        return nil
+    }
+
     public static func nextSession(for item: WorkItem, steps: [WorkItem], plan: Plan, now: Date) -> PlannedBlock? {
         let ids = Set([item.id] + steps.map(\.id))
         return plan.blocks.first { $0.isStudy && $0.end > now && $0.itemId.map(ids.contains) == true }

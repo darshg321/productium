@@ -76,11 +76,12 @@ extension AppModel {
 
     var streak: Int { Streaks.current(state.ledger, today: Date(), calendar: cal) }
 
-    /// From wind-down on (or 8 pm without one), until the day is closed.
+    /// In the evening (from 8 pm, or wind-down when that's earlier), until the day is closed.
     func canCloseDay(now: Date) -> Bool {
         guard !closedToday else { return false }
+        let eight = cal.date(bySettingHour: 20, minute: 0, second: 0, of: now) ?? now
         let wind = state.plan.blocks.first { $0.kind == .windDown && cal.isDate($0.start, inSameDayAs: now) }?.start
-        return now >= (wind ?? cal.date(bySettingHour: 20, minute: 0, second: 0, of: now) ?? now)
+        return now >= min(eight, wind ?? eight)
     }
 
     /// Leaves what's still open Unlabelled, keeps what you said, and closes the day. The streak counts it.

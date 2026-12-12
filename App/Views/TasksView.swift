@@ -154,7 +154,7 @@ struct TaskRow: View {
         let steps = facts?.steps ?? []
         let left = facts?.left ?? 0
         let logged = facts?.logged ?? 0
-        let next = TaskBoard.nextSession(for: item, steps: steps, plan: model.state.plan, now: now)
+        let next = TaskBoard.nextAsk(for: item, steps: steps, plan: model.state.plan)
         let short = (model.state.plan.shortfalls[item.id] ?? 0) > 0
         NavigationLink { TaskDetailView(itemId: item.id) } label: {
             HStack(spacing: 12) {
@@ -182,7 +182,7 @@ struct TaskRow: View {
                     .font(.caption)
                     if item.isOpen {
                         if let n = next {
-                            Label("\(n.start.dayAndDate), \(n.start.hm)", systemImage: "calendar.badge.clock")
+                            Label("\(Theme.dayTitle(n.day, calendar: model.cal)) · \(minutesLabel(n.minutes, .long))", systemImage: "list.number")
                                 .font(.caption).foregroundStyle(Theme.focus)
                         } else if left > 0 && item.due > now {
                             Label("Not planned yet", systemImage: "calendar.badge.exclamationmark")

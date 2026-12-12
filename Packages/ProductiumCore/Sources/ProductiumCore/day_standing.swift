@@ -50,7 +50,7 @@ public enum DayStandings {
         let dayEnd = Days.dayInterval(now, cal).end
         var s = DayStanding(share: today.share, done: today.done, line: "", onPace: decisions.isEmpty)
         if let d = decisions.first {
-            s.line = "\(d.title) is \(minutesLabel(d.minutes, .long)) short before \(FitDecisions.dayName(d.deadline, now: now, calendar: cal))"
+            s.line = "\(d.title) is \(minutesLabel(d.minutes, .long)) short, due \(FitDecisions.dayName(d.deadline, now: now, calendar: cal))"
                 + (decisions.count > 1 ? ", and \(decisions.count - 1) more" : "")
         } else if let worst = slipped.filter({ $0.value >= 10 && byId[$0.key]?.isOpen == true }).max(by: { ($0.value, $1.key.uuidString) < ($1.value, $0.key.uuidString) }),
                   let item = byId[worst.key] {

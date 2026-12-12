@@ -112,7 +112,13 @@ final class NowActivityTests: XCTestCase {
         let es = Fx.timetable + [Fx.told("Homework", Fx.mon(17, 30), Fx.mon(18, 30), CategoryTree.studying)]
         let s = NowActivity.make(input(Fx.mon(18, 35), entries: es, items: [item], plan: plan))!
         XCTAssertEqual(s.card.kind, .upNext)
-        XCTAssertEqual(s.card.title, "Math unit test · 40m at 19:00")
+        XCTAssertEqual(s.card.title, "Math unit test · 40m", "the queue's next item is a forecast: no clock time")
+        var pinned = block
+        pinned.sourceId = "entry:x"
+        var chosen = plan
+        chosen.blocks = [pinned]
+        XCTAssertEqual(NowActivity.make(input(Fx.mon(18, 35), entries: es, items: [item], plan: chosen))?.card.title,
+                       "Math unit test · 40m at 19:00", "a session you pinned keeps its time")
         XCTAssertEqual(s.card.buttons.first?.action, "task:\(item.id.uuidString)")
         XCTAssertEqual(s.card.buttons.count, 1)
         let other = WorkItem(title: "Write UofTHacks application", kind: .application, due: Fx.mon(23, plusDays: 4))

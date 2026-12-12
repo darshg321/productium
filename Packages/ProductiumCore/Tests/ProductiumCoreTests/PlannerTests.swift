@@ -419,7 +419,9 @@ final class LevelingTests: XCTestCase {
         let crunch = Fx.input(now: Fx.mon(15, 30), items: [big])
         let short = DayStandings.make(plan: Planner.plan(crunch), input: crunch)
         XCTAssertFalse(short.onPace)
-        XCTAssertTrue(short.line.hasPrefix("Big is ") && short.line.hasSuffix(" short before tomorrow"), short.line)
+        XCTAssertTrue(short.line.hasPrefix("Big is ") && short.line.hasSuffix(" short, due tomorrow"), short.line)
+        XCTAssertEqual(TaskBoard.nextAsk(for: a, steps: [], plan: Planner.plan(input))?.day, Fx.cal.startOfDay(for: input.now),
+                       "a task's next work is a day and minutes, not a clock time")
     }
 
     func testTheQueueTakesGoalsInTurnAndWhatIsDueFirst() {
