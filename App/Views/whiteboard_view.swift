@@ -241,13 +241,15 @@ private struct WhiteboardDevices: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Pair a Browser") {
+                Section {
                     if WhiteboardClient() != nil { Text(ClaudeClient.defaultURL.absoluteString).textSelection(.enabled) }
                     if let code {
                         Text(code.code).font(.title.monospaced()).textSelection(.enabled)
                         Text("One use · expires after \(code.expiresIn / 60) minutes").foregroundStyle(.secondary)
                     }
                     Button("Get Pairing Code") { Task { await pair() } }
+                } header: { Text("Pair a Browser or Laptop") } footer: {
+                    Text("On the laptop, run productium-desk pair with the code: what it tracks lands in Today's drafts.")
                 }
                 Section("Connected Devices") {
                     ForEach(devices) { device in

@@ -116,3 +116,23 @@ extension AppModel {
         log(.log, "deck_guessed", ["day": key, "gaps": "\(n)"])
     }
 }
+
+extension AppModel {
+    /// v2.1 §3: posts today's context for the laptop, then applies what it tracked since the last pull.
+    func syncDesk() async {
+        guard let client = DeskClient() else { return }
+        let now = Date()
+        try? await client.post(DeskDay.make(entries: state.entries, plan: state.plan, items: state.items, book: state.dayRules,
+                                            tree: state.categories, schoolDay: isSchoolDay(now), now: now, calendar: cal))
+        let cursor = LocalStore.defaults.integer(forKey: LocalStore.Key.deskCursor)
+        guard let list = try? await client.cards(after: cursor) else { return }
+        LocalStore.defaults.set(list.cursor, forKey: LocalStore.Key.deskCursor)
+        var entries = state.entries
+        let n = DeskCards.apply(list.cards, entries: &entries, tree: state.categories, rules: state.categoryRules, items: state.items,
+                                now: Date())
+        guard n > 0 else { return }
+        state.entries = entries
+        afterLogChange()
+        commit(.replan, log: LogLine(.sensor, "desk_cards", ["cards": "\(n)"]))
+    }
+}

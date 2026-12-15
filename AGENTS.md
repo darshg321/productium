@@ -51,6 +51,7 @@ server/                    productium-server (Python, FastAPI): the group, seale
                            Whiteboard page (Excalidraw, esbuild); server/deploy has install.sh, site.caddy, the deploy hook
 scripts/test/              The dev-build test runner: sim.sh (CI simulator), device.sh (USB/Wi-Fi phone), smoke.txt
 scripts/inbox-eval/        Box evals against the real prompt (`run.sh`; `swift run -q InboxEval --v12-reference` offline)
+scripts/desk/              productium-desk, the laptop agent (v2.1 §3): `productium_desk.py`, `install.sh`, its user service
 .github/                   workflows/ios.yml (core tests, app compile, dev/main builds and releases), ui-test.yml,
                            deploy.yml; actions/app_setup (app identity, entitlements, xcodegen)
 project.yml, source.json   XcodeGen spec (app + widget targets); the SideStore source

@@ -3,6 +3,14 @@
 `server/` (Python, FastAPI) behind Caddy on the Pi. Its route list is the docstring at the top of
 `server/productium_server/app.py`; its port and body limits are `server/productium_server/defaults.py` (the one place).
 
+## v2.1: the laptop (plan_v2.1.md §3)
+
+`desk.py`: `POST /v1/desk/cards` (a Whiteboard session, so the laptop pairs with the same one-use code and never holds
+the API key) stores the laptop's tracked stretches, cleaned to id, times, activity, category, focus, confidence and a
+task id (`clean_card`: anything else, a screenshot, a title or a URL, is dropped); a stretch sent again replaces its
+card. `GET /v1/desk/cards?after=` (the phone) returns them with a cursor; cards are kept 14 days. `PUT /v1/desk/day`
+(the phone only) posts today's context (`DeskDay`), `GET` (the laptop) reads it. Caddy routes `/v1/desk/*` here.
+
 ## v2.0: the group (plan_v2.0.md §5.10)
 
 `POST /v1/g/:group/m/:member/nudge` (`{to, text}`, a line of up to 140 characters, `NUDGES_PER_DAY` per sender) and

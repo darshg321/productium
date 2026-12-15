@@ -46,5 +46,7 @@ enum LocalStore {
         static let deckGuessed = "deck.guessed"
         /// v2.1 §5: when each Shortcuts trigger last ran, by its title.
         static let automationsHeard = "automations.heard"
+        /// v2.1 §3: the last laptop card pulled (`DeskCardList.cursor`).
+        static let deskCursor = "desk.cursor"
     }
 }

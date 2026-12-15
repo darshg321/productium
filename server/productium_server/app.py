@@ -15,6 +15,9 @@ on localhost. Hosts and ports: deploy/install.sh and `defaults.py`.
   GET     /v1/backup/list                    [{at, bytes}], newest first (also for reading a backup by hand)
   GET     /v1/backup/proposal?after=         a backup staged for the phone to offer (204: none newer)
   /v1/wb/pair, /session(s)[/:id], /scene, /view/:client, /files/:id, /ops[/:id]   Whiteboard (`whiteboard.py`)
+  POST    /v1/desk/cards                     the laptop's tracked stretches (`desk.py`; a Whiteboard session or the phone)
+  GET     /v1/desk/cards?after=              those stretches, for the phone (`{cards, cursor}`)
+  PUT|GET /v1/desk/day                       today's context: the phone posts it, the laptop reads it
   GET     /, /whiteboard, /whiteboard/assets/*                             the Whiteboard page (built from web/)
   GET     /health                            liveness (only reachable on the Pi)
 
@@ -38,6 +41,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from . import defaults
 from .backups import BackupStore
 from .board import DAY, Board, clean, clean_activity, clean_nudge, ID
+from .desk import Desk, clean_card
 from .whiteboard import FILE_ID, MIME, OP_ID, Whiteboard, clean_op, element_problem
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -116,6 +120,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     board = Board(s.data_dir / "board.db")
     backups = BackupStore(s.data_dir / "backups", keep=s.backups_kept)
     wb = Whiteboard(s.data_dir)
+    desk = Desk(s.data_dir)
     upstream = httpx.AsyncClient(base_url=s.upstream, transport=transport, timeout=10)
     valid: dict[str, float] = {}
 
@@ -397,6 +402,36 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             return json_response({"error": "bad answer"}, 400)
         result = {k: str(body[k])[:200] for k in ("taskId", "title", "taskStatus", "error") if k in body}
         return json_response({"ok": await run(wb.answer_op, owner, oid, body["status"], result)})
+
+    # ----- the laptop (v2.1 §3) -----
+
+    @app.post("/v1/desk/cards")
+    async def desk_post(request: Request, owner: str = Depends(wb_user)):
+        body = await read_json(request, Desk.MAX_CARDS_BODY)
+        raw = body.get("cards") if isinstance(body, dict) else None
+        if not isinstance(raw, list) or len(raw) > Desk.MAX_CARDS:
+            return json_response({"error": f"cards must be a list of at most {Desk.MAX_CARDS}"}, 400)
+        cards = [c for c in map(clean_card, raw) if c]
+        stored = await run(desk.add, owner, cards)
+        return json_response({"stored": stored, "refused": len(raw) - len(cards)})
+
+    @app.get("/v1/desk/cards")
+    async def desk_pull(after: int = 0, owner: str = Depends(phone)):
+        cards, cursor = await run(desk.since, owner, after)
+        return json_response({"cards": cards, "cursor": cursor})
+
+    @app.api_route("/v1/desk/day", methods=["GET", "PUT"])
+    async def desk_day(request: Request, owner: str = Depends(wb_user)):
+        if request.method == "PUT":
+            if not request.headers.get("x-api-key"):
+                return json_response({"error": "only the phone posts the day"}, 403)
+            body = await read_json(request, Desk.MAX_DAY_BODY)
+            if not isinstance(body, dict):
+                return json_response({"error": "bad day"}, 400)
+            await run(desk.put_day, owner, body)
+            return json_response({"ok": True})
+        day = await run(desk.day, owner)
+        return json_response(day) if day else json_response({"error": "no day yet"}, 404)
 
     @app.get("/")
     @app.get("/whiteboard")

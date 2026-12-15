@@ -208,6 +208,7 @@ extension AppModel {
         await refreshServerUsage()
         await refreshSubscription()
         await refreshLeaderboards()
+        await syncDesk()
     }
 
     var signatureExpiry: Date? { Signature.expiry }

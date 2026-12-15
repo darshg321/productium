@@ -156,3 +156,48 @@ final class PhoneTriggerTests: XCTestCase {
         XCTAssertEqual(SetupProblems.find(x).first?.message, "It hasn't run in 4 days. Check it's still on in Shortcuts → Automation.")
     }
 }
+
+/// v2.1 §3: the laptop's stretches on the phone.
+final class DeskCardTests: XCTestCase {
+    let cal = Fx.cal
+
+    func card(_ id: String, _ s: Date, _ e: Date, _ activity: String, _ category: String, focus: String = "focused",
+              confidence: Double = 0.9, task: String? = nil) -> DeskCard {
+        DeskCard(id: id, start: s.timeIntervalSince1970, end: e.timeIntervalSince1970, activity: activity, category: category,
+                 focus: focus, confidence: confidence, task: task)
+    }
+
+    func testCardsBecomeSensorTimeStrongLoggedWeakDraftedAndAGrownStretchUpdates() throws {
+        let essay = WorkItem(title: "Chem lab report", kind: .assignment, due: Fx.mon(23, plusDays: 2))
+        var es: [Entry] = []
+        let tree = CategoryTree()
+        let cards = [card("s1", Fx.mon(16), Fx.mon(16, 30), "Chem lab report", "Work › Studying", task: essay.id.uuidString),
+                     card("s2", Fx.mon(16, 30), Fx.mon(16, 50), "YouTube", CategoryTree.scrolling, focus: "passive", confidence: 0.6)]
+        XCTAssertEqual(DeskCards.apply(cards, entries: &es, tree: tree, rules: CategoryRules(), items: [essay], now: Fx.mon(17)), 2)
+        XCTAssertEqual(es[0].taskId, essay.id)
+        XCTAssertEqual(es[0].category, tree.resolve("Work › Studying")?.id)
+        XCTAssertEqual(es[0].note, "laptop · focused")
+        XCTAssertFalse(Autopilot.isDraft(es[0], rules: CategoryRules()), "0.9: logged")
+        XCTAssertTrue(Autopilot.isDraft(es[1], rules: CategoryRules()), "0.6: a draft")
+        XCTAssertEqual(Autopilot.seenBy(es[1]), "seen on the laptop")
+        es[1].title = "Chem lecture"
+        es[1].category = CategoryTree.studying
+        es[1].filedByYou = true
+        let grown = [card("s2", Fx.mon(16, 30), Fx.mon(17), "YouTube", CategoryTree.scrolling, focus: "passive", confidence: 0.6)]
+        XCTAssertEqual(DeskCards.apply(grown, entries: &es, tree: tree, rules: CategoryRules(), items: [essay], now: Fx.mon(17)), 1)
+        XCTAssertEqual(es.count, 2)
+        XCTAssertEqual(es[1].end, Fx.mon(17))
+        XCTAssertEqual(es[1].title, "Chem lecture", "your fix stays")
+        XCTAssertFalse(String(data: try JSONEncoder().encode(es), encoding: .utf8)!.contains("youtube.com"), "no URLs")
+    }
+
+    func testDriftingInsideAWorkSessionEarnsNoXP() {
+        var es = [Fx.told("Essay", Fx.mon(16), Fx.mon(17), CategoryTree.studying)]
+        DeskCards.apply([card("d", Fx.mon(16, 20), Fx.mon(16, 30), "YouTube", CategoryTree.scrolling, focus: "drifting", confidence: 0.9)],
+                        entries: &es, tree: CategoryTree(), rules: CategoryRules(), items: [], now: Fx.mon(17))
+        var ledger = DayLedger()
+        Levels.refresh(&ledger, entries: es, items: [], goals: [], tiles: QuickStarts(), tree: CategoryTree(), since: Fx.mon(0),
+                       now: Fx.mon(18), calendar: cal)
+        XCTAssertEqual(ledger.days[DayKeys.key(Fx.mon(12), cal)]?.work, 50)
+    }
+}

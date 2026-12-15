@@ -25,6 +25,11 @@ How it got here, by version. Current behaviour is in the other docs; this is onl
 - Phone Trigger: charger at night and Sleep Focus start Sleep; home or school Wi-Fi ends the trip; a quiet automation
   shows on Today.
 
+**Phase 3, autopilot on the laptop**
+- `productium-desk` (scripts/desk): windows, idle time, Firefox history, rules, then Claude (a screenshot only when the
+  text is ambiguous) label each 5 minutes; stretches reach the phone through the server as sensor time or drafts.
+  Only tracked results leave the laptop. Drifting inside a work session earns no XP and gets a desktop notification.
+
 ## v1.9 (cleanup: `plan_v1.9.md`)
 
 No new features: bugs a full read of the code found, dead code removed, one implementation per job, files split by

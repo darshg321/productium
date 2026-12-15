@@ -210,14 +210,14 @@ public enum Levels {
         var h: UInt64 = 0xcbf29ce484222325 ^ setup
         for e in entries where e.source != .plan && (e.repeats != nil || (e.start < range.end && (e.end ?? now) > range.start)) {
             fnv(&h, e.id.uuidString.utf8)
-            fnv(&h, "\(Int(e.start.timeIntervalSince1970))|\(Int((e.end ?? (range.end > now ? now : range.end)).timeIntervalSince1970))|\(e.category)|\(e.taskId?.uuidString ?? "")|\(e.marks.count)".utf8)
+            fnv(&h, "\(Int(e.start.timeIntervalSince1970))|\(Int((e.end ?? (range.end > now ? now : range.end)).timeIntervalSince1970))|\(e.category)|\(e.taskId?.uuidString ?? "")|\(e.marks.count)|\(e.focus ?? 0)".utf8)
         }
         return h
     }
 
     static func setupMark(goals: [Goal], items: [WorkItem], tiles: QuickStarts) -> UInt64 {
         var h: UInt64 = 0xcbf29ce484222325
-        fnv(&h, "rollup 2".utf8)
+        fnv(&h, "rollup 3".utf8)
         for g in skillGoals(goals) { fnv(&h, "\(g.id)|\(g.measure)".utf8) }
         for i in items where i.goalId != nil { fnv(&h, "\(i.id)|\(i.goalId!)".utf8) }
         for t in tiles.buttons where t.goalId != nil { fnv(&h, "\(t.id)|\(t.goalId!)".utf8) }
@@ -242,6 +242,7 @@ public enum Levels {
             if ledger.days[key]?.mark != m {
                 var xp = DayXP(mark: m, work: 0, goals: [:])
                 let slices = TimeLog.past(log, in: range, now: now, calendar: cal)
+                let drift = DeskCards.drift(entries, in: range)
                 let tally = TimeLog.tally(slices)
                 xp.unlabelled = tally.unlabelled
                 xp.gaps = tally.open
@@ -250,7 +251,11 @@ public enum Levels {
                     if let group = tree.dayGroup(s.category, source: e.source) { xp.groups[group.rawValue, default: 0] += s.minutes }
                     guard !s.assumed || e.source == .calendar || e.entry.repeats != nil else { continue }
                     if TimeLog.isWork(s, tree: tree) {
-                        xp.work += s.minutes
+                        // v2.1 §6.2: drifting on the laptop inside a work session earns nothing.
+                        let lost = drift.reduce(0.0) { sum, d in
+                            sum + max(0, min(d.end, s.end).timeIntervalSince(max(d.start, s.start)))
+                        }
+                        xp.work += max(0, s.minutes - Int((lost / 60).rounded()))
                         if e.taskId.flatMap({ byId[$0] })?.isRequired == false { xp.open += s.minutes } else if e.taskId != nil { xp.required += s.minutes }
                     }
                     if let g = goal(for: e, goals: goals, items: byId, tiles: tiles, tree: tree) { xp.goals[g, default: 0] += s.minutes }
