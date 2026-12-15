@@ -8,10 +8,10 @@ final class BoxNounTests: XCTestCase {
     func testGoalAddChangeRemoveAndContext() {
         var s = BoxState(entries: Fx.timetable)
         let r = BoxApplier.apply([BoxOp(.goal, .add, BoxFields(category: "Work › Studying", target: 600, period: "week"))], to: &s, now: Fx.mon(9), calendar: cal)
-        XCTAssertEqual(r.lines, ["Goal: Studying at least 10h a week"])
+        XCTAssertEqual(r.lines, ["Goal: Studying at least 10 hr a week"])
         XCTAssertEqual(s.goals.first?.measure, .category(CategoryTree.studying))
         let ctx = BoxContext.make(BoxContextInput(now: Fx.mon(9), calendar: cal, state: s))
-        XCTAssertTrue(ctx.contains("Goals: \(s.goals[0].ref) Studying · 0m of 10h (week)"), ctx)
+        XCTAssertTrue(ctx.contains("Goals: \(s.goals[0].ref) Studying · 0 min of 10 hr (week)"), ctx)
         _ = BoxApplier.apply([BoxOp(.goal, .add, BoxFields(category: "unproductive", target: 60, atMost: true))], to: &s, now: Fx.mon(9), calendar: cal)
         XCTAssertEqual(s.goals.last?.measure, .group(.unproductive))
         let ch = BoxApplier.apply([BoxOp(.goal, .change, ref: s.goals[0].ref, BoxFields(target: 480))], to: &s, now: Fx.mon(9), calendar: cal)

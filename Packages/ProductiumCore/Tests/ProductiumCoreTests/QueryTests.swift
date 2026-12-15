@@ -41,7 +41,7 @@ final class QueryTests: XCTestCase {
         XCTAssertTrue(r.problems.isEmpty, "\(r.problems)")
         XCTAssertEqual(r.coverage.days, 28)
         XCTAssertEqual(r.coverage.daysWithData, 19)
-        XCTAssertEqual(QueryText.fill("{q1.total}", [r]), "19h")
+        XCTAssertEqual(QueryText.fill("{q1.total}", [r]), "19 hr")
     }
 
     func testAllMathAddsHomeworkToTheClass() {
@@ -78,7 +78,7 @@ final class QueryTests: XCTestCase {
         let r = run(TimeQuery(id: "q1", range: .init(last: "14d"), filter: .init(categories: [math]), compare: "previous"))
         XCTAssertEqual(r.total, 10 * 60)
         XCTAssertEqual(r.previousTotal, 9 * 60, "the earlier fortnight has the absence")
-        XCTAssertEqual(QueryText.fill("{q1.previous}", [r]), "9h")
+        XCTAssertEqual(QueryText.fill("{q1.previous}", [r]), "9 hr")
     }
 
     func testCountAndAveragePerDay() {
@@ -86,7 +86,7 @@ final class QueryTests: XCTestCase {
         XCTAssertEqual(count.total, 8)
         let avg = run(TimeQuery(id: "q2", range: .init(last: "28d"), filter: .init(categories: [math]), measure: "avgPerDay"))
         XCTAssertEqual(avg.total, Double(19 * 60) / 28, accuracy: 0.01)
-        XCTAssertEqual(QueryText.fill("{q2.avgPerDay}", [avg]), "41m", "divided once, not twice")
+        XCTAssertEqual(QueryText.fill("{q2.avgPerDay}", [avg]), "41 min", "divided once, not twice")
         XCTAssertEqual(QueryText.fill("{q1.avgPerDay}", [count]), "\(minutesLabel(Int((Double(8 * 45) / 28).rounded())))",
                        "minutes a day whatever the measure")
     }
@@ -113,7 +113,7 @@ final class QueryFillTests: XCTestCase {
         let rows = [QueryResult.Row(key: "math", label: "Math", value: 120), QueryResult.Row(key: "art", label: "Art", value: 30)]
         let r = result("q1", total: 150, previous: 180, rows: rows)
         XCTAssertEqual(QueryText.fill("{q1.total} ({q1.change} from {q1.previous}); top {q1.top}; {q1.rows}; {q1.days}", [r]),
-                       "2h 30m (−30m from 3h); top Math (2h); Math 2h, Art 30m; 5 of 7 days")
+                       "2 hr 30 min (−30 min from 3 hr); top Math (2 hr); Math 2 hr, Art 30 min; 5 of 7 days")
         XCTAssertEqual(QueryText.fill("{q1.change} {q2.total}", [result("q1", total: 60)]), "{q1.change} {q2.total}",
                        "no previous period, no change; an unknown query stays as written")
         XCTAssertEqual(QueryText.fill("{q1.top}", [result("q1", total: 0)]), "nothing")

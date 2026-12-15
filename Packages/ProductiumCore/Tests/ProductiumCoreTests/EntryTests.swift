@@ -154,7 +154,7 @@ final class EntryTests: XCTestCase {
                          category: CategoryTree.studying, alert: Alert(.notify, minutesBefore: 5), source: .plan)
         let range = DateInterval(start: Fx.mon(12), end: Fx.mon(12, plusDays: 1))
         func occ() -> [DayEntry] { Days.expand([sleep, dentist, quiz], in: range, now: Fx.mon(12), calendar: cal) }
-        XCTAssertEqual(EntryAlerts.due(occ(), now: Fx.mon(12)).map(\.title), ["Good morning", "Dentist in 30m", "Quiz review in 5m"])
+        XCTAssertEqual(EntryAlerts.due(occ(), now: Fx.mon(12)).map(\.title), ["Good morning", "Dentist in 30 min", "Quiz review in 5 min"])
         XCTAssertEqual(EntryAlerts.alarms(occ(), now: Fx.mon(12), allowed: true).map(\.title), ["Good morning"])
         XCTAssertTrue(EntryAlerts.alarms(occ(), now: Fx.mon(12), allowed: false).isEmpty)
         sleep.marks["2026-11-16"] = .skipped

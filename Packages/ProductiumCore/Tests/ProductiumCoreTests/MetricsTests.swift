@@ -163,7 +163,7 @@ final class MetricsTests: XCTestCase {
         XCTAssertTrue(noticed(days: 13, planted: true).isEmpty, "13 days isn't enough")
         let found = noticed(days: 21, planted: true)
         XCTAssertEqual(found.count, 1)
-        XCTAssertTrue(found[0].text.hasPrefix("Noticed: On days with 8h+ of sleep, you had "), found[0].text)
+        XCTAssertTrue(found[0].text.hasPrefix("Noticed: On days with 8 hr+ of sleep, you had "), found[0].text)
         XCTAssertTrue(found[0].text.contains("more focus"), found[0].text)
         for seed: UInt64 in 1...20 {
             XCTAssertTrue(noticed(days: 28, planted: false, seed: seed).isEmpty, "noise, seed \(seed)")

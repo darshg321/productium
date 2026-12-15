@@ -96,7 +96,7 @@ final class BoxTests: XCTestCase {
         XCTAssertEqual(r.rows.count, 3)
         XCTAssertEqual(r.rows.map(\.value), [60, 60, 60])
         XCTAssertTrue(r.problems.isEmpty, r.problems.description)
-        XCTAssertEqual(QueryText.fill("Math: {q1.total}, {q1.avgPerDay}/day", [r]), "Math: 3h, 1h/day")
+        XCTAssertEqual(QueryText.fill("Math: {q1.total}, {q1.avgPerDay}/day", [r]), "Math: 3 hr, 1 hr/day")
     }
 
     func testQueryUnknownNamesAreProblemsNotEmptyCharts() {

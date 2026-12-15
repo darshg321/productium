@@ -304,9 +304,9 @@ public enum NudgePlanner {
     static func morning(_ w: WakePlan, input: NudgeInput) -> PlannedNudge? {
         let key = Int(input.calendar.startOfDay(for: w.wake).timeIntervalSince1970)
         let day = input.plan.budget(on: w.wake, calendar: input.calendar).flatMap { $0.left > 0 && !$0.queue.isEmpty ? $0 : nil }
-        let title = day.map { "Today: \(minutesLabel($0.left, .long))" } ?? "Good morning"
+        let title = day.map { "Today: \(minutesLabel($0.left))" } ?? "Good morning"
         let body = day.map { d in
-            "First: \(d.queue[0].title) (\(minutesLabel(d.queue[0].minutes, .long)))" + (d.queue.count > 1 ? ", then \(d.queue.count - 1) more." : ".")
+            "First: \(d.queue[0].title) (\(minutesLabel(d.queue[0].minutes)))" + (d.queue.count > 1 ? ", then \(d.queue.count - 1) more." : ".")
         }.map { $0 + " How are you feeling?" } ?? "How are you feeling?"
         var brief = PlannedNudge(id: "plan.morning.\(key)", kind: .morning, at: w.wake, title: title, body: body,
                                  itemId: day?.queue[0].itemId, deeplink: "productium://today")
@@ -327,7 +327,7 @@ public enum NudgePlanner {
         let session = min(top.minutes, max(block.minutes, 5))
         return PlannedNudge(id: "plan.free.\(DayKeys.key(now, cal))", kind: .start, at: max(window.start, now.addingTimeInterval(60)),
                             title: "Free now: \(top.title)",
-                            body: "\(minutesLabel(session, .long)) of today's \(minutesLabel(today.left, .long)).",
+                            body: "\(minutesLabel(session)) of today's \(minutesLabel(today.left)).",
                             blockId: block.id, itemId: top.itemId, deeplink: "productium://now")
     }
 

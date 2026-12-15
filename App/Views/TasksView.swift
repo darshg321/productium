@@ -114,9 +114,9 @@ struct TaskSummaryCard: View {
             if s.minutesLeft > 0 {
                 VStack(alignment: .leading, spacing: 6) {
                     AdaptiveStack(spacing: 2) {
-                        Text("\(minutesLabel(s.minutesLeft, .long)) of work left").font(.subheadline.weight(.semibold))
+                        Text("\(minutesLabel(s.minutesLeft)) of work left").font(.subheadline.weight(.semibold))
                         Spacer()
-                        Text("\(minutesLabel(s.minutesPlanned, .long)) planned").font(.subheadline).foregroundStyle(.secondary)
+                        Text("\(minutesLabel(s.minutesPlanned)) planned").font(.subheadline).foregroundStyle(.secondary)
                     }
                     ProgressView(value: Double(s.minutesPlanned), total: Double(max(1, s.minutesLeft)))
                         .tint(s.minutesPlanned >= s.minutesLeft ? Theme.focus : .orange)
@@ -179,7 +179,7 @@ struct TaskRow: View {
                     .font(.caption)
                     if item.isOpen {
                         if let n = next {
-                            Label("\(Theme.dayTitle(n.day, calendar: model.cal)) · \(minutesLabel(n.minutes, .long))", systemImage: "list.number")
+                            Label("\(Theme.dayTitle(n.day, calendar: model.cal)) · \(minutesLabel(n.minutes))", systemImage: "list.number")
                                 .font(.caption).foregroundStyle(Theme.focus)
                         } else if left > 0 && item.due > now {
                             Label("Not planned yet", systemImage: "calendar.badge.exclamationmark")
@@ -195,7 +195,7 @@ struct TaskRow: View {
                                 .accessibilityLabel("Not enough time planned")
                         }
                         if left > 0 {
-                            Text(minutesLabel(left, .long)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(minutesLabel(left)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
                         if steps.isEmpty && logged > 0 {
                             ProgressView(value: min(1, Double(logged) / Double(max(1, logged + left))))

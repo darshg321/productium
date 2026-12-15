@@ -326,7 +326,7 @@ public enum ReviewFindings {
     public static func applyTitle(_ f: ReviewFinding, goals: [Goal], items: [WorkItem]) -> String {
         switch f.change {
         case .goal(let id, let minutes):
-            return "Set \(goals.first { $0.id == id }?.title ?? "the goal") to \(minutesLabel(minutes, .long)) a week"
+            return "Set \(goals.first { $0.id == id }?.title ?? "the goal") to \(minutesLabel(minutes)) a week"
         case .insight(.knob(let key, let to)): return "Set \(Registry.knobs.first { $0.key == key }?.note ?? key) to \(Knobs.format(to))"
         case .insight(.starterStep(let parent, let title, let minutes)):
             return "First step for \(items.first { $0.id == parent }?.title ?? "it"): \(title) (\(minutes) min)"

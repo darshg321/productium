@@ -52,6 +52,9 @@ How it got here, by version. Current behaviour is in the other docs; this is onl
   labels, chart axes and the queue ring stop growing where their geometry is fixed; Schedule opens at the current hour
   (its scroll targets all sat at midnight); the queue is titled Queue and doesn't offer Start for what's running; a
   goal's name and progress are kept apart; the Board's empty state has an Add Key action; no "sleep streak 0".
+- Darsh's review: one duration format everywhere ("25 min", "2 hr 30 min"; the planner goldens changed only in that);
+  on iOS 26 Today drops the running card for the tab bar accessory (now with Pause, and a tap for the full controls);
+  mood comes first on Today in the morning.
 
 ## v1.9 (cleanup: `plan_v1.9.md`)
 

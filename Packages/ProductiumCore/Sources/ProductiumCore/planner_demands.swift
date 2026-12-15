@@ -51,7 +51,7 @@ extension Planner.Context {
             let day = Days.dayInterval(days[di].start, cal)
             var d = Planner.Demand(item: item, minutes: minutes, earliest: max(day.start, input.now), latest: min(day.end.addingTimeInterval(-1), item.due),
                                    preferredDay: di, isReview: false, title: item.title,
-                                   hint: "No finish line on this one: put in about \(minutesLabel(share, .long)) and stop.")
+                                   hint: "No finish line on this one: put in about \(minutesLabel(share)) and stop.")
             d.daily = true
             return d
         }

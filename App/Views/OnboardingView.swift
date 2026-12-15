@@ -263,7 +263,7 @@ struct OnboardingView: View {
             Text("Teens need 8 to 10 hours. Your bedtime gets worked back from when you have to be up, which comes from your first class and how long it takes you to get there.")
                 .lineSpacing(3)
             Stepper(value: $m.state.prefs.sleepNeedMinutes, in: 480...600, step: 15) {
-                Text("About \(minutesLabel(model.state.prefs.sleepNeedMinutes, .long)) a night").font(.headline)
+                Text("About \(minutesLabel(model.state.prefs.sleepNeedMinutes)) a night").font(.headline)
             }
             Text("For next Monday: up at \(wake.wake.hm) and in bed by \(wake.wake.addingTimeInterval(-Double(model.state.prefs.sleepNeedMinutes) * 60).hm).")
                 .foregroundStyle(.secondary)

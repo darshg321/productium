@@ -5,7 +5,9 @@ Views only render and call `AppModel`; logic is in core.
 ## v2.0 screens (plan_v2.0.md §5.11)
 
 - v2.1 §4.1: five tabs, Today · Schedule · Board (`WhiteboardView(inTab:)`, its web view kept alive) · Tasks · Review;
-  on iOS 26 the running session (or the streak and Start Next) is the tab bar accessory. Today's and Tasks' Whiteboard
+  on iOS 26 the running session (or the streak and Start Next) is the tab bar accessory, with Pause and Stop; a tap
+  opens `RunningSheet` with the full `RunningCard`, which Today shows itself only before iOS 26. Mood sits under the
+  streak header from 4 am to noon, at the bottom after. Today's and Tasks' Whiteboard
   buttons are gone. §4.3: a task's Details section (`task_details_section.swift`) and Today's one mention of tasks
   starting soon without details (`DetailsMention`). §11.2: hold the Box's mic to talk (`VoiceButton`, `VoiceInput`:
   on-device speech, audio never kept); the Voice widget and control open `productium://voice` listening.
@@ -29,8 +31,8 @@ Views only render and call `AppModel`; logic is in core.
 ## 11. UI structure (iOS design language, no custom chrome)
 
 Four tabs (`RootView`): Today · Schedule · Tasks · Review; Settings is behind Review's gear. Day titles say Today,
-Tomorrow or Yesterday, else the date; clock and duration text come from core (`TimeText`: "9:05"; `minutesLabel(m, .long)`:
-"1 hr 30 min").
+Tomorrow or Yesterday, else the date; clock and duration text come from core (`TimeText`: "9:05"; `minutesLabel(m)`:
+"1 hr 30 min", the one duration format on screen since v2.1).
 - **Today** (`today_view.swift`, cards in `today_cards.swift` and `today_next.swift`), top to bottom: the date line
   with what Claude is doing in the background (`AppModel.aiWorking`), the running entry (or a paused session) as one
   row, the Box (compose field and thread: receipts, Approve / Decline, Undo, charts), the alert card (`AlertCard`, one

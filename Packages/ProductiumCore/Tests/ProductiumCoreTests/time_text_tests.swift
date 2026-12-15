@@ -21,8 +21,8 @@ final class TimeTextTests: XCTestCase {
     }
 
     func testMinutesLabel() {
-        XCTAssertEqual([0, 45, 60, 90, 125].map { minutesLabel($0) }, ["0m", "45m", "1h", "1h 30m", "2h 5m"])
-        XCTAssertEqual([0, 45, 60, 90, 125].map { minutesLabel($0, .long) }, ["0 min", "45 min", "1 hr", "1 hr 30 min", "2 hr 5 min"])
+        XCTAssertEqual([0, 45, 60, 90, 125].map { minutesLabel($0) }, ["0 min", "45 min", "1 hr", "1 hr 30 min", "2 hr 5 min"])
+        XCTAssertEqual([0, 45, 60, 90, 125].map { minutesLabel($0) }, ["0 min", "45 min", "1 hr", "1 hr 30 min", "2 hr 5 min"])
     }
 
     // One median everywhere: the upper of the two middle values for an even count (a real sample, not a mean).

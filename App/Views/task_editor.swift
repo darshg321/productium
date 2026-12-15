@@ -142,7 +142,7 @@ struct TaskEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             Label(s.line, systemImage: "clock.arrow.circlepath").font(.subheadline).foregroundStyle(.secondary)
             if let m = s.minutes, !usedSuggestion {
-                Button("Use \(minutesLabel(m, .long))") {
+                Button("Use \(minutesLabel(m))") {
                     likely = String(m)
                     usedSuggestion = true
                 }

@@ -30,7 +30,7 @@ struct SettingsView: View {
             }
 
             Section {
-                row("Sleep", "bed.double.fill", Theme.sleep, minutesLabel(p.sleepNeedMinutes, .long)) { SleepSettings() }
+                row("Sleep", "bed.double.fill", Theme.sleep, minutesLabel(p.sleepNeedMinutes)) { SleepSettings() }
                 row("Screen Time", "hourglass", Theme.screen, nil) { ScreenTimeSettings() }
                 row("Notifications", "bell.badge.fill", .red, model.state.integrations.notifications ? p.nudges.level.title : "Off") { NotificationsSettings() }
             }

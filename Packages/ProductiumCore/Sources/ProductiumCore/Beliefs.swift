@@ -85,7 +85,7 @@ public struct Belief: Codable, Hashable, Identifiable, Sendable {
         switch unit {
         case "min":
             let m = Int(v.rounded())
-            return m >= 60 ? (m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) min") : "\(m) min"
+            return minutesLabel(m)
         case "time":
             let m = Int(v.rounded())
             return TimeOfDay(minutes: m).label

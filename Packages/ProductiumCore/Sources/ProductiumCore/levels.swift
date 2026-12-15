@@ -180,8 +180,7 @@ public enum Levels {
 
     /// "41 h 20 m", "3 h", "40 m".
     public static func hours(_ minutes: Int) -> String {
-        let (h, m) = (minutes / 60, minutes % 60)
-        return h == 0 ? "\(m) m" : m == 0 ? "\(h) h" : "\(h) h \(m) m"
+        minutesLabel(minutes)
     }
 
     /// The goals that are skills: time to put in, not a limit to stay under.
@@ -541,7 +540,7 @@ public enum SessionFeels {
             guard next != left, next >= 5 else { return }
             let done = TaskProgress.logged(item.id, entries: entries, now: now)
             items[k].reviseEstimate(done + next, bounds: item.estimateBounds.map { EstimateBounds(lower: $0.lower, likely: done + next, upper: max($0.upper, done + next)) } ?? nil)
-            lines.append("\(item.title): \(minutesLabel(left, .long)) → \(minutesLabel(next, .long)) left")
+            lines.append("\(item.title): \(minutesLabel(left)) → \(minutesLabel(next)) left")
         }
         resize(t, left: TaskProgress.remaining(items[t], entries: entries, now: now))
         if let parent = items[t].parentId,

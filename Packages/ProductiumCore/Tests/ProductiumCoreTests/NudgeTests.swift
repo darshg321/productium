@@ -41,7 +41,7 @@ final class NudgeTests: XCTestCase {
         XCTAssertEqual(free.title, "Free now: Essay")
         XCTAssertEqual(free.itemId, e.id)
         XCTAssertEqual(free.at, plan.study(for: e.id).first?.start, "when the next free window opens")
-        XCTAssertTrue(free.body.hasSuffix("of today's \(minutesLabel(today.left, .long))."), free.body)
+        XCTAssertTrue(free.body.hasSuffix("of today's \(minutesLabel(today.left))."), free.body)
         XCTAssertEqual(free.kind.category, .start, "it carries a Start button")
         let close = n[1]
         XCTAssertEqual(close.title, "Confirm today")
@@ -50,7 +50,7 @@ final class NudgeTests: XCTestCase {
         let morning = n[3]
         XCTAssertEqual(morning.at, plan.wakePlans.first?.wake, "at wake")
         XCTAssertTrue(morning.silent)
-        XCTAssertEqual(morning.title, "Today: \(minutesLabel(tomorrow.left, .long))")
+        XCTAssertEqual(morning.title, "Today: \(minutesLabel(tomorrow.left))")
         XCTAssertTrue(morning.body.hasPrefix("First: Essay ("), morning.body)
         XCTAssertTrue(morning.body.hasSuffix("How are you feeling?"), "v2.1 §9: the day's first tap is mood")
         XCTAssertEqual(morning.kind.category, .morning)

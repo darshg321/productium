@@ -104,7 +104,7 @@ final class TimeLogTests: XCTestCase {
         XCTAssertEqual(f.total, 150)
         XCTAssertEqual(f.focused, 60)
         XCTAssertEqual(f.best, "morning")
-        XCTAssertEqual(f.line(days: 14), "Focus ratings (14 days): 2h 30m rated, 40% focused; morning 100% of 1h, evening 0% of 1h 30m")
+        XCTAssertEqual(f.line(days: 14), "Focus ratings (14 days): 2 hr 30 min rated, 40% focused; morning 100% of 1 hr, evening 0% of 1 hr 30 min")
         XCTAssertNil(TimeLog.focusStats([], in: Days.dayInterval(Fx.mon(12), cal), calendar: cal).line(days: 14))
     }
 

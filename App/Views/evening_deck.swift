@@ -95,7 +95,7 @@ struct CloseDaySheet: View {
 
     private func draft(_ card: DeckCard) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("\(TimeText.clock(card.start, model.cal))–\(TimeText.clock(card.end, model.cal)) · \(minutesLabel(card.minutes, .long))")
+            Text("\(TimeText.clock(card.start, model.cal))–\(TimeText.clock(card.end, model.cal)) · \(minutesLabel(card.minutes))")
                 .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             Text(card.question ?? card.title ?? "Something").font(.title3.weight(.semibold))
             if card.question == nil, let c = card.category {

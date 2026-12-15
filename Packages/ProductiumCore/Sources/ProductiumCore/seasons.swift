@@ -99,7 +99,7 @@ public enum Seasons {
         if streak >= 14 { badges.append(SeasonBadge(id: "streak", title: "\(streak)-day streak", symbol: "flame.fill")) }
         if nights >= 20 { badges.append(SeasonBadge(id: "sleep", title: "\(nights) nights on target", symbol: "moon.stars.fill")) }
         for (name, minutes) in skills where minutes >= 20 * 60 {
-            badges.append(SeasonBadge(id: "hours.\(name)", title: "\(minutes / 60) h of \(name)", symbol: "graduationcap.fill"))
+            badges.append(SeasonBadge(id: "hours.\(name)", title: "\(minutes / 60) hr of \(name)", symbol: "graduationcap.fill"))
         }
         let exams = state.taskHistory.records.filter { [.test, .quiz].contains($0.kind) && term.interval.contains($0.due)
             && $0.outcome == .done && $0.closedAt <= $0.due && $0.actual >= 30 }

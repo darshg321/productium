@@ -26,7 +26,7 @@ public struct ReviewPage: Sendable {
         public var line: String {
             let days = daysLeft <= 0 ? "due today" : daysLeft == 1 ? "1 day left" : "\(daysLeft) days left"
             guard let left else { return "\(Levels.hours(hoursIn)) in · \(days)" }
-            return "\(minutesLabel(left, .long)) left · \(days)" + (short > 0 ? " · \(minutesLabel(short, .long)) short" : "")
+            return "\(minutesLabel(left)) left · \(days)" + (short > 0 ? " · \(minutesLabel(short)) short" : "")
         }
     }
 

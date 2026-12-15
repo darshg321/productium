@@ -29,9 +29,9 @@ struct BudgetCard: View {
                     .frame(width: 84, height: 84)
                     .dynamicTypeSize(...DynamicTypeSize.xLarge)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Queue: \(minutesLabel(standing.done, .long)) of \(minutesLabel(standing.share, .long)) done")
+                    .accessibilityLabel("Queue: \(minutesLabel(standing.done)) of \(minutesLabel(standing.share)) done")
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(standing.share == 0 ? "Nothing required today" : "\(minutesLabel(standing.done, .long)) of \(minutesLabel(standing.share, .long))")
+                        Text(standing.share == 0 ? "Nothing required today" : "\(minutesLabel(standing.done)) of \(minutesLabel(standing.share))")
                             .font(.subheadline.weight(.semibold))
                         Text(standing.line).font(.subheadline).foregroundStyle(standing.onPace ? Color.secondary : Color.orange)
                             .fixedSize(horizontal: false, vertical: true)
@@ -105,7 +105,7 @@ struct BudgetCard: View {
                 IconTile(symbol: item?.kind.symbol ?? "pencil.line", color: color, size: primary ? 38 : 30)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(q.title).font(primary ? .headline : .body).lineLimit(2)
-                    Text(minutesLabel(q.minutes, .long) + (q.isReview ? " · review" : "") + (picked ? " · a group pick" : ""))
+                    Text(minutesLabel(q.minutes) + (q.isReview ? " · review" : "") + (picked ? " · a group pick" : ""))
                         .font(.subheadline).foregroundStyle(.secondary)
                     if primary, let item, let how = NextActions.how(item, hint: q.hint, items: model.state.items) {
                         Text(how).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
@@ -217,7 +217,7 @@ struct GapPiecesSheet: View {
                     Text("Minutes after a name set its length; the last one takes what's left.")
                 }
                 ForEach(Array(pieces.enumerated()), id: \.element.id) { i, p in
-                    Section("\(p.start.hm) – \(p.end.hm) · \(minutesLabel(p.minutes, .long))") {
+                    Section("\(p.start.hm) – \(p.end.hm) · \(minutesLabel(p.minutes))") {
                         TextField("What was it?", text: Binding(get: { pieces[i].title ?? "" }, set: { new in
                             pieces[i].title = new.isEmpty ? nil : new
                             pieces[i].unlabelled = false

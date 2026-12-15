@@ -125,8 +125,8 @@ public struct TaskHistory: Codable, Hashable, Sendable {
         let actual = recent.reduce(0) { $0 + $1.actual } / recent.count
         let estimate = recent.reduce(0) { $0 + ($1.originalEstimate ?? $1.estimate) } / recent.count
         var line = actual >= 5
-            ? "The last \(r.of) \(noun) got about \(minutesLabel(actual, .long)) each, against \(minutesLabel(estimate, .long)) estimated"
-            : "The last \(r.of) \(noun) got little time before they were due (\(minutesLabel(estimate, .long)) estimated each)"
+            ? "The last \(r.of) \(noun) got about \(minutesLabel(actual)) each, against \(minutesLabel(estimate)) estimated"
+            : "The last \(r.of) \(noun) got little time before they were due (\(minutesLabel(estimate)) estimated each)"
         if let h = r.lateHour { line += "; most of it after \(h % 12 == 0 ? 12 : h % 12) pm" }
         else if r.usualPutOff >= 2 { line += "; they usually moved \(Int(r.usualPutOff.rounded())) times before starting" }
         return line

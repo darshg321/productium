@@ -28,7 +28,7 @@ public struct TomorrowBrief: Hashable, Sendable {
 
     /// "1 hr 30 min of work planned" / "No work planned".
     public var workLine: String {
-        workMinutes > 0 ? "\(minutesLabel(workMinutes, .long)) of work planned" : "No work planned"
+        workMinutes > 0 ? "\(minutesLabel(workMinutes)) of work planned" : "No work planned"
     }
 
     /// nil before tonight's wind-down (the plan's block, or bedtime minus `windDownMinutes`), and after midnight.

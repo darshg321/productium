@@ -50,7 +50,7 @@ final class NowActivityTests: XCTestCase {
         let s = try XCTUnwrap(NowActivity.make(input(Fx.mon(14, 52), plan: plan(blocks: [sleep]))))
         XCTAssertEqual(s.card.kind, .classEnding)
         XCTAssertEqual(s.card.title, "School ends in 8 min")
-        XCTAssertEqual(s.card.subtitle, "Free 7 h 30 m · top item: Essay")
+        XCTAssertEqual(s.card.subtitle, "Free 7 hr 30 min · top item: Essay")
         XCTAssertEqual(s.card.buttons.map(\.action), ["task:\(essay.id.uuidString)"])
         XCTAssertEqual(s.until, Fx.mon(15))
         XCTAssertEqual(s.then?.kind, .freeNow)

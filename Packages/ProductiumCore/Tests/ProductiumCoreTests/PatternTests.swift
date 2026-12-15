@@ -30,7 +30,7 @@ final class PatternTests: XCTestCase {
         }
         let p = PatternFinder.find(entries: log, tree: CategoryTree(), now: Fx.mon(8), calendar: cal)
         let after = p.first { $0.kind == .after }
-        XCTAssertEqual(after?.text, "You lose about 40m after extracurricular on Tuesdays (scrolling, 4 of the last 4)")
+        XCTAssertEqual(after?.text, "You lose about 40 min after extracurricular on Tuesdays (scrolling, 4 of the last 4)")
         XCTAssertEqual(after?.evidence.count, 4)
         XCTAssertTrue(p.contains { $0.kind == .earlyStart && $0.text.hasPrefix("Days you start before 10 have") })
         XCTAssertTrue(p.contains { $0.kind == .weekday })

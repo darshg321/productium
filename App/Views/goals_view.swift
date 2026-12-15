@@ -87,7 +87,7 @@ struct GoalsEditor: View {
                 .font(.subheadline).foregroundStyle(.secondary)
             if let goal, goal.target > 0 {
                 let p = model.progress(goal)
-                Text("This \(goal.period.rawValue): \(minutesLabel(p.value, .long)) of \(minutesLabel(goal.target, .long))")
+                Text("This \(goal.period.rawValue): \(minutesLabel(p.value)) of \(minutesLabel(goal.target))")
                     .font(.caption).foregroundStyle(p.met ? Color.green : Color.secondary)
             }
         }
@@ -122,7 +122,7 @@ struct GoalForm: View {
                 Section {
                     Toggle("This Is a Limit", isOn: $isLimit)
                     if isLimit {
-                        Stepper(value: $minutes, in: 15...600, step: 15) { LabeledContent("At Most a Day", value: minutesLabel(minutes, .long)) }
+                        Stepper(value: $minutes, in: 15...600, step: 15) { LabeledContent("At Most a Day", value: minutesLabel(minutes)) }
                     } else {
                         Stepper(value: $hours, in: 0.5...40, step: 0.5) { LabeledContent("Weekly Target", value: Levels.hours(Int(hours * 60))) }
                     }

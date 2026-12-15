@@ -11,7 +11,7 @@ struct SleepSettings: View {
         List {
             Section {
                 Stepper(value: $m.state.prefs.sleepNeedMinutes, in: 450...600, step: 15) {
-                    LabeledContent("Sleep need", value: minutesLabel(model.state.prefs.sleepNeedMinutes, .long))
+                    LabeledContent("Sleep need", value: minutesLabel(model.state.prefs.sleepNeedMinutes))
                 }
                 Toggle("Plan Sleep", isOn: Binding(
                     get: { model.state.prefs.planSleep ?? (model.state.prefs.assumeRoutines != false) },
@@ -23,7 +23,7 @@ struct SleepSettings: View {
                 ))
                 if model.state.prefs.assumeRoutines != false {
                     Stepper(value: $m.state.prefs.windDownMinutes, in: 15...60, step: 5) {
-                        LabeledContent("Wind-down", value: minutesLabel(model.state.prefs.windDownMinutes, .long))
+                        LabeledContent("Wind-down", value: minutesLabel(model.state.prefs.windDownMinutes))
                     }
                 }
             } footer: {

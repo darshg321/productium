@@ -180,14 +180,24 @@ private extension View {
 
 private struct RunningAccessory: View {
     @Environment(AppModel.self) private var model
+    @State private var showRunning = false
 
     var body: some View {
         HStack(spacing: 10) {
             if let r = model.running {
-                Image(systemName: "record.circle").foregroundStyle(.orange)
-                Text(r.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Spacer(minLength: 4)
-                Text(timerInterval: r.start...Date.distantFuture, countsDown: false).monospacedDigit().font(.subheadline)
+                Button { showRunning = true } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "record.circle").foregroundStyle(.orange)
+                        Text(r.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(timerInterval: r.start...Date.distantFuture, countsDown: false).monospacedDigit().font(.subheadline)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows Done, Pause and when it started")
+                Button { model.pauseRunning(source: "accessory") } label: { Image(systemName: "pause.fill") }
+                    .accessibilityLabel("Pause")
                 Button { model.stopRunning(source: "accessory") } label: { Image(systemName: "stop.fill") }
                     .accessibilityLabel("Stop")
             } else {
@@ -198,5 +208,26 @@ private struct RunningAccessory: View {
             }
         }
         .padding(.horizontal, 14)
+        .sheet(isPresented: $showRunning) { RunningSheet().modifier(TestTextSize(size: model.testTextSize)) }
+    }
+}
+
+/// The running card's full controls (Done, Pause, Stop, when it started), from the accessory.
+private struct RunningSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if let r = model.running { RunningCard(entry: r).padding(16) }
+            }
+            .background(Theme.background)
+            .navigationTitle("Running")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .onChange(of: model.running == nil) { _, gone in if gone { dismiss() } }
+        }
+        .presentationDetents([.medium])
     }
 }

@@ -12,7 +12,7 @@ public enum MoodReplan {
         let newGoal = DailyGoal.adjusted(goal, for: mood)
         var parts: [String] = []
         if newGoal < goal { parts.append("today's goal \(newGoal) XP") }
-        if asks <= was - 5 { parts.append(asks == 0 ? "no more work planned today" : "\(minutesLabel(asks, .long)) of work left today (was \(minutesLabel(was, .long)))") }
+        if asks <= was - 5 { parts.append(asks == 0 ? "no more work planned today" : "\(minutesLabel(asks)) of work left today (was \(minutesLabel(was)))") }
         if low, order(before) != order(after), !order(after).isEmpty { parts.append("lighter items first") }
         if parts.isEmpty { return cause == "Noted" ? "Noted. Today's plan stays as it is." : "\(cause) → today's plan stays as it is." }
         return "\(cause) → " + parts.joined(separator: ", ") + "."

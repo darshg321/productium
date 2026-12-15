@@ -89,7 +89,7 @@ final class LeaderboardTests: XCTestCase {
         XCTAssertEqual(progress.closed.count, 2)
         XCTAssertEqual(progress.streak, 2)
         XCTAssertEqual(progress.budgetLine, "No queue today", "a tracking-only partner")
-        XCTAssertEqual(progress.levelLine, "Level 0 · 0 m")
+        XCTAssertEqual(progress.levelLine, "Level 0 · 0 min")
         XCTAssertFalse(progress.closedToday(Fx.mon(12), calendar: cal))
     }
 }

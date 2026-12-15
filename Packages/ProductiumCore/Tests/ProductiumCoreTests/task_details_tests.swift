@@ -18,7 +18,7 @@ final class TaskDetailsTests: XCTestCase {
         var essay = WorkItem(title: "History essay", kind: .essay, due: Fx.mon(23, plusDays: 4), estimateMinutes: 120)
         essay.needsDetails = true
         let line = TaskDetailEstimates.apply(TaskDetails(kind: .written, units: 4, sources: 2), to: &essay, history: history)
-        XCTAssertEqual(line, "4 pages at 50 min a page (your last 3): 2 h → 3 h 50 m")
+        XCTAssertEqual(line, "4 pages at 50 min a page (your last 3): 2 hr → 3 hr 50 min")
         XCTAssertEqual(essay.estimateMinutes, 230)
         XCTAssertEqual(essay.originalEstimate, 120)
         XCTAssertNil(essay.needsDetails)
@@ -36,7 +36,7 @@ final class TaskDetailsTests: XCTestCase {
         }
         let lab = WorkItem(title: "Lab", kind: .assignment, due: Fx.mon(23, plusDays: 3), estimateMinutes: 60)
         XCTAssertEqual(TaskDetailEstimates.estimate(TaskDetails(kind: .other, note: "write up"), item: lab, history: history)?.line,
-                       "Your last 3 assignments took 1.5× your first estimate: 1 h → 1 h 30 m")
+                       "Your last 3 assignments took 1.5× your first estimate: 1 hr → 1 hr 30 min")
     }
 
     func testNewTasksNeedDetailsAndTodaySaysSoOnce() {

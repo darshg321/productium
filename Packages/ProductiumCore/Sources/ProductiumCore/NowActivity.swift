@@ -183,7 +183,7 @@ public enum NowActivity {
     }
 
     static func freeNowCard(_ top: QueueItem, _ x: NowInput) -> NowCard {
-        NowCard(kind: .freeNow, title: "Free now: \(top.title)", subtitle: "\(minutesLabel(top.minutes, .long)) in the queue",
+        NowCard(kind: .freeNow, title: "Free now: \(top.title)", subtitle: "\(minutesLabel(top.minutes)) in the queue",
                 buttons: [startButton(top)])
     }
 

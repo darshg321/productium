@@ -143,7 +143,7 @@ public enum BoxSideOps {
         // E3: one day (or a day's average) can't hold more than 24 hours: it's a week's totals read as a day.
         let appsTotal = rawApps.reduce(0) { $0 + $1.minutes }
         if appsTotal > 24 * 60 {
-            r.problems.append("Those apps add up to \(appsTotal / 60) h, more than a day, so that looks like a week's totals. "
+            r.problems.append("Those apps add up to \(appsTotal / 60) hr, more than a day, so that looks like a week's totals. "
                               + "Send the Day view (Screen Time → See All Activity → Day), or the Week view with its daily average showing.")
             return
         }

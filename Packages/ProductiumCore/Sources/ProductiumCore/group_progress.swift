@@ -39,8 +39,8 @@ public struct GroupProgress: Codable, Hashable, Sendable {
     }
 
     public var budgetLine: String {
-        share == 0 ? "No queue today" : done >= share ? "Queue done (\(minutesLabel(share, .long)))"
-            : "\(minutesLabel(done, .long)) of \(minutesLabel(share, .long))"
+        share == 0 ? "No queue today" : done >= share ? "Queue done (\(minutesLabel(share)))"
+            : "\(minutesLabel(done)) of \(minutesLabel(share))"
     }
     public var levelLine: String { "Level \(level) · \(Levels.hours(minutes))" }
     public func closedToday(_ now: Date, calendar: Calendar) -> Bool { closed.contains(DayKeys.key(now, calendar)) }

@@ -464,15 +464,13 @@ public enum Planner {
     }
 }
 
-public enum DurationStyle: Sendable { case short, long }
 
 /// `.short` "45m", "1h 30m"; `.long` "45 min", "1 hr 30 min".
-public func minutesLabel(_ m: Int, _ style: DurationStyle = .short) -> String {
+/// Every duration on screen in one format (v2.1 §10.2, Darsh: "mins"), as Screen Time writes them: "25 min", "2 hr",
+/// "2 hr 25 min".
+public func minutesLabel(_ m: Int) -> String {
     let (h, r) = (m / 60, m % 60)
-    switch style {
-    case .short: return h == 0 ? "\(m)m" : r == 0 ? "\(h)h" : "\(h)h \(r)m"
-    case .long: return h == 0 ? "\(r) min" : r == 0 ? "\(h) hr" : "\(h) hr \(r) min"
-    }
+    return h == 0 ? "\(r) min" : r == 0 ? "\(h) hr" : "\(h) hr \(r) min"
 }
 
 extension PlannerInput {

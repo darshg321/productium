@@ -12,9 +12,9 @@ final class LevelsTests: XCTestCase {
         XCTAssertEqual(Levels.level(xp: 59).toNext, 1)
         XCTAssertEqual(Levels.level(xp: 60).level, 1)
         let s = Levels.make("g", "Data Management", minutes: 41 * 60 + 20, bonus: 0)
-        XCTAssertEqual(s.line, "Data Management · Level 7 · 41 h 20 m · 4 h 40 m to Level 8")
+        XCTAssertEqual(s.line, "Data Management · Level 7 · 41 hr 20 min · 4 hr 40 min to Level 8")
         XCTAssertEqual(s.nextMilestone, 50)
-        XCTAssertEqual(Levels.hours(45), "45 m")
+        XCTAssertEqual(Levels.hours(45), "45 min")
     }
 
     func testOneMinuteOfWorkIsOneXPInItsGoalsSkillAndUnproductiveTimeEarnsNothing() {
@@ -157,7 +157,7 @@ final class LevelsTests: XCTestCase {
         XCTAssertEqual(Levels.today(ledger, now: Fx.mon(12), calendar: cal), 52)
         let e = Fx.told("Chem lab report", Fx.mon(16), Fx.mon(16, 42), CategoryTree.studying)
         XCTAssertEqual(Levels.sessionLine(e, ledger: ledger, goals: [], items: [], tiles: QuickStarts(), tree: CategoryTree(), now: Fx.mon(17)),
-                       "+42 XP · Chem lab report · Overall Lv 0 · 42 m")
+                       "+42 XP · Chem lab report · Overall Lv 0 · 42 min")
         let scroll = Fx.told("TikTok", Fx.mon(16), Fx.mon(16, 42), CategoryTree.scrolling)
         XCTAssertNil(Levels.sessionLine(scroll, ledger: ledger, goals: [], items: [], tiles: QuickStarts(), tree: CategoryTree(), now: Fx.mon(17)))
         XCTAssertEqual(DailyGoal.title(120), "Serious · 120 XP")

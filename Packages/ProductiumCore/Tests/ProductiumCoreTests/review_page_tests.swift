@@ -37,7 +37,7 @@ final class ReviewPageTests: XCTestCase {
         XCTAssertEqual(page.load.count, 14, "the next 14 days of load against the budget")
         XCTAssertEqual(page.runways.map(\.title), ["Essay", "asic"], "each deadline's runway; open work has none")
         XCTAssertEqual(page.runways[0].line, "2 hr left · 3 days left")
-        XCTAssertEqual(page.runways[1].line, "30 m in · 9 days left", "an open-ended task shows hours put in, not a percentage")
+        XCTAssertEqual(page.runways[1].line, "30 min in · 9 days left", "an open-ended task shows hours put in, not a percentage")
 
         func minutes(_ g: DayGroup) -> Int { page.groups.first { $0.group == g }!.minutes }
         XCTAssertEqual(minutes(.work), 40 + 60 + 30 + 20)

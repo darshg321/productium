@@ -370,7 +370,7 @@ struct DayEntryList: View {
             HStack {
                 Text("Queue").font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(minutesLabel(today ? budget.left : budget.share, .long) + (today ? " left" : "")).monospacedDigit().foregroundStyle(.secondary)
+                Text(minutesLabel(today ? budget.left : budget.share) + (today ? " left" : "")).monospacedDigit().foregroundStyle(.secondary)
             }
             .padding(.horizontal, 14).frame(minHeight: 40)
             ForEach(budget.queue) { q in
@@ -378,7 +378,7 @@ struct DayEntryList: View {
                 HStack(spacing: 12) {
                     Text(q.title).lineLimit(1)
                     Spacer()
-                    Text(minutesLabel(q.minutes, .long)).monospacedDigit().foregroundStyle(.secondary)
+                    Text(minutesLabel(q.minutes)).monospacedDigit().foregroundStyle(.secondary)
                 }
                 .font(.subheadline).padding(.horizontal, 14).frame(minHeight: 38)
             }

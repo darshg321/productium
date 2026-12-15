@@ -3,7 +3,8 @@ import Charts
 import UniformTypeIdentifiers
 import ProductiumCore
 
-// Today is "now", top to bottom (v2.1 §10.2): the streak and today's XP, what's running or paused, one alert at most,
+// Today is "now", top to bottom (v2.1 §10.2): the streak and today's XP, mood in the morning, what's paused (what's
+// running is in the tab bar's accessory on iOS 26, a card before it), one alert at most,
 // the queue (with "When you're ahead"), today's drafts, the Box, the quests, Confirm Today in the evening, then Start /
 // Switch To and mood. How the day and week went is Review.
 
@@ -18,6 +19,8 @@ struct TodayView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
+                    // §9, Darsh: mood is the morning's first tap; later it waits at the bottom.
+                    let morning = (4..<12).contains(model.cal.component(.hour, from: now))
                     VStack(alignment: .leading, spacing: 22) {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
@@ -39,7 +42,11 @@ struct TodayView: View {
                             .animation(.default, value: model.aiWorking)
                             .id("top")
                             TodayHeader(now: now)
-                            if let r = model.running { RunningCard(entry: r) } else if let p = model.state.paused { PausedCard(paused: p, now: now) }
+                            if morning { MoodButtons(now: now) }
+                            // On iOS 26 what's running lives in the tab bar's accessory (tap it for the full controls).
+                            if let r = model.running {
+                                if #available(iOS 26.0, *) {} else { RunningCard(entry: r) }
+                            } else if let p = model.state.paused { PausedCard(paused: p, now: now) }
                             // One alert at most: the most pressing thing waiting on you.
                             if let stop = model.state.runaway {
                                 RunawayCard(stop: stop)
@@ -62,7 +69,7 @@ struct TodayView: View {
                         QuestsCard()
                         CloseDayCard(now: now).id("tomorrow")
                         StartList(now: now).id("grid")
-                        MoodButtons(now: now)
+                        if !morning { MoodButtons(now: now) }
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 32)
