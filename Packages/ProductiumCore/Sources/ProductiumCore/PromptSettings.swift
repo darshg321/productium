@@ -40,10 +40,12 @@ public enum PromptKind: String, Codable, CaseIterable, Sendable {
     case weeklyReview
     /// v2.0 §5.9: "Close the day" at wind-down.
     case closeDay
+    /// v2.1 §11.1: the daily reality check.
+    case realityCheck
 
     /// The kinds 2.0 still sends, in the order Settings lists them: the three defaults first.
-    public static let shown: [PromptKind] = [.paceBrief, .sessionStart, .closeDay, .deadline, .wake, .bedtime, .leave, .untracked,
-                                             .assumed, .questions, .sleepCheck, .scrollCheckIns, .weeklyReview]
+    public static let shown: [PromptKind] = [.paceBrief, .sessionStart, .closeDay, .realityCheck, .deadline, .wake, .bedtime, .leave,
+                                             .untracked, .assumed, .questions, .sleepCheck, .scrollCheckIns, .weeklyReview]
 
     public var title: String {
         switch self {
@@ -67,6 +69,7 @@ public enum PromptKind: String, Codable, CaseIterable, Sendable {
         case .paceBrief: return "Morning"
         case .weeklyReview: return "Weekly Review"
         case .closeDay: return "Close the Day"
+        case .realityCheck: return "What Are You Doing?"
         }
     }
 
@@ -92,6 +95,7 @@ public enum PromptKind: String, Codable, CaseIterable, Sendable {
         case .paceBrief: return "sun.horizon"
         case .weeklyReview: return "chart.bar.doc.horizontal"
         case .closeDay: return "checkmark.circle"
+        case .realityCheck: return "camera.viewfinder"
         }
     }
 
@@ -101,7 +105,7 @@ public enum PromptKind: String, Codable, CaseIterable, Sendable {
     public var defaultSeverity: Severity {
         switch self {
         case .wake: return .alarm
-        case .paceBrief, .sessionStart, .closeDay, .deadline: return .notification
+        case .paceBrief, .sessionStart, .closeDay, .deadline, .realityCheck: return .notification
         case .leave, .bedtime: return .liveActivity
         default: return .quiet
         }
@@ -119,6 +123,7 @@ public enum PromptKind: String, Codable, CaseIterable, Sendable {
         case .morning: self = .paceBrief
         case .weeklyReview: self = .weeklyReview
         case .closeDay: self = .closeDay
+        case .realityCheck: self = .realityCheck
         case .intention: self = .reminders
         case .daylight: self = .daylight
         case .untracked: self = .untracked

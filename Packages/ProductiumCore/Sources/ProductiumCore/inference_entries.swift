@@ -21,8 +21,10 @@ public enum InferenceEntries {
             let trip = title == Commute.title ? op.fields.note : nil
             guard trip == nil || !existing.contains(where: { $0.title == Commute.title && $0.repeats == nil && $0.source != .plan
                 && $0.start < e && ($0.end ?? $0.start) > s }) else { continue }
-            entries.append(Entry(id: id, title: title, start: s, end: e, category: cat, note: trip ?? i.evidence.joined(separator: "; "),
-                                 source: .sensor, createdAt: now))
+            var entry = Entry(id: id, title: title, start: s, end: e, category: cat, note: trip ?? i.evidence.joined(separator: "; "),
+                              source: .sensor, createdAt: now)
+            entry.confidence = i.confidence
+            entries.append(entry)
         }
         return (entries, rest)
     }

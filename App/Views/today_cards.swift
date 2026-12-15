@@ -362,45 +362,6 @@ struct ProgressAskCard: View {
 
 // MARK: - One question at a time
 
-struct QuestionCard: View {
-    @Environment(AppModel.self) private var model
-    let question: Inference
-    @State private var other = ""
-    @State private var typing = false
-    private var isTyping: Bool { typing || model.questionReplyID == question.id }
-
-    var body: some View {
-        Card {
-            CardHeader(title: question.questionText(now: Date(), calendar: model.cal) ?? "", symbol: "questionmark.bubble.fill", color: .purple)
-            ForEach(question.evidence, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
-            HStack {
-                ForEach(question.answers.filter { $0.plainKey != "somethingelse" }, id: \.self) { a in
-                    Button(a) { withAnimation { model.resolveQuestion(question, a) } }.buttonStyle(.bordered)
-                }
-                Button("Something Else") {
-                    typing = !isTyping
-                    model.questionReplyID = nil
-                }.buttonStyle(.borderless)
-            }
-            .font(.subheadline)
-            if isTyping {
-                HStack {
-                    TextField("What happened?", text: $other).textFieldStyle(.roundedBorder)
-                    Button("Send") {
-                        let t = other
-                        other = ""
-                        typing = false
-                        model.resolveQuestion(question, "Something else")
-                        Task { await model.submit(t, source: .app, context: question.questionText(now: Date(), calendar: model.cal)) }
-                    }
-                    .disabled(other.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            Button("Not now") { model.dismissQuestion(question) }.font(.caption).buttonStyle(.borderless).foregroundStyle(.secondary)
-        }
-    }
-}
-
 // MARK: - Catch Up's two parts: what were you doing, and assumed time to confirm
 
 struct AssumedCard: View {

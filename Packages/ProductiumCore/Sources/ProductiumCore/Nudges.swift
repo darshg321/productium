@@ -99,6 +99,8 @@ public enum NudgeKind: String, Codable, CaseIterable, Sendable {
     case weeklyReview
     /// v2.0 §5.9: at wind-down, "Close the day".
     case closeDay
+    /// v2.1 §11.1: once a day, "What are you doing right now?"
+    case realityCheck
 
     /// v1.2 A8: the notification category each kind uses. Only these have actions; the text-input ones say so.
     public var category: NotificationCategory? {
@@ -112,6 +114,7 @@ public enum NudgeKind: String, Codable, CaseIterable, Sendable {
         case .question: return .question
         case .sessionEnd: return .sessionEnd
         case .morning: return .morning
+        case .realityCheck: return .realityCheck
         default: return nil
         }
     }
@@ -129,6 +132,8 @@ public enum NotificationCategory: String, CaseIterable, Sendable {
     case sessionEnd = "SESSION_END"
     /// v2.1 §9: the morning's mood quadrants.
     case morning = "MORNING"
+    /// v2.1 §11.1: the reality check's three answers (registered with each day's).
+    case realityCheck = "REALITY_CHECK"
 
     public var takesText: Bool {
         switch self {
@@ -460,6 +465,7 @@ public enum NudgePlanner {
         case .daylight: return 10
         case .weeklyReview: return 10
         case .closeDay: return 3
+        case .realityCheck: return 8
         }
     }
 

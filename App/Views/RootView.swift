@@ -88,10 +88,7 @@ struct RootView: View {
         else if link.hasPrefix("productium://group") { tab = 0 }
         else if link.hasPrefix("productium://gap") { tab = 0; showPause = true }
         else if link.hasPrefix("productium://close") { tab = 0; model.showCloseDay = true }
-        else if link.hasPrefix("productium://question") {
-            tab = 0
-            model.questionReplyID = model.state.inference.pending.first?.id
-        }
+        else if link.hasPrefix("productium://question") { tab = 0; model.showCloseDay = true }
         else if link.hasPrefix("productium://join") {
             tab = 0
             model.pendingInvite = link

@@ -186,53 +186,6 @@ struct RunawayCard: View {
     }
 }
 
-/// Open gaps to label: each one in a tap (what you usually do then), in pieces, or left Unlabelled on purpose.
-struct GapStrip: View {
-    @Environment(AppModel.self) private var model
-    let now: Date
-    @State private var splitting: DateInterval?
-    @State private var filling: DateInterval?
-
-    var body: some View {
-        let gaps = model.closing(now: now).gaps.filter { $0.duration >= Double(TrackPrompts.goalMinutes) * 60 }
-        if !gaps.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                SectionHeader("Gaps to Label")
-                Card {
-                    ForEach(Array(gaps.suffix(4).enumerated()), id: \.element.start) { i, gap in
-                        if i > 0 { Divider() }
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("\(gap.start.hm) – \(gap.end.hm)").font(.subheadline.weight(.semibold))
-                                Spacer()
-                                Text(minutesLabel(Int(gap.duration / 60), .long)).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    if let guess = model.pieces(for: gap).first?.guess {
-                                        Button("\(guess.title)?") { model.logStretch(guess.title, gap, category: guess.category) }
-                                            .buttonStyle(.borderedProminent)
-                                    }
-                                    Button("Choose") { filling = gap }
-                                    Button("In Pieces") { splitting = gap }
-                                    Button("Not Sure") { withAnimation { model.leaveUnlabelled(gap) } }
-                                }
-                                .buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 8)).font(.caption.weight(.medium))
-                            }
-                        }
-                    }
-                }
-            }
-            .sheet(item: Binding(get: { splitting.map(GapWindow.init) }, set: { splitting = $0?.interval })) { w in
-                GapPiecesSheet(gap: w.interval)
-            }
-            .sheet(item: Binding(get: { filling.map(GapWindow.init) }, set: { filling = $0?.interval })) { w in
-                GapActivityPicker(window: w.interval)
-            }
-        }
-    }
-}
-
 struct GapWindow: Identifiable {
     let interval: DateInterval
     var id: Date { interval.start }
@@ -298,91 +251,30 @@ struct GapPiecesSheet: View {
     }
 }
 
-/// In the evening: Close the Day. What's still open, how the day felt, one optional line; then it's closed.
+/// In the evening: confirm today in the deck (v2.1 §2.5), which lights the streak.
 struct CloseDayCard: View {
     @Environment(AppModel.self) private var model
     let now: Date
 
     var body: some View {
         if model.canCloseDay(now: now) {
-            let closing = model.closing(now: now)
             Card {
-                CardHeader(title: "Close the Day", symbol: "checkmark.circle", color: .indigo,
+                let drafts = model.deckCards(now: now).count
+                CardHeader(title: "Confirm Today", symbol: "checkmark.circle", color: .indigo,
                            detail: model.streak > 0 ? "\(model.streak) in a row" : nil)
-                Text(closing.gaps.isEmpty ? "Nothing is open. Close it when you're done."
-                     : "\(closing.gaps.count) gap\(closing.gaps.count == 1 ? "" : "s") still open (\(minutesLabel(closing.tally.open, .long))). Label them above, or close and leave them unlabelled.")
+                Text(drafts == 0 ? "Nothing to confirm. Confirm it when you're done."
+                     : "\(drafts) draft\(drafts == 1 ? "" : "s") to swipe through, about a minute. What you skip becomes its guess.")
                     .font(.subheadline).fixedSize(horizontal: false, vertical: true)
                 if let brief = model.tomorrowBrief(now: now) {
                     Text("Tomorrow: \(brief.workLine)").font(.footnote).foregroundStyle(.secondary)
                 }
-                Button("Close the Day") { model.showCloseDay = true }.buttonStyle(.borderedProminent)
+                Button("Confirm Today") { model.showCloseDay = true }.buttonStyle(.borderedProminent)
             }
         } else if model.closedToday {
             Card(padding: 14) {
                 Label("Day closed · \(model.streak) in a row" + (model.state.ledger.freezes > 0 ? " · \(model.state.ledger.freezes) freeze\(model.state.ledger.freezes == 1 ? "" : "s")" : ""),
                       systemImage: "checkmark.circle.fill")
                     .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-struct CloseDaySheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var mood: Int?
-    @State private var energy: Int?
-    @State private var note = ""
-
-    var body: some View {
-        let now = Date()
-        let closing = model.closing(now: now)
-        let standing = model.standing(now: now)
-        NavigationStack {
-            Form {
-                Section("Today") {
-                    LabeledContent("Tracked", value: minutesLabel(closing.tally.tracked, .long))
-                    if closing.tally.unlabelled > 0 { LabeledContent("Unlabelled", value: minutesLabel(closing.tally.unlabelled, .long)) }
-                    if closing.tally.open > 0 {
-                        LabeledContent("Still Open", value: minutesLabel(closing.tally.open, .long))
-                        Text("Closing leaves these unlabelled. They're never counted as free time.").font(.footnote).foregroundStyle(.secondary)
-                    }
-                    LabeledContent("Budget", value: standing.share == 0 ? "None" : "\(minutesLabel(standing.done, .long)) of \(minutesLabel(standing.share, .long))")
-                    if !standing.isMet { Text(standing.line).font(.footnote).foregroundStyle(.secondary) }
-                }
-                Section("How Was It?") {
-                    scale("Mood", $mood)
-                    scale("Energy", $energy)
-                }
-                Section {
-                    TextField("Optional", text: $note, axis: .vertical).lineLimit(1...4)
-                } header: {
-                    Text("What Got in the Way?")
-                } footer: {
-                    Text("The weekly review reads this.")
-                }
-            }
-            .navigationTitle("Close the Day")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Not Yet") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Close") { model.closeDay(mood: mood, energy: energy, note: note); dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func scale(_ title: String, _ value: Binding<Int?>) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            ForEach(1...5, id: \.self) { n in
-                Button("\(n)") { value.wrappedValue = value.wrappedValue == n ? nil : n }
-                    .buttonStyle(.bordered).buttonBorderShape(.circle)
-                    .tint(value.wrappedValue == n ? Theme.focus : .secondary)
-                    .accessibilityLabel("\(title) \(n) of 5")
             }
         }
     }

@@ -48,9 +48,8 @@ struct TodayView: View {
                                 AlertCard(now: now)
                             } else if let a = model.approvals.first(where: { $0.turnId == nil }) {
                                 Card { ApprovalRow(approval: a) }
-                            } else if let q = model.state.inference.pending.first {
-                                QuestionCard(question: q)
                             }
+                            CheckCard()
                         }
                         if let feel = model.feelToAsk {
                             SessionFeelCard(entry: feel)
@@ -58,11 +57,10 @@ struct TodayView: View {
                             ProgressAskCard(item: ask.item)
                         }
                         BudgetCard(now: now).id("upnext")
-                        GapStrip(now: now).id("gaps")
+                        DraftsCard(now: now).id("gaps")
                         CloseDayCard(now: now).id("tomorrow")
                         StartList(now: now).id("grid")
                         MoodButtons(now: now)
-                        CatchUpCard(now: now)
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 32)

@@ -29,6 +29,7 @@ extension AppModel {
         x.oldAutomationRuns = (LocalStore.defaults.array(forKey: LocalStore.Key.oldScreenRuns) as? [Double] ?? []).filter { $0 > dayAgo }.count
         x.oldAutomationNames = (LocalStore.defaults.dictionary(forKey: LocalStore.Key.oldScreenNames) as? [String: Double] ?? [:])
             .filter { $0.value > dayAgo }.map(\.key)
+        x.automationsHeard = automationsHeard
         return SetupProblems.showing(SetupProblems.find(x), dismissed: state.dismissed, today: DayKeys.key(Date(), cal))
     }
 
@@ -75,5 +76,35 @@ extension AppModel {
             try? await HealthService.shared.requestAuthorization()
         }
         log(.lifecycle, "permissions", ["location": LocationService.shared.statusText, "notifications": "\(n.authorizationStatus.rawValue)"])
+    }
+}
+
+extension AppModel {
+    /// v2.1 §5: a trigger from a Shortcuts automation (`PhoneTriggerIntent`).
+    func phoneTrigger(_ t: PhoneTrigger) {
+        let now = Date(), d = LocalStore.defaults
+        var heard = d.dictionary(forKey: LocalStore.Key.automationsHeard) as? [String: Double] ?? [:]
+        heard[t.title] = now.timeIntervalSince1970
+        d.set(heard, forKey: LocalStore.Key.automationsHeard)
+        if t == .chargerConnected {
+            let times = (d.array(forKey: LocalStore.Key.chargingTimes) as? [Double] ?? []) + [now.timeIntervalSince1970]
+            d.set(Array(times.suffix(40)), forKey: LocalStore.Key.chargingTimes)
+        }
+        let action = PhoneTriggers.action(t, now: now, plan: state.plan, running: running, tree: state.categories, calendar: cal)
+        log(.intent, "phone_trigger", ["trigger": t.rawValue, "action": action.map { "\($0)" } ?? "none"])
+        switch action {
+        case .start(let title)?: start(title: title, source: "trigger")
+        case .stop?: stopRunning(source: "trigger")
+        case nil: break
+        }
+    }
+
+    /// When each automation last ran: the app kinds' openings and the triggers.
+    var automationsHeard: [String: Date] {
+        let log = Friction.log
+        var out = (LocalStore.defaults.dictionary(forKey: LocalStore.Key.automationsHeard) as? [String: Double] ?? [:])
+            .mapValues { Date(timeIntervalSince1970: $0) }
+        for k in AppKind.allCases { if let at = log.lastHeard(k).opened { out[k.title] = at } }
+        return out
     }
 }

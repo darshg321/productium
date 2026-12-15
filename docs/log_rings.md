@@ -11,7 +11,7 @@ What happened (`TimeLog.past`) and what's shown and sent from it.
 - Phone use inside a class, a trip, sleep or a running entry is an overlay (`TimeLog.overlays`): it takes none of
   that block's time and still counts against the limit. Sensed messaging under 10 minutes isn't logged.
 - An entry left running far past any plausible length is ended (`runaway.swift`); the real end is asked once.
-- Close the Day (`close_day.swift`): what's still open is labelled or left Unlabelled, mood, energy and one optional
+- Close the Day (`close_day.swift`; v2.1: the evening deck, sensing.md): what's still open is labelled or left Unlabelled, mood, energy and one optional
   line are kept (`DayLedger.reflections`), and the day is stored as closed (`DayLedger.closed`).
 - Levels (`levels.swift`): 1 XP is one minute of tracked work. `Levels.refresh` keeps each day's hours in
   `AppState.ledger.days` (re-read only when that day's entries change); each goal that is time to put in is a skill

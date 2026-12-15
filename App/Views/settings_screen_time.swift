@@ -26,6 +26,12 @@ struct ScreenTimeSettings: View {
                 ForEach(AppKind.allCases, id: \.self) { k in
                     LabeledContent(k.title, value: heard(k, log))
                 }
+                let triggers = model.automationsHeard
+                ForEach(PhoneTrigger.allCases, id: \.self) { t in
+                    LabeledContent(t.title, value: triggers[t.title].map { at in
+                        (Date().timeIntervalSince(at) >= PhoneTriggers.silentAfter ? "⚠ " : "✓ ") + "\(at.relativeDay) \(at.hm)"
+                    } ?? "Not set up")
+                }
             } header: { Text("Working?") } footer: {
                 Text("Open one of the apps for a few seconds, then come back: its kind shows when it opened and closed.")
             }

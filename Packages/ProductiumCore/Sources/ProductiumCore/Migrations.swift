@@ -40,7 +40,12 @@ public enum Migrations {
         Step(from: 18, run: step18),
         Step(from: 19, run: step19),
         Step(from: 20, run: step20),
+        Step(from: 21, run: step21),
     ]
+
+    /// v2.1 §2, §11.1 (schema 21 → 22): reality checks start empty, and entries from before have no sensor confidence
+    /// (none is a draft, so the deck starts with what's sensed from now on).
+    static func step21(_ state: inout AppState, _: Date) {}
 
     /// v2.1 §6.1 (schema 20 → 21): the streak counts lit days. Every closed day, and every day with the minimum of
     /// work, is lit; at most two freezes are held.

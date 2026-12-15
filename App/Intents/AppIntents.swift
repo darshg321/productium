@@ -318,3 +318,29 @@ struct ProductiumShortcuts: AppShortcutsProvider {
                     shortTitle: "Plan Now", systemImageName: "clock")
     }
 }
+
+/// Mirrors ProductiumCore's `PhoneTrigger` for Shortcuts.
+enum PhoneTriggerEnum: String, AppEnum {
+    case chargerConnected, sleepFocusOn, homeWiFi, schoolWiFi
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "What happened"
+    static var caseDisplayRepresentations: [PhoneTriggerEnum: DisplayRepresentation] = [
+        .chargerConnected: "Charger Connected", .sleepFocusOn: "Sleep Focus On", .homeWiFi: "Home Wi-Fi Joined",
+        .schoolWiFi: "School Wi-Fi Joined",
+    ]
+}
+
+/// v2.1 §2.2, §5: one automation per trigger. At night the charger and Sleep Focus start Sleep; joining home or school
+/// Wi-Fi ends the trip. Runs without opening the app.
+struct PhoneTriggerIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Phone Trigger"
+    static var description = IntentDescription("Use it in “Charger is connected”, “Sleep Focus turns on” and “Wi-Fi joins” automations (Run Immediately). At night the charger and Sleep Focus start Sleep; your home or school Wi-Fi ends the trip.")
+    @Parameter(title: "What happened", default: .chargerConnected) var trigger: PhoneTriggerEnum
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        AppModel.shared.phoneTrigger(PhoneTrigger(rawValue: trigger.rawValue) ?? .chargerConnected)
+        AppModel.shared.saveNow()
+        return .result()
+    }
+}

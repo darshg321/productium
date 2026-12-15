@@ -16,6 +16,15 @@ How it got here, by version. Current behaviour is in the other docs; this is onl
   and puts light items first, and the toast says so.
 - Widgets: Streak, Today and Mood, through an App Group (to be confirmed with Impactor and SideStore).
 
+**Phase 2, autopilot on the phone (schema 22)**
+- Sensors draft, you confirm: weak sensed time and gaps (with what you usually do) are drafts, confirmed in the evening
+  deck (swipe right / fix / not sure), which replaces Close the Day's form; skipped ones become guesses at midnight.
+  Today shows "N drafts to confirm" in place of the gap strip, Catch Up and the question card; nothing is asked by
+  notification.
+- A daily reality check measures autopilot (Review: right N of M, per source).
+- Phone Trigger: charger at night and Sleep Focus start Sleep; home or school Wi-Fi ends the trip; a quiet automation
+  shows on Today.
+
 ## v1.9 (cleanup: `plan_v1.9.md`)
 
 No new features: bugs a full read of the code found, dead code removed, one implementation per job, files split by

@@ -42,5 +42,9 @@ enum LocalStore {
         static let alarmLedger = "alarms.ledger"
         static let reminderList = "reminders.listId"
         static let latestRelease = "update.latestRelease"
+        /// v2.1 §2.5: the last day whose unanswered gaps became their guess.
+        static let deckGuessed = "deck.guessed"
+        /// v2.1 §5: when each Shortcuts trigger last ran, by its title.
+        static let automationsHeard = "automations.heard"
     }
 }

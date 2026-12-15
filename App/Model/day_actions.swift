@@ -188,6 +188,7 @@ extension AppModel {
     /// shows once.
     func updateLevels() {
         let now = Date()
+        guessYesterday(now: now)
         Levels.refresh(&state.ledger, entries: state.entries, items: state.items, goals: state.goals, tiles: state.quickStarts,
                        tree: state.categories, book: state.dayRules, since: state.trackingSince, now: now, calendar: cal)
         let today = DayKeys.key(now, cal)

@@ -48,7 +48,7 @@ extension AppModel {
             if let q = TrackPrompts.sleepQuestion(entries: state.entries, now: now, log: state.prompts, book: state.dayRules, calendar: cal) {
                 planned.append(q)
             }
-            planned += questionNudges(now: now)
+            if let check = realityCheckNudge(now: now) { planned.append(check) }
             let filtered = NudgeFilter.apply(planned, prompts: state.prefs.prompts, paused: state.paused, plan: plan, running: running,
                                              tree: state.categories, alarmsAllowed: state.integrations.alarms,
                                              liveActivity: RunningActivity.showing, liveUntil: RunningActivity.showingUntil,

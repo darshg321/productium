@@ -15,6 +15,8 @@ public enum NotificationAction: Hashable, Sendable {
     case mood(Int)
     /// v2.1 §9: a mood quadrant, the morning notification's buttons.
     case feel(MoodQuadrant)
+    /// v2.1 §11.1: the nth answer on the reality check.
+    case check(Int)
 
     static let fixed: [NotificationAction] = [
         .focusStart, .focusSnooze, .notToday, .scrollYes, .scrollStop, .scrollGap, .itemFocus, .itemDone, .endTomorrow,
@@ -46,6 +48,7 @@ public enum NotificationAction: Hashable, Sendable {
         case .questionReply: return "q.reply"
         case .mood(let m): return "mood\(m)"
         case .feel(let q): return "feel.\(q.rawValue)"
+        case .check(let i): return "check.\(i)"
         }
     }
 
@@ -54,6 +57,7 @@ public enum NotificationAction: Hashable, Sendable {
         if id.hasPrefix("track."), let i = Int(id.dropFirst(6)) { self = .track(i); return }
         if id.hasPrefix("mood"), let m = Int(id.dropFirst(4)) { self = .mood(m); return }
         if id.hasPrefix("feel."), let q = MoodQuadrant(rawValue: String(id.dropFirst(5))) { self = .feel(q); return }
+        if id.hasPrefix("check."), let i = Int(id.dropFirst(6)) { self = .check(i); return }
         return nil
     }
 
