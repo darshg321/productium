@@ -39,6 +39,7 @@ final class CalendarService {
             var item = WorkItem(title: title, kind: kind, due: due, importance: kind == .test ? 4 : 3, source: .calendar,
                                 externalId: key)
             item.deadline = TaskDeadline(date: due, precision: e.isAllDay ? .day : .time, timeZone: .current, sourceKey: key)
+            if TaskDetailEstimates.asks(item) { item.needsDetails = true }
             return item
         }
     }

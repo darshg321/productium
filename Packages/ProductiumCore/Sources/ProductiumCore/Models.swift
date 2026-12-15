@@ -162,6 +162,9 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
     public var dailyMinutes: Int?
     /// v2.0: the goal its hours count toward (a step uses its parent's).
     public var goalId: UUID?
+    /// v2.1 §4.3: what it is, answered after it was added; `needsDetails` until then.
+    public var details: TaskDetails?
+    public var needsDetails: Bool?
 
     /// Has a deadline: leveled into the days before it, and part of each day's budget.
     public var isRequired: Bool { undated != true }

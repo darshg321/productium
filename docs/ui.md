@@ -4,6 +4,11 @@ Views only render and call `AppModel`; logic is in core.
 
 ## v2.0 screens (plan_v2.0.md §5.11)
 
+- v2.1 §4.1: five tabs, Today · Schedule · Board (`WhiteboardView(inTab:)`, its web view kept alive) · Tasks · Review;
+  on iOS 26 the running session (or the streak and Start Next) is the tab bar accessory. Today's and Tasks' Whiteboard
+  buttons are gone. §4.3: a task's Details section (`task_details_section.swift`) and Today's one mention of tasks
+  starting soon without details (`DetailsMention`). §11.2: hold the Box's mic to talk (`VoiceButton`, `VoiceInput`:
+  on-device speech, audio never kept); the Voice widget and control open `productium://voice` listening.
 - Today (`today_view.swift`, `today_budget.swift`): v2.1 §6 the streak and today's XP (`TodayHeader`,
   `today_header.swift`; a tap opens `StreakSheet`: daily goal, commitment, freezes, days off), the running row, the
   Box, one alert at most (the runaway

@@ -70,6 +70,8 @@ final class AppModel {
     /// v2.0 §5.5: the message just sent, shown at once, and the reply's words as they arrive.
     /// v2.0: Close the Day is open (the evening card, or its notification).
     var showCloseDay = false
+    /// v2.1 §11.2: the Voice widget or control asked to start listening (productium://voice).
+    var voiceRequested = false
     var boxEcho: String?
     var boxStream: String?
     @ObservationIgnored var providerMs: Int?

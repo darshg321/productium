@@ -41,3 +41,23 @@ def test_only_the_phone_posts_the_day_and_only_the_phone_pulls_cards(client):
     assert day["blocks"] == [{"kind": "free"}] and "postedAt" in day
     assert client.get("/v1/desk/cards", headers=h).status_code == 401
     assert client.post("/v1/desk/cards", json={"cards": []}).status_code == 401
+
+
+TASK = "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+
+
+def test_details_answered_on_the_board_reach_the_phone_checked(client):
+    h = laptop(client)
+    good = {"taskId": TASK, "details": {"kind": "written", "units": 4, "final": True, "sources": 0, "covers": " units 3-4 ", "x": 1}}
+    assert client.post("/v1/desk/details", headers=h, json=good).json() == {"ok": True}
+    assert client.post("/v1/desk/details", headers=h, json={"taskId": "nope", "details": {"kind": "written"}}).status_code == 400
+    assert client.post("/v1/desk/details", headers=h, json={"taskId": TASK, "details": {"kind": "poem"}}).status_code == 400
+    got = client.get("/v1/desk/details", headers=PHONE).json()
+    assert got["answers"] == [{"taskId": TASK, "details": {"kind": "written", "units": 4, "final": True, "covers": "units 3-4"}}]
+    assert client.get(f"/v1/desk/details?after={got['cursor']}", headers=PHONE).json()["answers"] == []
+
+
+def test_a_signed_in_browser_can_pair_another_device(client):
+    h = laptop(client)
+    code = client.post("/v1/wb/pair", headers=h).json()["code"]
+    assert client.post("/v1/wb/session", json={"code": code, "label": "iPad"}).status_code == 200

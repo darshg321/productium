@@ -30,6 +30,13 @@ How it got here, by version. Current behaviour is in the other docs; this is onl
   text is ambiguous) label each 5 minutes; stretches reach the phone through the server as sensor time or drafts.
   Only tracked results leave the laptop. Drifting inside a work session earns no XP and gets a desktop notification.
 
+**Phase 4, voice and the Board (schema 23)**
+- Five tabs with the Board in the middle; the iPad can install it (manifest, icon, offline service worker), the Pencil
+  draws while fingers pan, and another device pairs from the page.
+- Details after a task is added: 2–4 questions by kind on the Board's Today panel or the task screen; the estimate is
+  redone from your own minutes per page or question; Today mentions tasks starting soon without details.
+- Hold the mic to say what happened and what's due; the Voice widget and control open the app listening.
+
 ## v1.9 (cleanup: `plan_v1.9.md`)
 
 No new features: bugs a full read of the code found, dead code removed, one implementation per job, files split by

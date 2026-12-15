@@ -177,3 +177,22 @@ struct CloseDaySheet: View {
         }
     }
 }
+
+/// v2.1 §4.3: once, on the days before they'd start: tasks still missing details. Never a notification.
+struct DetailsMention: View {
+    @Environment(AppModel.self) private var model
+    let now: Date
+
+    var body: some View {
+        let missing = model.tasksNeedingDetails(now: now)
+        if !missing.isEmpty {
+            Button { model.deepLink = "productium://board" } label: {
+                Label("\(missing.count) task\(missing.count == 1 ? " needs" : "s need") details for a better plan", systemImage: "list.bullet.clipboard")
+                    .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}

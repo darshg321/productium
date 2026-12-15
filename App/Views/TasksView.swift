@@ -8,7 +8,6 @@ struct TasksView: View {
     @State private var query = ""
     @State private var clearing: WorkItem?
     @State private var adding = false
-    @State private var showingWhiteboard = false
     @State private var reviewingWhiteboard = false
 
     var body: some View {
@@ -73,14 +72,12 @@ struct TasksView: View {
                     }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("Whiteboard", systemImage: "rectangle.dashed") { showingWhiteboard = true }
                     Button("Add Task", systemImage: "plus") { adding = true }
                 }
             }
             .sheet(item: $clearing) { ClearSheet(item: $0) }
             .sheet(isPresented: $adding) { TaskEditor() }
             .sheet(isPresented: $reviewingWhiteboard) { WhiteboardRequests() }
-            .fullScreenCover(isPresented: $showingWhiteboard) { WhiteboardView() }
             .task { await model.refreshWhiteboard() }
         }
     }

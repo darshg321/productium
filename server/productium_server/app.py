@@ -17,7 +17,9 @@ on localhost. Hosts and ports: deploy/install.sh and `defaults.py`.
   /v1/wb/pair, /session(s)[/:id], /scene, /view/:client, /files/:id, /ops[/:id]   Whiteboard (`whiteboard.py`)
   POST    /v1/desk/cards                     the laptop's tracked stretches (`desk.py`; a Whiteboard session or the phone)
   GET     /v1/desk/cards?after=              those stretches, for the phone (`{cards, cursor}`)
-  PUT|GET /v1/desk/day                       today's context: the phone posts it, the laptop reads it
+  PUT|GET /v1/desk/day                       today's context: the phone posts it, the laptop and the Board read it
+  POST    /v1/desk/details                   task details answered on the Board; GET ?after= for the phone
+  GET     /whiteboard/manifest.webmanifest, /sw.js, /icon-*.png              the Board as an installable web app
   GET     /, /whiteboard, /whiteboard/assets/*                             the Whiteboard page (built from web/)
   GET     /health                            liveness (only reachable on the Pi)
 
@@ -41,7 +43,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from . import defaults
 from .backups import BackupStore
 from .board import DAY, Board, clean, clean_activity, clean_nudge, ID
-from .desk import Desk, clean_card
+from .desk import Desk, clean_card, clean_details
 from .whiteboard import FILE_ID, MIME, OP_ID, Whiteboard, clean_op, element_problem
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -278,7 +280,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         return owner
 
     @app.post("/v1/wb/pair")
-    async def wb_pair(owner: str = Depends(phone)):
+    async def wb_pair(owner: str = Depends(wb_user)):
         return json_response({"code": await run(wb.pair, owner), "expiresIn": Whiteboard.PAIRING_SECONDS})
 
     @app.post("/v1/wb/session")
@@ -432,6 +434,28 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             return json_response({"ok": True})
         day = await run(desk.day, owner)
         return json_response(day) if day else json_response({"error": "no day yet"}, 404)
+
+    @app.api_route("/v1/desk/details", methods=["GET", "POST"])
+    async def desk_details(request: Request, after: int = 0, owner: str = Depends(wb_user)):
+        if request.method == "POST":
+            answer = clean_details(await read_json(request, Desk.MAX_DAY_BODY))
+            if not answer:
+                return json_response({"error": "bad details"}, 400)
+            await run(desk.add_details, owner, answer)
+            return json_response({"ok": True})
+        answers, cursor = await run(desk.details_since, owner, after)
+        return json_response({"answers": answers, "cursor": cursor})
+
+    PUBLIC = {"manifest.webmanifest": "application/manifest+json", "sw.js": "text/javascript", "icon-180.png": "image/png",
+              "icon-512.png": "image/png"}
+
+    @app.get("/whiteboard/{name}")
+    async def whiteboard_public(name: str):
+        path = WEB / name
+        if name not in PUBLIC or not path.is_file():
+            return json_response({"error": "not found"}, 404)
+        headers = {"cache-control": "no-cache"} | ({"service-worker-allowed": "/"} if name == "sw.js" else {})
+        return FileResponse(path, media_type=PUBLIC[name], headers=headers)
 
     @app.get("/")
     @app.get("/whiteboard")

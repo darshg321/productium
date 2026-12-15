@@ -9,7 +9,12 @@
 the API key) stores the laptop's tracked stretches, cleaned to id, times, activity, category, focus, confidence and a
 task id (`clean_card`: anything else, a screenshot, a title or a URL, is dropped); a stretch sent again replaces its
 card. `GET /v1/desk/cards?after=` (the phone) returns them with a cursor; cards are kept 14 days. `PUT /v1/desk/day`
-(the phone only) posts today's context (`DeskDay`), `GET` (the laptop) reads it. Caddy routes `/v1/desk/*` here.
+(the phone only) posts today's context (`DeskDay`), `GET` (the laptop, the Board) reads it. Caddy routes `/v1/desk/*` here.
+`POST /v1/desk/details` (the Board's Details panel, `clean_details`) queues task details; the phone pulls them
+(`GET ?after=`) and applies them (`TaskDetailEstimates.apply`). A signed-in browser can make a pairing code too
+("Add Another Device"). The Board is an installable web app: `server/web/public` (manifest, icons, `sw.js`: the page
+and its bundle network first, hashed assets cache first, the API never) is served at `/whiteboard/<name>`; the page
+turns on pen mode on tablets with a fine pointer and has a Today panel (queue, streak, details).
 
 ## v2.0: the group (plan_v2.0.md §5.10)
 

@@ -10,10 +10,12 @@ struct ProductiumWidgets: WidgetBundle {
         StreakWidget()
         TodayWidget()
         MoodWidget()
+        VoiceWidget()
         if #available(iOSApplicationExtension 18.0, *) {
             StopControl()
             StartNextControl()
             OpenBoxControl()
+            VoiceControl()
         }
     }
 }
@@ -253,5 +255,17 @@ struct OpenBoxControl: ControlWidget {
         }
         .displayName("Tell Productium")
         .description("Opens Productium on the box.")
+    }
+}
+
+/// v2.1 §11.2: say everything that needs doing; opens the app listening.
+@available(iOSApplicationExtension 18.0, *)
+struct VoiceControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "app.productium.control.voice") {
+            ControlWidgetButton(action: OpenURLIntent(AppInfo.url("voice")!)) { Label("Talk to Productium", systemImage: "mic") }
+        }
+        .displayName("Talk to Productium")
+        .description("Opens Productium listening: say what you did and what's due.")
     }
 }

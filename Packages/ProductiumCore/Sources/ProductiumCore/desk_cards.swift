@@ -101,6 +101,14 @@ public struct DeskDay: Codable, Hashable, Sendable {
     public struct Task: Codable, Hashable, Sendable {
         public var id: String
         public var title: String
+        /// v2.1 §4.3: for a task waiting for details, its kind (`TaskDetails.Kind`) and estimate.
+        public var detailKind: String?
+        public var minutes: Int?
+    }
+
+    public struct Queued: Codable, Hashable, Sendable {
+        public var title: String
+        public var minutes: Int
     }
 
     public var at: Double
@@ -108,14 +116,21 @@ public struct DeskDay: Codable, Hashable, Sendable {
     public var running: Running?
     public var categories: [String]
     public var tasks: [Task]
+    /// v2.1 §4.2: for the Board's side panel: today's queue, the streak and today's XP, and tasks waiting for details.
+    public var queue: [Queued] = []
+    public var streak = 0
+    public var litToday = false
+    public var xpToday = 0
+    public var xpGoal = DailyGoal.standard
+    public var needsDetails: [Task] = []
 
     public static func make(entries: [Entry], plan: Plan, items: [WorkItem], book: DayRuleBook, tree: CategoryTree, schoolDay: Bool,
-                            now: Date, calendar cal: Calendar) -> DeskDay {
-        let day = Days.dayInterval(now, cal)
-        let fixed = Days.expand(entries, in: day, now: now, book: book, calendar: cal)
+                            ledger: DayLedger = DayLedger(), xpGoal: Int = DailyGoal.standard, now: Date, calendar cal: Calendar) -> DeskDay {
+        let range = Days.dayInterval(now, cal)
+        let fixed = Days.expand(entries, in: range, now: now, book: book, calendar: cal)
             .filter { TimeLog.isFixed($0, tree: tree, schoolDay: schoolDay) }
             .map { Block(start: $0.start.timeIntervalSince1970, end: $0.end.timeIntervalSince1970, kind: "class", title: $0.title) }
-        let planned = plan.blocks.filter { $0.end > day.start && $0.start < day.end }.compactMap { b -> Block? in
+        let planned = plan.blocks.filter { $0.end > range.start && $0.start < range.end }.compactMap { b -> Block? in
             let kind: String
             switch b.kind {
             case .sleep: kind = "sleep"
@@ -129,8 +144,30 @@ public struct DeskDay: Codable, Hashable, Sendable {
             Running(title: $0.title, category: tree.pathText($0.category), start: $0.start.timeIntervalSince1970, task: $0.taskId?.uuidString,
                     isWork: $0.taskId != nil || tree.group($0.category) == .productive)
         }
-        return DeskDay(at: now.timeIntervalSince1970, blocks: (fixed + planned).sorted { $0.start < $1.start }, running: running,
-                       categories: tree.nodes.map { tree.pathText($0.id) }.sorted().prefix(300).map { $0 },
-                       tasks: items.filter(\.isOpen).prefix(100).map { Task(id: $0.id.uuidString, title: $0.title) })
+        var day = DeskDay(at: now.timeIntervalSince1970, blocks: (fixed + planned).sorted { $0.start < $1.start }, running: running,
+                          categories: tree.nodes.map { tree.pathText($0.id) }.sorted().prefix(300).map { $0 },
+                          tasks: items.filter(\.isOpen).prefix(100).map { Task(id: $0.id.uuidString, title: $0.title) })
+        if let budget = plan.budget(on: now, calendar: cal), budget.left > 0 {
+            day.queue = budget.queue.map { Queued(title: $0.title, minutes: $0.minutes) }
+        }
+        day.streak = Streaks.current(ledger, today: now, calendar: cal)
+        day.litToday = Streaks.litToday(ledger, now: now, calendar: cal)
+        day.xpToday = Levels.today(ledger, now: now, calendar: cal)
+        day.xpGoal = xpGoal
+        day.needsDetails = items.filter { $0.isOpen && $0.needsDetails == true }.sorted { $0.due < $1.due }.prefix(30).map {
+            Task(id: $0.id.uuidString, title: $0.title, detailKind: TaskDetails.Kind($0.kind).rawValue, minutes: $0.estimateMinutes)
+        }
+        return day
+    }
+
+    /// v2.1 §4.3: an answer from the Board's Details panel, as the server hands it to the phone.
+    public struct DetailsAnswer: Codable, Hashable, Sendable {
+        public var taskId: String
+        public var details: TaskDetails
+    }
+
+    public struct DetailsAnswers: Codable, Sendable {
+        public var answers: [DetailsAnswer]
+        public var cursor: Int
     }
 }

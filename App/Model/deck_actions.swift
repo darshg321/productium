@@ -123,7 +123,12 @@ extension AppModel {
         guard let client = DeskClient() else { return }
         let now = Date()
         try? await client.post(DeskDay.make(entries: state.entries, plan: state.plan, items: state.items, book: state.dayRules,
-                                            tree: state.categories, schoolDay: isSchoolDay(now), now: now, calendar: cal))
+                                            tree: state.categories, schoolDay: isSchoolDay(now), ledger: state.ledger, xpGoal: goalToday,
+                                            now: now, calendar: cal))
+        if let answers = try? await client.details(after: LocalStore.defaults.integer(forKey: LocalStore.Key.detailsCursor)) {
+            LocalStore.defaults.set(answers.cursor, forKey: LocalStore.Key.detailsCursor)
+            for a in answers.answers { if let id = UUID(uuidString: a.taskId) { setDetails(a.details, for: id) } }
+        }
         let cursor = LocalStore.defaults.integer(forKey: LocalStore.Key.deskCursor)
         guard let list = try? await client.cards(after: cursor) else { return }
         LocalStore.defaults.set(list.cursor, forKey: LocalStore.Key.deskCursor)
@@ -134,5 +139,22 @@ extension AppModel {
         state.entries = entries
         afterLogChange()
         commit(.replan, log: LogLine(.sensor, "desk_cards", ["cards": "\(n)"]))
+    }
+}
+
+extension AppModel {
+    /// v2.1 §4.3: a task's details (from the Board or the task screen): kept on it, its estimate redone, the plan too.
+    func setDetails(_ d: TaskDetails, for id: UUID) {
+        guard let i = state.items.firstIndex(where: { $0.id == id }) else { return }
+        var item = state.items[i]
+        let line = TaskDetailEstimates.apply(d, to: &item, history: state.taskHistory)
+        state.items[i] = item
+        commit(.replan, log: LogLine(.log, "task_details", ["task": item.title, "kind": d.kind.rawValue, "estimate": line ?? "unchanged"]),
+               toast: line.map { "\(item.title): \($0)" })
+    }
+
+    /// Today's one mention: tasks the queue starts by tomorrow that still need details.
+    func tasksNeedingDetails(now: Date) -> [WorkItem] {
+        TaskDetailEstimates.missing(items: state.items, plan: state.plan, now: now, calendar: cal)
     }
 }

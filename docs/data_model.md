@@ -7,6 +7,8 @@
 - 21: the streak counts lit days: closed days and days with the minimum of work are lit; at most two freezes are held.
   New in `DayLedger`: `lit`, `repaired`, `daysOff`, `streakGoal`.
 - 22: `checks` (`RealityCheck`), `Entry.confidence` (nil before: no old entry is a draft).
+- 23: `WorkItem.details` (`TaskDetails`) and `needsDetails` (open tasks are marked once), `TaskRecord.detailKind` /
+  `units` (estimates learn per unit, `TaskDetailEstimates`).
 
 ## v2.0 (schemas 18–20)
 

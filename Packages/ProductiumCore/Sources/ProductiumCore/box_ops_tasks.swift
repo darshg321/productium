@@ -15,6 +15,8 @@ extension BoxApplier.Ctx {
         item.sessionMinutes = f.sessionMinutes.flatMap { $0 > 0 ? max(Planner.minChunk, $0) : nil }
         item.firstStep = f.firstStep
         item.notBefore = time(f.notBefore, f)
+        // v2.1 §4.3: details are asked after the task is added, on the Board or the phone.
+        if TaskDetailEstimates.asks(item) { item.needsDetails = true }
         // v1.6 B2: the same work due the same day (the calendar's test and "study for the test") is one task.
         if let j = TaskMatch.twin(of: item, in: s.items, calendar: cal) {
             snapTask(s.items[j].id, s)

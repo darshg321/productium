@@ -42,6 +42,29 @@ def clean_card(c) -> dict | None:
     return out
 
 
+DETAIL_KINDS = {"written", "problems", "test", "project", "reading", "other"}
+
+
+def clean_details(body) -> dict | None:
+    """Task details answered on the Board (v2.1 §4.3): `{taskId, details: {kind, units?, …}}`, checked."""
+    if not isinstance(body, dict) or not isinstance(body.get("taskId"), str) or not UUID.match(body["taskId"]):
+        return None
+    d = body.get("details")
+    if not isinstance(d, dict) or d.get("kind") not in DETAIL_KINDS:
+        return None
+    out = {"kind": d["kind"]}
+    for k, top in (("units", 10000), ("difficulty", 3), ("readiness", 5), ("sources", 100)):
+        v = d.get(k)
+        if isinstance(v, int) and not isinstance(v, bool) and 0 < v <= top:
+            out[k] = v
+    if isinstance(d.get("final"), bool):
+        out["final"] = d["final"]
+    for k in ("covers", "note"):
+        if isinstance(d.get(k), str) and d[k].strip():
+            out[k] = d[k].strip()[:300]
+    return {"taskId": body["taskId"], "details": out}
+
+
 class Desk:
     MAX_CARDS_BODY = 256 << 10
     MAX_CARDS = 200
@@ -56,7 +79,19 @@ class Desk:
             CREATE TABLE IF NOT EXISTS cards (seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT, id TEXT, at REAL, body TEXT);
             CREATE UNIQUE INDEX IF NOT EXISTS cards_id ON cards (owner, id);
             CREATE TABLE IF NOT EXISTS days (owner TEXT PRIMARY KEY, at REAL, body TEXT);
+            CREATE TABLE IF NOT EXISTS details (seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT, at REAL, body TEXT);
         """)
+
+    def add_details(self, owner: str, answer: dict) -> None:
+        with self.lock:
+            self.db.execute("DELETE FROM details WHERE at < ?", (time.time() - self.KEEP_SECONDS,))
+            self.db.execute("INSERT INTO details (owner, at, body) VALUES (?, ?, ?)", (owner, time.time(), json.dumps(answer)))
+
+    def details_since(self, owner: str, after: int) -> tuple[list[dict], int]:
+        with self.lock:
+            rows = self.db.execute("SELECT seq, body FROM details WHERE owner = ? AND seq > ? ORDER BY seq LIMIT 200",
+                                   (owner, after)).fetchall()
+        return [json.loads(b) for _, b in rows], (rows[-1][0] if rows else after)
 
     def add(self, owner: str, cards: list[dict]) -> int:
         """Stores cleaned cards; a card sent again (a stretch that grew) replaces the old one and is pulled again."""

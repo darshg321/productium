@@ -58,6 +58,7 @@ struct DumpBox: View {
                     Image(systemName: "photo.on.rectangle").font(.title3)
                 }
                 .accessibilityLabel("Add screenshots")
+                VoiceButton()
                 Spacer()
                 if model.busy.contains(.dump) {
                     ProgressView()
@@ -292,5 +293,51 @@ struct ApprovalRow: View {
             }
             .font(.subheadline)
         }
+    }
+}
+
+/// v2.1 §11.2: hold to talk; what you said is one Box turn, like typing it.
+struct VoiceButton: View {
+    @Environment(AppModel.self) private var model
+    @State private var voice = VoiceInput.shared
+    @State private var held = false
+
+    var body: some View {
+        Image(systemName: voice.listening ? "waveform.circle.fill" : "mic.circle")
+            .font(.title2)
+            .foregroundStyle(voice.listening ? Color.red : Color.accentColor)
+            .symbolEffect(.variableColor.iterative, isActive: voice.listening)
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard !held else { return }
+                    held = true
+                    if !voice.listening { Task { await voice.start() } }
+                }
+                .onEnded { _ in
+                    held = false
+                    Task { await send() }
+                })
+            .accessibilityLabel(voice.listening ? "Stop and send" : "Hold to talk")
+            .accessibilityAddTraits(.isButton)
+            .overlay(alignment: .bottomLeading) {
+                if voice.listening && !voice.transcript.isEmpty {
+                    Text(voice.transcript).font(.caption).lineLimit(2).padding(8)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .frame(width: 260, alignment: .leading).offset(y: -44).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .onChange(of: model.voiceRequested) { _, asked in
+                guard asked else { return }
+                model.voiceRequested = false
+                Task { await voice.start() }
+            }
+            .onChange(of: voice.problem) { _, p in if let p { model.toast = p } }
+    }
+
+    private func send() async {
+        let said = await voice.stop()
+        guard !said.isEmpty else { return }
+        model.log(.box, "voice", ["characters": "\(said.count)"])
+        _ = await model.submit(said, source: .app)
     }
 }

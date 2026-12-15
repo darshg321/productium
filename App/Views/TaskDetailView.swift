@@ -84,6 +84,8 @@ struct TaskDetailView: View {
                     }
                 }
 
+                if item.isOpen && item.kind != .chore { TaskDetailsSection(item: item).id(item.details) }
+
                 if !steps.isEmpty {
                     Section("Steps") {
                         ForEach(steps) { s in

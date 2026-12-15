@@ -22,11 +22,14 @@ struct RootView: View {
                         .tabItem { Label("Today", systemImage: "sun.max.fill") }.tag(0)
                     ScheduleView()
                         .tabItem { Label("Schedule", systemImage: "calendar.day.timeline.left") }.tag(1)
+                    WhiteboardView(inTab: true)
+                        .tabItem { Label("Board", systemImage: "rectangle.dashed") }.tag(2)
                     TasksView()
-                        .tabItem { Label("Tasks", systemImage: "checklist") }.tag(2)
+                        .tabItem { Label("Tasks", systemImage: "checklist") }.tag(3)
                     ReviewView(showSettings: $showSettings)
-                        .tabItem { Label("Review", systemImage: "chart.bar.fill") }.tag(3)
+                        .tabItem { Label("Review", systemImage: "chart.bar.fill") }.tag(4)
                 }
+                .runningAccessory()
             } else {
                 OnboardingView(updating: model.state.onboarded)
             }
@@ -82,12 +85,14 @@ struct RootView: View {
         showPause = false
         showGroup = link.hasPrefix("productium://group") || link.hasPrefix("productium://join")
         if link.hasPrefix("productium://week") || link.hasPrefix("productium://schedule") { tab = 1 }
-        else if link.hasPrefix("productium://tasks") { tab = 2 }
-        else if link.hasPrefix("productium://review") || link.hasPrefix("productium://skills") { tab = 3; showSettings = false }
-        else if link.hasPrefix("productium://settings") { tab = 3; showSettings = true }
+        else if link.hasPrefix("productium://board") || link.hasPrefix("productium://whiteboard") { tab = 2 }
+        else if link.hasPrefix("productium://tasks") { tab = 3 }
+        else if link.hasPrefix("productium://review") || link.hasPrefix("productium://skills") { tab = 4; showSettings = false }
+        else if link.hasPrefix("productium://settings") { tab = 4; showSettings = true }
         else if link.hasPrefix("productium://group") { tab = 0 }
         else if link.hasPrefix("productium://gap") { tab = 0; showPause = true }
         else if link.hasPrefix("productium://close") { tab = 0; model.showCloseDay = true }
+        else if link.hasPrefix("productium://voice") { tab = 0; model.voiceRequested = true }
         else if link.hasPrefix("productium://question") { tab = 0; model.showCloseDay = true }
         else if link.hasPrefix("productium://join") {
             tab = 0
@@ -143,5 +148,39 @@ struct PauseSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { Friction.ended(by: .productium); dismiss() } } }
         }
         .presentationDetents([.medium])
+    }
+}
+
+/// v2.1 §4.1: on iOS 26 the running session sits in the tab bar's accessory on every tab, the Board included.
+private extension View {
+    @ViewBuilder func runningAccessory() -> some View {
+        if #available(iOS 26.0, *) {
+            tabViewBottomAccessory { RunningAccessory() }
+        } else {
+            self
+        }
+    }
+}
+
+private struct RunningAccessory: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let r = model.running {
+                Image(systemName: "record.circle").foregroundStyle(.orange)
+                Text(r.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(timerInterval: r.start...Date.distantFuture, countsDown: false).monospacedDigit().font(.subheadline)
+                Button { model.stopRunning(source: "accessory") } label: { Image(systemName: "stop.fill") }
+                    .accessibilityLabel("Stop")
+            } else {
+                Image(systemName: "flame.fill").foregroundStyle(model.litToday ? .orange : .secondary)
+                Text("\(model.streak) · \(model.xpToday)/\(model.goalToday) XP").font(.subheadline).monospacedDigit()
+                Spacer(minLength: 4)
+                Button("Start Next") { model.startNowOrNext() }.font(.subheadline.weight(.semibold))
+            }
+        }
+        .padding(.horizontal, 14)
     }
 }

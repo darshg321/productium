@@ -48,5 +48,7 @@ enum LocalStore {
         static let automationsHeard = "automations.heard"
         /// v2.1 §3: the last laptop card pulled (`DeskCardList.cursor`).
         static let deskCursor = "desk.cursor"
+        /// v2.1 §4.3: the last details answer pulled from the Board.
+        static let detailsCursor = "desk.detailsCursor"
     }
 }

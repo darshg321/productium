@@ -11,7 +11,6 @@ struct TodayView: View {
     @Environment(AppModel.self) private var model
     @Binding var showGroup: Bool
     @State private var now = Date()
-    @State private var showingWhiteboard = false
     /// The cards below the box recompute the day's log; they refresh every 30 s, but not while you type.
     private let tick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
@@ -58,6 +57,7 @@ struct TodayView: View {
                         }
                         BudgetCard(now: now).id("upnext")
                         DraftsCard(now: now).id("gaps")
+                        DetailsMention(now: now)
                         CloseDayCard(now: now).id("tomorrow")
                         StartList(now: now).id("grid")
                         MoodButtons(now: now)
@@ -79,11 +79,9 @@ struct TodayView: View {
             .navigationTitle("Today")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("Whiteboard", systemImage: "rectangle.dashed") { showingWhiteboard = true }
                     Button("Group", systemImage: "person.2") { showGroup = true }
                 }
             }
-            .fullScreenCover(isPresented: $showingWhiteboard) { WhiteboardView() }
             .sheet(isPresented: Bindable(model).showCloseDay) { CloseDaySheet() }
         }
     }

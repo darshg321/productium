@@ -203,3 +203,34 @@ private struct MoodWidgetView: View {
         .accessibilityLabel(q.title)
     }
 }
+
+// MARK: Voice
+
+/// v2.1 §11.2: a mic on the Home or Lock Screen; opens the app listening.
+struct VoiceWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "app.productium.widget.voice", provider: SnapshotProvider()) { _ in
+            VoiceWidgetView()
+                .containerBackground(.fill.tertiary, for: .widget)
+                .widgetURL(AppInfo.url("voice"))
+        }
+        .configurationDisplayName("Talk to Productium")
+        .description("Say what you did and what's due.")
+        .supportedFamilies([.systemSmall, .accessoryCircular])
+    }
+}
+
+private struct VoiceWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+
+    var body: some View {
+        if family == .accessoryCircular {
+            ZStack { AccessoryWidgetBackground(); Image(systemName: "mic.fill").font(.title2) }.widgetAccentable()
+        } else {
+            VStack(spacing: 8) {
+                Image(systemName: "mic.circle.fill").font(.system(size: 44)).foregroundStyle(.tint)
+                Text("Talk").font(.headline)
+            }
+        }
+    }
+}

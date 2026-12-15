@@ -5,6 +5,8 @@ import ProductiumCore
 struct WhiteboardView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    /// v2.1 §4.1: the Board tab (no Close; the web view stays alive across tab switches).
+    var inTab = false
     @State private var session: WhiteboardClient.Session?
     @State private var error: String?
     @State private var showRequests = false
@@ -43,10 +45,10 @@ struct WhiteboardView: View {
                                            description: Text("Add a Productium server key in Settings to sync your Whiteboard."))
                 }
             }
-            .navigationTitle("Whiteboard")
+            .navigationTitle("Board")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                if !inTab { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if WhiteboardClient() != nil {
                         Button("Review selections", systemImage: "list.bullet.rectangle") { showRequests = true }

@@ -71,6 +71,96 @@ function Pairing({ onSession }) {
   );
 }
 
+// v2.1 §4.2–4.3: the Board as a planning screen: today's queue and streak (read-only), and the tasks waiting for
+// details, answered here in 2–4 taps; the phone re-estimates them.
+const DETAIL_FIELDS = {
+  written: [["units", "Pages", "number"], ["sources", "Sources needed", "number"], ["final", "Final copy (not a draft)", "check"]],
+  problems: [["units", "Questions", "number"], ["covers", "Which unit", "text"], ["difficulty", "How hard (1–3)", "scale3"]],
+  test: [["covers", "Units covered", "text"], ["readiness", "How ready you feel (1–5)", "scale5"]],
+  project: [["units", "Parts", "number"], ["note", "Done when…", "text"]],
+  reading: [["units", "Pages", "number"]],
+  other: [["note", "What is it?", "text"]],
+};
+const KIND_TITLES = { written: "Essay / Written", problems: "Problem Set", test: "Test / Quiz", project: "Project", reading: "Reading", other: "Other" };
+
+function DetailsForm({ task, call, onDone }) {
+  const [kind, setKind] = useState(task.detailKind || "other");
+  const [values, setValues] = useState({});
+  const [error, setError] = useState(null);
+  const field = ([key, label, type]) => {
+    const v = values[key];
+    const put = (x) => setValues({ ...values, [key]: x });
+    if (type === "check") return <label key={key} className="check"><input type="checkbox" checked={!!v} onChange={(e) => put(e.target.checked)} />{label}</label>;
+    if (type.startsWith("scale")) {
+      const n = type === "scale3" ? 3 : 5;
+      return (
+        <div key={key} className="field"><span>{label}</span>
+          <div className="scale">{Array.from({ length: n }, (_, i) => i + 1).map((i) => (
+            <button type="button" key={i} className={v === i ? "on" : ""} onClick={() => put(i)}>{i}</button>))}</div>
+        </div>
+      );
+    }
+    return (
+      <label key={key} className="field"><span>{label}</span>
+        <input type={type === "number" ? "number" : "text"} inputMode={type === "number" ? "numeric" : "text"} min="1" value={v ?? ""}
+               onChange={(e) => put(type === "number" ? (e.target.value ? parseInt(e.target.value, 10) : undefined) : e.target.value)} />
+      </label>
+    );
+  };
+  const save = async (e) => {
+    e.preventDefault();
+    const details = { kind, ...Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined && v !== "")) };
+    const r = await call("/v1/desk/details", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ taskId: task.id, details }) });
+    if (!r.ok) return setError("Couldn't save. Try again.");
+    onDone(task.id);
+  };
+  return (
+    <form className="details" onSubmit={save}>
+      <h3>{task.title}</h3>
+      <div className="kinds">{Object.keys(DETAIL_FIELDS).map((k) => (
+        <button type="button" key={k} className={k === kind ? "on" : ""} onClick={() => { setKind(k); setValues({}); }}>{KIND_TITLES[k]}</button>))}</div>
+      {DETAIL_FIELDS[kind].map(field)}
+      {error && <p className="error">{error}</p>}
+      <div className="actions"><button type="button" onClick={() => onDone(null)}>Later</button><button type="submit">Save</button></div>
+    </form>
+  );
+}
+
+function TodayPanel({ call, theme, onClose }) {
+  const [day, setDay] = useState(null);
+  const [open, setOpen] = useState(null);
+  const [answered, setAnswered] = useState([]);
+  useEffect(() => {
+    let live = true;
+    const load = async () => {
+      try { const r = await call("/v1/desk/day"); if (live && r.ok) setDay(await r.json()); } catch { /* offline: keep what's shown */ }
+    };
+    load();
+    const t = setInterval(load, 60000);
+    return () => { live = false; clearInterval(t); };
+  }, [call]);
+  const waiting = (day?.needsDetails || []).filter((t) => !answered.includes(t.id));
+  return (
+    <aside className={`today ${theme}`}>
+      <header><strong>Today</strong><button onClick={onClose} aria-label="Close">×</button></header>
+      {!day ? <p className="muted">Open Productium on your phone once today.</p> : (
+        <>
+          <p className="streak">🔥 {day.streak} day{day.streak === 1 ? "" : "s"}{day.litToday ? " · lit" : ""} · {day.xpToday}/{day.xpGoal} XP</p>
+          {open ? <DetailsForm task={open} call={call} onDone={(id) => { if (id) setAnswered([...answered, id]); setOpen(null); }} /> : (
+            <>
+              {waiting.length > 0 && <h4>Needs details</h4>}
+              {waiting.map((t) => <button key={t.id} className="row" onClick={() => setOpen(t)}>{t.title}<span>{t.minutes} min</span></button>)}
+              <h4>Queue</h4>
+              {day.queue.length === 0 ? <p className="muted">Nothing left today.</p>
+                : day.queue.map((q, i) => <div key={i} className="row">{q.title}<span>{q.minutes} min</span></div>)}
+            </>
+          )}
+        </>
+      )}
+    </aside>
+  );
+}
+
 function Board({ session, onSignedOut }) {
   const call = useMemo(() => api(session.token), [session.token]);
   const store = useMemo(() => createStore(`productium-whiteboard-${session.scope}`, "board"), [session.scope]);
@@ -83,7 +173,14 @@ function Board({ session, onSignedOut }) {
   const [loaded, setLoaded] = useState(false);
   const [note, setNote] = useState(null);
   const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) || "light");
-  const initialData = useMemo(() => ({ appState: { theme }, libraryItems: get("library", store).then((items) => items || []) }), [store]);
+  // v2.1 §4.2: on a tablet with a Pencil, the pen draws and fingers pan.
+  const penMode = !phone && navigator.maxTouchPoints > 0 && window.matchMedia("(any-pointer: fine)").matches;
+  const initialData = useMemo(() => ({ appState: { theme, penMode }, libraryItems: get("library", store).then((items) => items || []) }), [store]);
+  const [panel, setPanel] = useState(false);
+  const [pairCode, setPairCode] = useState(null);
+  const addDevice = async () => {
+    try { const r = await call("/v1/wb/pair", { method: "POST" }); if (r.ok) setPairCode((await r.json()).code); } catch { setPairCode("offline"); }
+  };
   const rev = useRef(0);
   const sent = useRef(new Map());      // element id → version the server has
   const uploaded = useRef(new Set());  // file ids the server has
@@ -443,6 +540,8 @@ function Board({ session, onSignedOut }) {
           <MainMenu.DefaultItems.SearchMenu />
           {!phone && <MainMenu.DefaultItems.Help />}
           {!phone && <MainMenu.DefaultItems.ClearCanvas />}
+          {!phone && <MainMenu.Item onSelect={() => setPanel(true)}>Today and Details</MainMenu.Item>}
+          {!native && <MainMenu.Item onSelect={addDevice}>Add Another Device</MainMenu.Item>}
           {!native && <MainMenu.Item onSelect={disconnect}>Disconnect This Browser</MainMenu.Item>}
           <MainMenu.Separator />
           <MainMenu.DefaultItems.ToggleTheme />
@@ -465,6 +564,13 @@ function Board({ session, onSignedOut }) {
       )}
       {phone && loaded && note === null && selection.length === 0 && (
         <button className={`new-note ${theme}`} onClick={() => setNote("")} aria-label="New note">+</button>
+      )}
+      {panel && <TodayPanel call={call} theme={theme} onClose={() => setPanel(false)} />}
+      {pairCode && (
+        <div className={`note ${theme}`} role="dialog">
+          <p>{pairCode === "offline" ? "Couldn't get a code. Try again online." : <>On the other device, open this page and type <strong>{pairCode}</strong>. One use, expires soon.</>}</p>
+          <div className="actions"><button onClick={() => setPairCode(null)}>Done</button></div>
+        </div>
       )}
       <div className={`dock ${theme}`}>
         {selection.length > 0 && (
@@ -499,3 +605,4 @@ function App() {
 }
 
 createRoot(document.getElementById("root")).render(<App />);
+if ("serviceWorker" in navigator && !native) navigator.serviceWorker.register("/whiteboard/sw.js", { scope: "/whiteboard" }).catch(() => {});
