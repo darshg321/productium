@@ -21,6 +21,7 @@ struct PaceCard: View {
                         .foregroundStyle(Color.secondary.opacity(0.6)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 }
                 .frame(height: 140)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 Text("Minutes asked each day; the dashed line is what a usual day takes.").font(.caption).foregroundStyle(.secondary)
             }
             ForEach(page.runways) { r in

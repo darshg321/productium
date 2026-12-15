@@ -13,7 +13,7 @@ import ProductiumCore
 @MainActor
 final class TestHooks {
     /// The `.id`s `scroll` can reach: Today's (today_view) and Review's cards.
-    static let cards: Set<String> = ["upnext", "grid", "gaps", "box", "tomorrow", "week", "where", "mood", "note", "progress", "time", "group"]
+    static let cards: Set<String> = ["top", "upnext", "grid", "gaps", "box", "tomorrow", "week", "where", "mood", "note", "progress", "time", "group"]
 
     static let shared = TestHooks()
     private var started = false

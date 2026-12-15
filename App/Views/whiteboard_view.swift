@@ -41,8 +41,13 @@ struct WhiteboardView: View {
                         ProgressView("Opening Whiteboard…")
                     }
                 } else {
-                    ContentUnavailableView("Connect to Productium", systemImage: "rectangle.dashed",
-                                           description: Text("Add a Productium server key in Settings to sync your Whiteboard."))
+                    ContentUnavailableView {
+                        Label("Connect to Productium", systemImage: "rectangle.dashed")
+                    } description: {
+                        Text("Add your Productium server key to sync your Whiteboard.")
+                    } actions: {
+                        NavigationLink("Add Key") { ClaudeSettings() }.buttonStyle(.borderedProminent)
+                    }
                 }
             }
             .navigationTitle("Board")

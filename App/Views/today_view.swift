@@ -37,6 +37,7 @@ struct TodayView: View {
                             }
                             .padding(.horizontal, 4)
                             .animation(.default, value: model.aiWorking)
+                            .id("top")
                             TodayHeader(now: now)
                             if let r = model.running { RunningCard(entry: r) } else if let p = model.state.paused { PausedCard(paused: p, now: now) }
                             // One alert at most: the most pressing thing waiting on you.
@@ -83,7 +84,7 @@ struct TodayView: View {
                     Button("Group", systemImage: "person.2") { showGroup = true }
                 }
             }
-            .sheet(isPresented: Bindable(model).showCloseDay) { CloseDaySheet() }
+            .sheet(isPresented: Bindable(model).showCloseDay) { CloseDaySheet().modifier(TestTextSize(size: model.testTextSize)) }
         }
     }
 }

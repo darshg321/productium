@@ -48,6 +48,10 @@ How it got here, by version. Current behaviour is in the other docs; this is onl
   on scroll (iOS 26); "queue" on screen where it said "budget"; Close the Day's nudge points at the deck.
 - `scripts/test/screens.txt` walks every screen in light, dark and the largest text size (`appearance`, `textsize`
   test commands) for review; onboarding in four screens and the List/Form restyle wait for that review.
+- After the first screenshot run: rows stack at the accessibility text sizes (`AdaptiveStack`); the week strip, hour
+  labels, chart axes and the queue ring stop growing where their geometry is fixed; Schedule opens at the current hour
+  (its scroll targets all sat at midnight); the queue is titled Queue and doesn't offer Start for what's running; a
+  goal's name and progress are kept apart; the Board's empty state has an Add Key action; no "sleep streak 0".
 
 ## v1.9 (cleanup: `plan_v1.9.md`)
 

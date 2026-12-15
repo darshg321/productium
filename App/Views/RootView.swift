@@ -65,7 +65,7 @@ struct RootView: View {
         .animation(.spring(duration: 0.35), value: model.toast)
         .animation(.spring(duration: 0.35), value: model.rewardMoment)
         .sheet(isPresented: $showPause) { PauseSheet() }
-        .sheet(isPresented: $showGroup) { GroupView() }
+        .sheet(isPresented: $showGroup) { GroupView().modifier(TestTextSize(size: model.testTextSize)) }
         .sheet(isPresented: Bindable(model).showShortcutsGuide) { ShortcutsGuideView(inSheet: true) }
         .onChange(of: model.deepLink) { _, link in open(link) }
         .onChange(of: model.state.onboarded) { open(model.deepLink) }
@@ -155,7 +155,7 @@ struct PauseSheet: View {
 }
 
 /// The test runner's text size, or the phone's.
-private struct TestTextSize: ViewModifier {
+struct TestTextSize: ViewModifier {
     let size: DynamicTypeSize?
     func body(content: Content) -> some View {
         if let size { content.dynamicTypeSize(size) } else { content }

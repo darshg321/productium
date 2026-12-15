@@ -12,12 +12,14 @@ struct QuestsCard: View {
             Card(padding: 14) {
                 CardHeader(title: "Quests", symbol: "scroll", color: .purple, detail: "\(quests.filter(\.done).count) of \(quests.count)")
                 ForEach(quests, id: \.quest.id) { q in
-                    HStack(spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Image(systemName: q.done ? "checkmark.circle.fill" : "circle").foregroundStyle(q.done ? .green : .secondary)
-                        Text(q.quest.title).font(.subheadline).strikethrough(q.done, color: .secondary)
-                        Spacer(minLength: 4)
-                        if let p = q.progress, !q.done { Text(p).font(.caption).foregroundStyle(.secondary) }
-                        else { Text("+\(10)").font(.caption.weight(.semibold)).foregroundStyle(q.done ? .green : .secondary) }
+                        AdaptiveStack(spacing: 4) {
+                            Text(q.quest.title).font(.subheadline).strikethrough(q.done, color: .secondary)
+                            Spacer(minLength: 4)
+                            if let p = q.progress, !q.done { Text(p).font(.caption).foregroundStyle(.secondary) }
+                            else { Text("+\(10)").font(.caption.weight(.semibold)).foregroundStyle(q.done ? .green : .secondary) }
+                        }
                     }
                 }
             }

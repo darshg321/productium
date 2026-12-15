@@ -108,6 +108,7 @@ struct WeekStrip: View {
                 .accessibilityLabel("Next week")
         }
         .font(.subheadline)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(Color(.systemBackground))
         .gesture(DragGesture(minimumDistance: 30).onEnded { v in

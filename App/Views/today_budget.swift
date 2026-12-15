@@ -15,9 +15,9 @@ struct BudgetCard: View {
         let queue = model.todayBudget(now: now)?.queue ?? []
         let picks = Set(model.openPicks(now: now).map(\.taskId))
         VStack(alignment: .leading, spacing: 8) {
-            SectionHeader("Today")
+            SectionHeader("Queue")
             Card {
-                HStack(alignment: .center, spacing: 16) {
+                AdaptiveStack(spacing: 16) {
                     ZStack {
                         RingArc(progress: standing.share == 0 ? 0 : min(1, Double(standing.done) / Double(standing.share)),
                                 color: RingStyle.work, lineWidth: 12)
@@ -27,6 +27,7 @@ struct BudgetCard: View {
                         }
                     }
                     .frame(width: 84, height: 84)
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Queue: \(minutesLabel(standing.done, .long)) of \(minutesLabel(standing.share, .long)) done")
                     VStack(alignment: .leading, spacing: 4) {
@@ -98,6 +99,7 @@ struct BudgetCard: View {
     @ViewBuilder private func row(_ q: QueueItem, primary: Bool, picked: Bool) -> some View {
         let item = model.state.items.first { $0.id == q.itemId }
         let color = item.map { Theme.color(for: $0, in: model.state) } ?? Theme.focus
+        let running = model.running?.taskId == q.itemId
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 12) {
                 IconTile(symbol: item?.kind.symbol ?? "pencil.line", color: color, size: primary ? 38 : 30)
@@ -113,7 +115,7 @@ struct BudgetCard: View {
                 .contentShape(Rectangle())
                 .onTapGesture { showing = item }
                 Spacer(minLength: 4)
-                if !primary {
+                if !primary && !running {
                     Button { model.startQueued(q.itemId) } label: { Image(systemName: "play.fill") }
                         .buttonStyle(.borderedProminent).buttonBorderShape(.circle).tint(color)
                         .accessibilityLabel("Start \(q.title)")
@@ -121,7 +123,11 @@ struct BudgetCard: View {
             }
             if primary {
                 HStack(spacing: 8) {
-                    Button("Start") { model.startQueued(q.itemId) }.buttonStyle(.borderedProminent).tint(color)
+                    if running {
+                        Label("Running", systemImage: "record.circle").foregroundStyle(color)
+                    } else {
+                        Button("Start") { model.startQueued(q.itemId) }.buttonStyle(.borderedProminent).tint(color)
+                    }
                     Button("Done") { withAnimation { model.complete(q.itemId) } }.buttonStyle(.bordered)
                     Spacer(minLength: 0)
                 }

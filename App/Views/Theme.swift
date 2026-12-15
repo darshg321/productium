@@ -276,6 +276,28 @@ struct ProgressRing: View {
     }
 }
 
+/// A row that stacks at the accessibility text sizes (HIG: Dynamic Type), so a title is never squeezed to a letter a line
+/// beside its detail. A `Spacer` inside keeps only its minimum length once stacked.
+struct AdaptiveStack<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var size
+    let alignment: VerticalAlignment
+    let spacing: CGFloat?
+    @ViewBuilder var content: Content
+
+    init(alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
+        self.alignment = alignment
+        self.spacing = spacing
+        self.content = content()
+    }
+
+    var body: some View {
+        let layout = size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+            : AnyLayout(HStackLayout(alignment: alignment, spacing: spacing))
+        layout { content }
+    }
+}
+
 struct CardHeader: View {
     let title: String
     let symbol: String
@@ -283,7 +305,7 @@ struct CardHeader: View {
     var detail: String?
 
     var body: some View {
-        HStack(spacing: 6) {
+        AdaptiveStack(spacing: 6) {
             Label(title, systemImage: symbol)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(color)

@@ -48,14 +48,14 @@ struct RunningCard: View {
                         .foregroundStyle(color)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(entry.title).font(.headline).lineLimit(2)
+                        Text(entry.title).font(.headline).lineLimit(3)
                         if let goal = model.goalLine(for: entry) {
-                            Text(goal).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                            Text(goal).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                         }
                     }
                     Spacer(minLength: 0)
                 }
-                HStack(alignment: .center, spacing: 10) {
+                AdaptiveStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(timerInterval: entry.start...Date.distantFuture, countsDown: false)
                             .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
@@ -67,13 +67,15 @@ struct RunningCard: View {
                         .accessibilityHint("Changes when this started")
                     }
                     Spacer(minLength: 0)
-                    if let t = entry.taskId, model.state.items.contains(where: { $0.id == t && $0.isOpen }) {
-                        RoundControl("Done", "checkmark", .green) { model.complete(t) }
+                    HStack(spacing: 10) {
+                        if let t = entry.taskId, model.state.items.contains(where: { $0.id == t && $0.isOpen }) {
+                            RoundControl("Done", "checkmark", .green) { model.complete(t) }
+                        }
+                        RoundControl("Pause", "pause.fill", .orange) { model.pauseRunning(source: "home") }
+                        RoundControl("Stop", "stop.fill", .red) { model.stopRunning(source: "home") }
                     }
-                    RoundControl("Pause", "pause.fill", .orange) { model.pauseRunning(source: "home") }
-                    RoundControl("Stop", "stop.fill", .red) { model.stopRunning(source: "home") }
                 }
-        }
+            }
         }
         .sheet(isPresented: $movingStart) {
             StartTimeSheet(title: "\(entry.title) Started", initial: entry.start) { model.moveRunningStart(to: $0) }
@@ -150,9 +152,11 @@ struct StartList: View {
             HStack(spacing: 14) {
                 IconTile(symbol: b.symbol ?? Theme.symbol(category: b.category, tree: tree),
                          color: Theme.color(category: b.category, tree: tree), size: 30)
-                Text(b.title).foregroundStyle(.primary).lineLimit(1)
-                Spacer(minLength: 8)
-                if usual { Text("Usual now").font(.subheadline).foregroundStyle(.secondary) }
+                AdaptiveStack(spacing: 2) {
+                    Text(b.title).foregroundStyle(.primary).lineLimit(2)
+                    Spacer(minLength: 8)
+                    if usual { Text("Usual now").font(.subheadline).foregroundStyle(.secondary) }
+                }
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 50)

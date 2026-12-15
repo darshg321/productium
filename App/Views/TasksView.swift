@@ -106,14 +106,14 @@ struct TaskSummaryCard: View {
         let s = TaskBoard.summary(items: model.state.items, plan: model.state.plan,
                                   factor: { _ in 1 }, now: now, calendar: model.cal, entries: model.state.entries)
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
+            AdaptiveStack(alignment: .top, spacing: 10) {
                 stat("Open", "\(s.open)", Theme.focus)
                 stat("This Week", "\(s.dueThisWeek)", .orange)
                 stat("Past Due", "\(s.pastDue)", s.pastDue > 0 ? Theme.alert : .secondary)
             }
             if s.minutesLeft > 0 {
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack {
+                    AdaptiveStack(spacing: 2) {
                         Text("\(minutesLabel(s.minutesLeft, .long)) of work left").font(.subheadline.weight(.semibold))
                         Spacer()
                         Text("\(minutesLabel(s.minutesPlanned, .long)) planned").font(.subheadline).foregroundStyle(.secondary)

@@ -33,6 +33,7 @@ shot light-11-group
 appearance dark
 textsize default
 tab today
+scroll top
 shot dark-01-today
 scroll upnext
 shot dark-02-today-queue
@@ -61,6 +62,7 @@ shot dark-11-group
 appearance light
 textsize largest
 tab today
+scroll top
 shot large-01-today
 scroll upnext
 shot large-02-today-queue

@@ -53,16 +53,24 @@ struct DayGrid<Blocks: View>: View {
                 let layout = DayGridLayout(span: span, hourHeight: hourHeight, gutter: gutter,
                                            width: max(0, (geo.size.width - gutter) / 2))
                 ZStack(alignment: .topLeading) {
+                    // Scroll targets, one per hour at its place on the grid.
+                    VStack(spacing: 0) {
+                        ForEach(0...Int(span.duration / 3600), id: \.self) { hour in
+                            Color.clear.frame(height: hourHeight).id(hour)
+                        }
+                    }
+                    .accessibilityHidden(true)
                     ForEach(0...Int(span.duration / 3600), id: \.self) { hour in
                         let date = span.start.addingTimeInterval(Double(hour) * 3600)
                         HStack(spacing: 6) {
                             Text(Calendar.current.component(.hour, from: date) == 12 ? "Noon" : date.formatted(.dateTime.hour()))
                                 .font(.caption2).foregroundStyle(.secondary).frame(width: gutter - 10, alignment: .trailing)
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                             Rectangle().fill(Color(.separator)).frame(height: 0.5)
                         }
                         .frame(height: 12)
                         .padding(.top, max(0, layout.y(date) - 6))
-                        .id(hour)
                     }
                     blocks(layout)
                     if now >= span.start && now < span.end {

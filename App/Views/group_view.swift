@@ -59,7 +59,7 @@ struct GroupView: View {
                 .tabViewStyle(.page(indexDisplayMode: .never))
             } else {
                 ScrollView {
-                    TitledCard("Groups") {
+                    Card {
                         Text("See each other's schedules, planned and actual, and pick one task a day for each other. Finished picks fill the group's weekly quest.")
                         Button("Start or Join a Group") { adding = true }.buttonStyle(.borderedProminent)
                     }
