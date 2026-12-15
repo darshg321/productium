@@ -83,6 +83,15 @@ struct StreakSheet: View {
                 } footer: {
                     Text("One real thing lights a day: \(Streaks.litMinutes) minutes of work, a queue item done, or the day confirmed in the evening. A missed day is saved by \(2 * Streaks.litMinutes) minutes of work within two days, else by a freeze (one per \(Streaks.freezeMinutes / 60) hours of work).")
                 }
+                Section {
+                    let sleep = SleepGame.skill(ledger)
+                    LabeledContent("Sleep streak", value: "\(model.sleepStreak) night\(model.sleepStreak == 1 ? "" : "s")")
+                    LabeledContent("Sleep", value: "Lv \(sleep.level) · \(ledger.sleepLit.count) nights · +\(SleepGame.xp(ledger))")
+                    if let bed = model.sleepTarget { LabeledContent("Tonight", value: SleepGame.line(bed, calendar: model.cal)) }
+                    Toggle("Show the Group", isOn: Binding(get: { model.state.prefs.shareSleep == true }, set: { model.setShareSleep($0) }))
+                } header: { Text("Sleep") } footer: {
+                    Text("A night counts when you're in bed within \(SleepGame.onTimeMinutes) minutes of the plan and sleep what you need. Its bonus is kept apart from work XP.")
+                }
                 Section("Daily Goal") {
                     Picker("Daily Goal", selection: Binding(get: { DailyGoal.xp(model.state.prefs) }, set: { model.setDailyGoal($0) })) {
                         ForEach(DailyGoal.presets, id: \.xp) { p in Text("\(p.name) · \(p.xp) XP").tag(p.xp) }

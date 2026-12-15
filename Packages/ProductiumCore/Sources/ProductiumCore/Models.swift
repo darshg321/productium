@@ -327,6 +327,10 @@ public struct Preferences: Codable, Hashable, Sendable {
     public var colors: [String: String]
     /// v1.3 E: what each kind of prompt does (`.wake` set to Alarm is the morning alarm; it also needs the permission).
     public var prompts: PromptSettings
+    /// v2.1 §11.4: school terms, typed in once: each is a season.
+    public var terms: [Term]?
+    /// v2.1 §11.3: the group sees your sleep streak (off unless you turn it on).
+    public var shareSleep: Bool?
 
     public init(sleepNeedMinutes: Int = 540, sleepFloorMinutes: Int = 420,
                 schoolDayWake: TimeOfDay = TimeOfDay(6, 45), freeDayWake: TimeOfDay = TimeOfDay(8, 30),
@@ -363,12 +367,14 @@ public struct Preferences: Codable, Hashable, Sendable {
         nudges = c.lenient(.nudges, d.nudges)
         colors = c.lenient(.colors, d.colors)
         prompts = c.lenient(.prompts, d.prompts)
+        terms = c.lenient(.terms, d.terms)
+        shareSleep = c.lenient(.shareSleep, d.shareSleep)
     }
 
     enum CodingKeys: String, CodingKey {
         case sleepNeedMinutes, sleepFloorMinutes, schoolDayWake, freeDayWake, windDownMinutes
         case schoolDays, autoWake, nudges, colors, prompts, assumeRoutines, schoolLeaveWindow
-        case planSleep, dailyWorkTarget
+        case planSleep, dailyWorkTarget, terms, shareSleep
     }
 }
 

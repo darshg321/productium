@@ -91,7 +91,22 @@ def clean_progress(p) -> dict | None:
         return None
     if any(not isinstance(d, str) or not DAY.match(d) for d in closed):
         return None
-    return {**out, "closed": sorted(set(closed))}
+    out["closed"] = sorted(set(closed))
+    # v2.1 §6.4, §11.3–11.4: optional, so a v2.0 phone's day still lands.
+    if isinstance(p.get("working"), bool):
+        out["working"] = p["working"]
+    for k, hi in (("weekMinutes", 7 * 26 * 60), ("sleepStreak", 100_000), ("seasonXP", 10_000_000), ("lastSeasonXP", 10_000_000)):
+        v = _int(p.get(k), 0, hi)
+        if v is not None:
+            out[k] = v
+    commitments = p.get("commitments")
+    if isinstance(commitments, list):
+        out["commitments"] = [
+            {"text": " ".join(c["text"].split())[:140], "due": c["due"], **({"kept": c["kept"]} if isinstance(c.get("kept"), bool) else {})}
+            for c in commitments[:5]
+            if isinstance(c, dict) and isinstance(c.get("text"), str) and c["text"].strip() and isinstance(c.get("due"), str) and DAY.match(c["due"])
+        ]
+    return out
 
 
 def clean_nudge(text) -> str | None:

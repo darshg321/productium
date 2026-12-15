@@ -25,6 +25,12 @@ What happened (`TimeLog.past`) and what's shown and sent from it.
   `Preferences.dailyWorkTarget` in XP (`DailyGoal`: Casual 30 · Regular 60 · Serious 120 · Intense 180; low energy or a
   rough day asks three quarters, `DailyGoal.today`); today's XP is `Levels.today`; a stopped work session pops
   `Levels.sessionLine`. The group's progress posts lit days (in its `closed` field).
+- v2.1 §6.3: three daily quests from your own data (`DailyQuests.make`, the same three all day; `status`), each a
+  bonus (`XPBonus.Kind.quest`, keyed by the quest) and all three a small extra; game bonuses have their own cap.
+  §11.3: a night on target (in bed within `SleepGame.onTimeMinutes` of the planned bedtime, asleep what you need) lights
+  `DayLedger.sleepLit`: the sleep streak, the Sleep skill and "Sleep +30", kept apart from work XP. §11.4: terms typed
+  once (`Preferences.terms`) are seasons (`Seasons.recap`: season XP and level, hours per skill, best week, longest
+  streak, badges; the last two weeks are exam season with a review quest). Review shares the week as an image.
 - Notifications (`NudgePlanner.plan`): Morning at wake (silent: the budget and the first item, and how you feel with
   the four mood quadrants as its buttons, `NotificationCategory.morning`; just the mood on a day with nothing asked),
   Free Now once a day (when a free window opens with budget left and nothing running; `PromptLog.freeNowAt`), Close

@@ -37,6 +37,12 @@ How it got here, by version. Current behaviour is in the other docs; this is onl
   redone from your own minutes per page or question; Today mentions tasks starting soon without details.
 - Hold the mic to say what happened and what's due; the Voice widget and control open the app listening.
 
+**Phase 5, the game wider (schema 24)**
+- Three daily quests on Today; studying now with Join and a bonus for studying together; the weekly friend quest with
+  prewritten nudges; commitments the group sees, kept or missed; each member's week, season and (if shared) sleep.
+- Sleep is part of the game: tonight's target in the deck, the sleep streak, the Sleep skill, a bonus per night.
+- Seasons by school term: season XP and level, badges, the recap card, exam season; the week as a shareable image.
+
 ## v1.9 (cleanup: `plan_v1.9.md`)
 
 No new features: bugs a full read of the code found, dead code removed, one implementation per job, files split by

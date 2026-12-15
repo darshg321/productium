@@ -153,6 +153,10 @@ struct CloseDaySheet: View {
         VStack(alignment: .leading, spacing: 18) {
             Label("Drafts done", systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(.green)
             MoodButtons(now: Date())
+            if let bed = model.sleepTarget {
+                Label("\(SleepGame.line(bed, calendar: model.cal)) · sleep streak \(model.sleepStreak)", systemImage: "moon.zzz.fill")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.indigo)
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Anything else today?").font(.subheadline.weight(.semibold))
                 TextField("e.g. an hour of asic after dinner, math test Friday", text: $note, axis: .vertical).lineLimit(1...4)

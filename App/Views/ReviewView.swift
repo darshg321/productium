@@ -21,6 +21,8 @@ struct ReviewView: View {
                         TrendsCard(page: page).id("mood")
                         FindingsCard(page: page).id("note")
                         AutopilotCard()
+                        SeasonCard()
+                        ShareWeekButton()
                         ProgressRow().id("progress")
                         VStack(alignment: .leading, spacing: 12) {
                             SectionHeader("Over Time")

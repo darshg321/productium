@@ -42,11 +42,16 @@ public enum Migrations {
         Step(from: 20, run: step20),
         Step(from: 21, run: step21),
         Step(from: 22, run: step22),
+        Step(from: 23, run: step23),
     ]
 
     /// v2.1 §2, §11.1 (schema 21 → 22): reality checks start empty, and entries from before have no sensor confidence
     /// (none is a draft, so the deck starts with what's sensed from now on).
     static func step21(_ state: inout AppState, _: Date) {}
+
+    /// v2.1 §6.3–6.4, §11.3–11.4 (schema 23 → 24): sleep nights, quest bonuses (`XPBonus.key`), terms and commitments
+    /// start empty.
+    static func step23(_ state: inout AppState, _: Date) {}
 
     /// v2.1 §4.3 (schema 22 → 23): tasks carry their details. Open ones without any are asked once, on the Board's
     /// Details panel; task records learn per unit from now on.

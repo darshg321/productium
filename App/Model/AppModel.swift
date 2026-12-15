@@ -29,6 +29,8 @@ final class AppModel {
     var groupBoards: [String: GroupActivityBoard] = [:]
     @ObservationIgnored var groupPostedAt: [String: (post: BoardPost, at: Date)] = [:]
     var groupQuests: [String: GroupQuest] = [:]
+    /// v2.1 §6.4: this week's friend quest per group.
+    var friendQuests: [String: FriendQuest] = [:]
     /// v1.8: tasks you said Not Now to on Today (cleared at midnight), and today's last material plan change.
     var skippedNext: (day: Date, ids: Set<UUID>) = (.distantPast, [])
     var planChanges: (at: Date, lines: [String])?

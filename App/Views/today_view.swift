@@ -38,6 +38,7 @@ struct TodayView: View {
                             .padding(.horizontal, 4)
                             .animation(.default, value: model.aiWorking)
                             TodayHeader(now: now)
+                            QuestsCard()
                             if let r = model.running { RunningCard(entry: r) } else if let p = model.state.paused { PausedCard(paused: p, now: now) }
                             DumpBox()
                             // One alert at most: the most pressing thing waiting on you.

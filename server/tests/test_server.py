@@ -302,3 +302,17 @@ def test_caddy_logs_never_keep_keys(target):
         adapted = subprocess.run(["caddy", "adapt", "--adapter", "caddyfile", "--config", "/dev/stdin"],
                                  input=caddyfile, capture_output=True, text=True)
         assert adapted.returncode == 0, adapted.stderr
+
+
+def test_the_live_day_carries_the_v21_game_when_sent(client):
+    me = f"/v1/g/{G}/m/{M}"
+    auth = {"Authorization": f"Bearer {K}"}
+    assert client.put(me, json=POST, headers=auth).status_code == 200
+    now = int(time.time())
+    day = {"dayStart": now - 240, "dayEnd": now - 240 + 86400, "schedule": [], "planned": []}
+    game = {"working": True, "weekMinutes": 300, "sleepStreak": 3, "seasonXP": 1200, "lastSeasonXP": "lots",
+            "commitments": [{"text": "  2 h of Chem  by Thursday", "due": "2026-12-17", "kept": True}, {"text": "x", "due": "soon"}]}
+    assert client.put(me + "/activity", json={**day, "progress": {**PROGRESS, **game}}, headers=auth).status_code == 200
+    [row] = client.get(me + "/activity", headers=auth).json()["members"]
+    assert row["activity"]["progress"] == {**PROGRESS, "working": True, "weekMinutes": 300, "sleepStreak": 3, "seasonXP": 1200,
+                                           "commitments": [{"text": "2 h of Chem by Thursday", "due": "2026-12-17", "kept": True}]}

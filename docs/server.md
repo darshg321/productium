@@ -16,6 +16,9 @@ card. `GET /v1/desk/cards?after=` (the phone) returns them with a cursor; cards 
 and its bundle network first, hashed assets cache first, the API never) is served at `/whiteboard/<name>`; the page
 turns on pen mode on tablets with a fine pointer and has a Today panel (queue, streak, details).
 
+v2.1 §6.4: the live day's `progress` may also carry `working`, `weekMinutes`, `sleepStreak` (only when shared),
+`seasonXP`, `lastSeasonXP` and up to five `commitments` (`clean_progress`; a v2.0 phone's day still lands).
+
 ## v2.0: the group (plan_v2.0.md §5.10)
 
 `POST /v1/g/:group/m/:member/nudge` (`{to, text}`, a line of up to 140 characters, `NUDGES_PER_DAY` per sender) and

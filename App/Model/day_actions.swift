@@ -199,6 +199,7 @@ extension AppModel {
             streakLit(.queue, at: now)
         }
         Streaks.settle(&state.ledger, today: now, calendar: cal)
+        updateGame(now: now)
         for m in Levels.newMilestones(&state.ledger, goals: state.goals) {
             present(LevelMoment(title: "\(m.skill.name): \(m.hours) hours", detail: m.skill.line, at: now))
         }

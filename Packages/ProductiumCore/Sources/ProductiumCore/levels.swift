@@ -19,20 +19,29 @@ public enum SessionFeel: String, Codable, CaseIterable, Sendable {
 public struct XPBonus: Codable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable {
         case budgetMet, getAhead, pick
+        /// v2.1 §6.3–6.4: a daily quest (its id in `key`), all three of a day's, a weekly friend quest, studying together.
+        case quest, quests, friendQuest, together
 
         public var title: String {
             switch self {
             case .budgetMet: return "budget met"
             case .getAhead: return "got ahead"
             case .pick: return "a group pick"
+            case .quest: return "a quest"
+            case .quests: return "all three quests"
+            case .friendQuest: return "the friend quest"
+            case .together: return "studying together"
             }
         }
-        var xp: Int { 10 }
+        var xp: Int { self == .friendQuest ? 20 : 10 }
+        var isGame: Bool { [.quest, .quests, .friendQuest, .together].contains(self) }
     }
     public var day: DayKey
     public var kind: Kind
     public var xp: Int
     public var goalId: UUID?
+    /// What it was for, when one kind can be earned more than once a day (a quest's id).
+    public var key: String?
 
     /// "+10 bonus · budget met"
     public var line: String { "+\(xp) bonus · \(kind.title)" }
@@ -96,6 +105,8 @@ public struct DayLedger: Codable, Hashable, Sendable {
     @SortedSet public var daysOff: Set<DayKey> = []
     /// v2.1: the streak you committed to (7, 14, 30, 100 days).
     public var streakGoal: Int?
+    /// v2.1 §11.3: mornings after a night on target (`SleepGame`).
+    @SortedSet public var sleepLit: Set<DayKey> = []
     public var freezes = 0
     /// Work minutes toward the next freeze.
     public var freezeMinutes = 0
@@ -116,6 +127,7 @@ public struct DayLedger: Codable, Hashable, Sendable {
         repaired = c.lenient(.repaired, [:])
         daysOff = c.lenient(.daysOff, [])
         streakGoal = c.lenient(.streakGoal, nil)
+        sleepLit = c.lenient(.sleepLit, [])
         freezes = c.lenient(.freezes, 0)
         freezeMinutes = c.lenient(.freezeMinutes, 0)
         settledThrough = c.lenient(.settledThrough, nil)
@@ -322,14 +334,17 @@ public enum Levels {
 
     /// A bonus, once a day per kind, all of a day's together capped near a tenth of a normal day's XP.
     @discardableResult
-    public static func award(_ kind: XPBonus.Kind, on day: Date, goalId: UUID? = nil, ledger: inout DayLedger, calendar cal: Calendar) -> XPBonus? {
+    public static func award(_ kind: XPBonus.Kind, on day: Date, goalId: UUID? = nil, key what: String? = nil, ledger: inout DayLedger,
+                             calendar cal: Calendar) -> XPBonus? {
         let key = DayKeys.key(day, cal)
         let today = ledger.bonuses.filter { $0.day == key }
-        guard !today.contains(where: { $0.kind == kind }) else { return nil }
-        let cap = max(10, normalDay(ledger) / 10)
-        let give = min(kind.xp, cap - today.reduce(0) { $0 + $1.xp })
+        guard !today.contains(where: { $0.kind == kind && $0.key == what }) else { return nil }
+        // v2.1: quests and the group's bonuses have room beside v2.0's, still small next to a normal day.
+        let cap = max(kind.isGame ? 40 : 10, normalDay(ledger) / (kind.isGame ? 4 : 10))
+        let give = min(kind.xp, cap - today.filter { $0.kind.isGame == kind.isGame }.reduce(0) { $0 + $1.xp })
         guard give > 0 else { return nil }
-        let b = XPBonus(day: key, kind: kind, xp: give, goalId: goalId)
+        var b = XPBonus(day: key, kind: kind, xp: give, goalId: goalId)
+        b.key = what
         ledger.bonuses.append(b)
         return b
     }
