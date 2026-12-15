@@ -345,12 +345,12 @@ public enum NudgePlanner {
         let fallback = plan.blocks.filter { $0.kind == .sleep && $0.start > now && $0.start < end }.map { $0.start.addingTimeInterval(-30 * 60) }
         return (starts.isEmpty ? fallback : starts).prefix(1).map { at in
             let day = plan.budget(on: at.addingTimeInterval(-3 * 3600), calendar: cal)
-            let body = day.map { $0.share == 0 ? "Label what's still open and close today."
-                : $0.isMet ? "Today's budget is met. Label what's still open and close today."
-                : "Label what's still open and close today. What's left of the budget is already spread over the days ahead." }
-                ?? "Label what's still open and close today."
+            let body = day.map { $0.share == 0 ? "Swipe through today's drafts, about a minute."
+                : $0.isMet ? "Today's queue is done. Swipe through today's drafts, about a minute."
+                : "Swipe through today's drafts, about a minute. What's left of the queue is already spread over the days ahead." }
+                ?? "Swipe through today's drafts, about a minute."
             return PlannedNudge(id: "plan.close.\(DayKeys.key(at.addingTimeInterval(-3 * 3600), cal))", kind: .closeDay, at: at,
-                                title: "Close the day", body: body, deeplink: "productium://close")
+                                title: "Confirm today", body: body, deeplink: "productium://close")
         }
     }
 

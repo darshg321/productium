@@ -39,7 +39,7 @@ public struct GroupProgress: Codable, Hashable, Sendable {
     }
 
     public var budgetLine: String {
-        share == 0 ? "No budget today" : done >= share ? "Budget met (\(minutesLabel(share, .long)))"
+        share == 0 ? "No queue today" : done >= share ? "Queue done (\(minutesLabel(share, .long)))"
             : "\(minutesLabel(done, .long)) of \(minutesLabel(share, .long))"
     }
     public var levelLine: String { "Level \(level) · \(Levels.hours(minutes))" }

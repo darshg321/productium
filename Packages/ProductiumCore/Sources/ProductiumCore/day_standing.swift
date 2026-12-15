@@ -58,7 +58,7 @@ public enum DayStandings {
             s.line = "Still on pace: yesterday's \(minutesLabel(worst.value, .long)) of \(item.title) is spread over "
                 + (days > 1 ? "\(days) days" : "the time left")
         } else {
-            s.line = today.isMet && today.share > 0 ? "Today's budget is met" : "Still on pace"
+            s.line = today.isMet && today.share > 0 ? "Today's queue is done" : "Still on pace"
         }
         if !today.queue.isEmpty {
             s.doneBy = plan.blocks.filter { $0.isStudy && $0.end > now && $0.start < dayEnd && !($0.sourceId?.hasPrefix("entry:") ?? false) }

@@ -43,6 +43,12 @@ How it got here, by version. Current behaviour is in the other docs; this is onl
 - Sleep is part of the game: tonight's target in the deck, the sleep streak, the Sleep skill, a bonus per night.
 - Seasons by school term: season XP and level, badges, the recap card, exam season; the week as a shareable image.
 
+**Phase 6, the iOS pass (the Rest split was dropped)**
+- Today in the order header → running → one alert → queue → drafts → the Box → quests; the floating tab bar shrinks
+  on scroll (iOS 26); "queue" on screen where it said "budget"; Close the Day's nudge points at the deck.
+- `scripts/test/screens.txt` walks every screen in light, dark and the largest text size (`appearance`, `textsize`
+  test commands) for review; onboarding in four screens and the List/Form restyle wait for that review.
+
 ## v1.9 (cleanup: `plan_v1.9.md`)
 
 No new features: bugs a full read of the code found, dead code removed, one implementation per job, files split by

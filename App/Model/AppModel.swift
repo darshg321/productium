@@ -74,6 +74,8 @@ final class AppModel {
     var showCloseDay = false
     /// v2.1 §11.2: the Voice widget or control asked to start listening (productium://voice).
     var voiceRequested = false
+    /// The test runner's Dynamic Type (`textsize largest`); nil: the phone's own.
+    var testTextSize: DynamicTypeSize?
     var boxEcho: String?
     var boxStream: String?
     @ObservationIgnored var providerMs: Int?

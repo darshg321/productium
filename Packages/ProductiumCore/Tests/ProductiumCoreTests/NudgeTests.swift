@@ -44,7 +44,7 @@ final class NudgeTests: XCTestCase {
         XCTAssertTrue(free.body.hasSuffix("of today's \(minutesLabel(today.left, .long))."), free.body)
         XCTAssertEqual(free.kind.category, .start, "it carries a Start button")
         let close = n[1]
-        XCTAssertEqual(close.title, "Close the day")
+        XCTAssertEqual(close.title, "Confirm today")
         XCTAssertEqual(close.at, plan.blocks.first { $0.kind == .windDown }?.start, "at wind-down")
         XCTAssertEqual(close.deeplink, "productium://close")
         let morning = n[3]
@@ -88,7 +88,7 @@ final class NudgeTests: XCTestCase {
         (plan, input, e) = setup(now: Fx.mon(17, 40), done: share)
         XCTAssertTrue(plan.days![0].isMet)
         XCTAssertNil(NudgePlanner.plan(input).first { $0.kind == .start }, "no budget left: nothing to start")
-        XCTAssertTrue(NudgePlanner.plan(input).first { $0.kind == .closeDay }?.body.hasPrefix("Today's budget is met.") ?? false)
+        XCTAssertTrue(NudgePlanner.plan(input).first { $0.kind == .closeDay }?.body.hasPrefix("Today's queue is done.") ?? false)
         _ = e
     }
 

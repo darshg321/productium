@@ -28,7 +28,7 @@ struct BudgetCard: View {
                     }
                     .frame(width: 84, height: 84)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Budget: \(minutesLabel(standing.done, .long)) of \(minutesLabel(standing.share, .long)) done")
+                    .accessibilityLabel("Queue: \(minutesLabel(standing.done, .long)) of \(minutesLabel(standing.share, .long)) done")
                     VStack(alignment: .leading, spacing: 4) {
                         Text(standing.share == 0 ? "Nothing required today" : "\(minutesLabel(standing.done, .long)) of \(minutesLabel(standing.share, .long))")
                             .font(.subheadline.weight(.semibold))
@@ -81,7 +81,7 @@ struct BudgetCard: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(q.title).font(.body).lineLimit(2)
-                                Text("No deadline · outside the budget").font(.caption).foregroundStyle(.secondary)
+                                Text("No deadline · when you're ahead").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 4)
                             Button { model.startQueued(q.itemId) } label: { Image(systemName: "play.fill") }

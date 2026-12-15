@@ -30,6 +30,8 @@ struct RootView: View {
                         .tabItem { Label("Review", systemImage: "chart.bar.fill") }.tag(4)
                 }
                 .runningAccessory()
+                .minimizingTabBar()
+                .modifier(TestTextSize(size: model.testTextSize))
             } else {
                 OnboardingView(updating: model.state.onboarded)
             }
@@ -92,7 +94,8 @@ struct RootView: View {
         else if link.hasPrefix("productium://group") { tab = 0 }
         else if link.hasPrefix("productium://gap") { tab = 0; showPause = true }
         else if link.hasPrefix("productium://close") { tab = 0; model.showCloseDay = true }
-        else if link.hasPrefix("productium://voice") { tab = 0; model.voiceRequested = true }
+        else if link.hasPrefix("productium://voice") { tab = 0; model.scrollTarget = "box"; model.voiceRequested = true }
+        else if link.hasPrefix("productium://box") { tab = 0; model.scrollTarget = "box" }
         else if link.hasPrefix("productium://question") { tab = 0; model.showCloseDay = true }
         else if link.hasPrefix("productium://join") {
             tab = 0
@@ -151,8 +154,21 @@ struct PauseSheet: View {
     }
 }
 
-/// v2.1 §4.1: on iOS 26 the running session sits in the tab bar's accessory on every tab, the Board included.
+/// The test runner's text size, or the phone's.
+private struct TestTextSize: ViewModifier {
+    let size: DynamicTypeSize?
+    func body(content: Content) -> some View {
+        if let size { content.dynamicTypeSize(size) } else { content }
+    }
+}
+
+/// v2.1 §4.1: on iOS 26 the running session sits in the tab bar's accessory on every tab, the Board included; §10.2: the
+/// floating tab bar shrinks as you scroll.
 private extension View {
+    @ViewBuilder func minimizingTabBar() -> some View {
+        if #available(iOS 26.0, *) { tabBarMinimizeBehavior(.onScrollDown) } else { self }
+    }
+
     @ViewBuilder func runningAccessory() -> some View {
         if #available(iOS 26.0, *) {
             tabViewBottomAccessory { RunningAccessory() }

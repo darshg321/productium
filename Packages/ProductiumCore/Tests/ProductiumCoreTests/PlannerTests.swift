@@ -406,7 +406,7 @@ final class LevelingTests: XCTestCase {
         let comfortable = DayStandings.make(plan: Planner.plan(easy), input: easy)
         XCTAssertEqual(comfortable.offer?.kind, .openWork)
         XCTAssertEqual(comfortable.offer?.line, "asic?")
-        XCTAssertEqual(comfortable.line, "Today's budget is met")
+        XCTAssertEqual(comfortable.line, "Today's queue is done")
     }
 
     func testWhatSlippedIsNamedExactly() {

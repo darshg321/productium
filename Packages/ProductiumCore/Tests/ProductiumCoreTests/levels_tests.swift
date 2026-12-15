@@ -63,7 +63,7 @@ final class LevelsTests: XCTestCase {
         for d in 1...10 { ledger.days[DayKeys.key(Fx.mon(12, plusDays: -d), cal)] = DayXP(mark: 1, work: 150, goals: [:]) }
         XCTAssertEqual(Levels.normalDay(ledger), 150)
         let goal = UUID()
-        XCTAssertEqual(Levels.award(.budgetMet, on: Fx.mon(20), ledger: &ledger, calendar: cal)?.line, "+10 bonus · budget met")
+        XCTAssertEqual(Levels.award(.budgetMet, on: Fx.mon(20), ledger: &ledger, calendar: cal)?.line, "+10 bonus · queue done")
         XCTAssertNil(Levels.award(.budgetMet, on: Fx.mon(21), ledger: &ledger, calendar: cal), "once a day")
         XCTAssertEqual(Levels.award(.getAhead, on: Fx.mon(21), goalId: goal, ledger: &ledger, calendar: cal)?.xp, 5, "capped near a tenth of a normal day")
         XCTAssertNil(Levels.award(.pick, on: Fx.mon(21), ledger: &ledger, calendar: cal))

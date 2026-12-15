@@ -18,7 +18,9 @@ Dev builds (`dev` branch → `dev-build` pre-release, "Productium Dev", bundle i
 |---|---|
 | `scenario <name>` | replace all data with a seeded state: `fresh`, `today`, `history`, `evening`, `alerts`, `leaderboard` (`Scenarios.swift`) |
 | `reset` | empty state (onboarding) |
-| `tab <today\|schedule\|tasks\|review\|group\|settings>` | switch tab (closes sheets) |
+| `tab <today\|schedule\|board\|tasks\|review\|group\|settings>` | switch tab (closes sheets) |
+| `appearance <light\|dark>` | the window's light or dark look (v2.1 §10.2) |
+| `textsize <default\|largest>` | the app's Dynamic Type: the phone's own, or the largest (`AppModel.testTextSize`) |
 | `scroll <card>` | one of `TestHooks.cards` (Today: `upnext grid gaps tomorrow`; Review: `week where mood note progress time group`); any other id fails the run |
 | `review` | the Review tab |
 | `now <action>` | a Now Live Activity button: `stop`, `start:<title>`, `answer:<id>:<answer>`, `yes:<ref>`, `no:<ref>`, `task:<id>` |

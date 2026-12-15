@@ -205,7 +205,7 @@ extension AppModel {
         }
         if let today = state.plan.budget(on: now, calendar: cal), today.share > 0, today.isMet {
             if let bonus = Levels.award(.budgetMet, on: now, ledger: &state.ledger, calendar: cal) {
-                present(LevelMoment(title: "Today's budget is met", detail: bonus.line, at: now))
+                present(LevelMoment(title: "Today's queue is done", detail: bonus.line, at: now))
             }
             if today.done >= today.share + 15, let bonus = Levels.award(.getAhead, on: now, ledger: &state.ledger, calendar: cal) {
                 toast = "You got ahead · \(bonus.line)"

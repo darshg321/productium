@@ -218,7 +218,7 @@ private struct GroupMemberCard: View {
                     RingArc(progress: p.share == 0 ? 0 : min(1, Double(p.done) / Double(p.share)), color: RingStyle.work, lineWidth: 6)
                         .frame(width: 56, height: 56)
                     VStack(spacing: 3) {
-                        stat("Budget", p.budgetLine, RingStyle.work)
+                        stat("Queue", p.budgetLine, RingStyle.work)
                         stat("Level", p.levelLine, .primary)
                         stat("Closed", p.closedToday(Date(), calendar: model.cal) ? "Today" : "\(p.streak) in a row", .primary)
                         if !isYou { stat("Both Lit", "\(model.sharedStreak(with: member)) in a row", .green) }

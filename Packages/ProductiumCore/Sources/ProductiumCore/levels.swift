@@ -24,7 +24,7 @@ public struct XPBonus: Codable, Hashable, Sendable {
 
         public var title: String {
             switch self {
-            case .budgetMet: return "budget met"
+            case .budgetMet: return "queue done"
             case .getAhead: return "got ahead"
             case .pick: return "a group pick"
             case .quest: return "a quest"

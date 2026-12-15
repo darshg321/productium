@@ -13,7 +13,7 @@ import ProductiumCore
 @MainActor
 final class TestHooks {
     /// The `.id`s `scroll` can reach: Today's (today_view) and Review's cards.
-    static let cards: Set<String> = ["upnext", "grid", "gaps", "tomorrow", "week", "where", "mood", "note", "progress", "time", "group"]
+    static let cards: Set<String> = ["upnext", "grid", "gaps", "box", "tomorrow", "week", "where", "mood", "note", "progress", "time", "group"]
 
     static let shared = TestHooks()
     private var started = false
@@ -75,7 +75,7 @@ final class TestHooks {
             await settle(1)
             return "ok"
         case "tab":
-            let tabs = ["today", "schedule", "tasks", "review", "group", "settings"]
+            let tabs = ["today", "schedule", "board", "tasks", "review", "group", "settings"]
             guard tabs.contains(arg) else { return "error: tabs are " + tabs.joined(separator: ", ") }
             dismissSheets()
             m.deepLink = "productium://\(arg)"
@@ -175,6 +175,18 @@ final class TestHooks {
             return check == .ok ? "ok: connected to \(ClaudeClient.shared.baseURL?.host ?? "")" : "error: \(check) (online?)"
         case "wait":
             await settle(Double(arg) ?? 1)
+            return "ok"
+        case "appearance":
+            // v2.1 §10.2: every screen in light and dark.
+            guard ["light", "dark"].contains(arg) else { return "error: appearance light|dark" }
+            window?.overrideUserInterfaceStyle = arg == "dark" ? .dark : .light
+            await settle(0.6)
+            return "ok"
+        case "textsize":
+            // v2.1 §10.2: and at the largest Dynamic Type.
+            guard ["default", "largest"].contains(arg) else { return "error: textsize default|largest" }
+            m.testTextSize = arg == "largest" ? .accessibility5 : nil
+            await settle(0.8)
             return "ok"
         case "shot":
             await settle(0.4)

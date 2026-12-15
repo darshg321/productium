@@ -88,7 +88,7 @@ final class LeaderboardTests: XCTestCase {
         let progress = GroupProgress.make(state: state, now: Fx.mon(12), calendar: cal)
         XCTAssertEqual(progress.closed.count, 2)
         XCTAssertEqual(progress.streak, 2)
-        XCTAssertEqual(progress.budgetLine, "No budget today", "a tracking-only partner")
+        XCTAssertEqual(progress.budgetLine, "No queue today", "a tracking-only partner")
         XCTAssertEqual(progress.levelLine, "Level 0 · 0 m")
         XCTAssertFalse(progress.closedToday(Fx.mon(12), calendar: cal))
     }
