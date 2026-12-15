@@ -9,12 +9,16 @@ final class PromptSettingsTests: XCTestCase {
         let p = PromptSettings()
         XCTAssertEqual(p[.wake], .alarm)
         XCTAssertEqual(p[.leave], .liveActivity)
-        XCTAssertEqual(p[.untracked], .liveActivity)
+        XCTAssertEqual(p[.untracked], .quiet, "v2.1: drafted, never asked")
         XCTAssertEqual(p[.celebrations], .quiet)
         XCTAssertEqual(p[.deadline], .notification, "v2.0: only sent when a deadline needs a decision")
         XCTAssertEqual([p[.paceBrief], p[.sessionStart], p[.closeDay]], [.notification, .notification, .notification], "the three defaults")
         XCTAssertEqual(p[.weeklyReview], .quiet)
         XCTAssertEqual(p[.bedtime], .liveActivity)
+        let live = PromptSettings([.leave: .liveActivity])
+        let leave = PlannedNudge(id: "l", kind: .leaveSoon, at: Fx.mon(8), title: "Leave", body: "")
+        XCTAssertEqual(live.filter([leave]).count, 1, "no activity is up, so it's pushed")
+        XCTAssertTrue(live.filter([leave], liveUntil: Fx.mon(9)).isEmpty, "the activity shows it")
         var q = p
         q[.deadline] = .alarm
         XCTAssertEqual(q[.deadline], .alarm, "any kind can be an alarm")
@@ -29,7 +33,7 @@ final class PromptSettingsTests: XCTestCase {
         XCTAssertTrue(p.rings(.bedtime, alarmsAllowed: true))
         XCTAssertFalse(p.rings(.bedtime, alarmsAllowed: false))
         XCTAssertFalse(p.notifies(.untracked))
-        XCTAssertFalse(p.notifies(.untracked), "v1.8: Today shows it, not a push")
+        XCTAssertFalse(p.notifies(.questions), "v2.1: never a push by default")
     }
 
     func testPlannersReadIt() {
@@ -40,7 +44,8 @@ final class PromptSettingsTests: XCTestCase {
         }
         let defaults = NudgePlanner.plan(input(PromptSettings()))
         XCTAssertTrue(defaults.contains { $0.kind == .start } && defaults.contains { $0.kind == .closeDay }, "\(defaults.map(\.title))")
-        XCTAssertFalse(defaults.contains { [.bedtime, .leaveNow, .weeklyReview].contains($0.kind) })
+        XCTAssertFalse(defaults.contains { $0.kind == .weeklyReview })
+        XCTAssertTrue(defaults.contains { $0.kind == .bedtime }, "v2.1: no Live Activity is up to carry it")
         let quiet = NudgePlanner.plan(input(PromptSettings([.closeDay: .off, .sessionStart: .quiet])))
         XCTAssertFalse(quiet.contains { $0.kind == .closeDay || $0.kind == .start })
         XCTAssertTrue(NudgePlanner.alarms(input(PromptSettings())).isEmpty, "bedtime is a notification by default")

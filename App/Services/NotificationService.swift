@@ -46,8 +46,9 @@ enum NotificationService {
         ], intentIdentifiers: [], options: [])
         let end = cat(.sessionEnd, [a(.runPause, "Pause", "pause.fill"),
                                     a(.endTomorrow, "Finish Tomorrow", "arrow.uturn.forward"), a(.itemDone, "It's Done", "checkmark")])
+        let morning = cat(.morning, MoodQuadrant.allCases.map { a(.feel($0), "\($0.emoji) \($0.title)") })
         UNUserNotificationCenter.current().setNotificationCategories([start, lead, checkIn, scroll, deadline, untracked, sleep,
-                                                                      question, planQ, end])
+                                                                      question, planQ, end, morning])
     }
 
     static func requestAuthorization() async -> Bool {

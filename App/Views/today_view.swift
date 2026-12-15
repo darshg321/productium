@@ -3,9 +3,9 @@ import Charts
 import UniformTypeIdentifiers
 import ProductiumCore
 
-// Today is "now", top to bottom (v2.0 §5.11): what's running or paused, the Box, one alert at most, the budget ring
-// with its queue and "When you're ahead", the gaps to label, Close the Day in the evening, then Start / Switch To.
-// How the day and week went is Review.
+// Today is "now", top to bottom (v2.0 §5.11): the streak and today's XP (v2.1 §6), what's running or paused, the Box,
+// one alert at most, the budget ring with its queue and "When you're ahead", the gaps to label, Close the Day in the
+// evening, then Start / Switch To. How the day and week went is Review.
 
 struct TodayView: View {
     @Environment(AppModel.self) private var model
@@ -38,6 +38,7 @@ struct TodayView: View {
                             }
                             .padding(.horizontal, 4)
                             .animation(.default, value: model.aiWorking)
+                            TodayHeader(now: now)
                             if let r = model.running { RunningCard(entry: r) } else if let p = model.state.paused { PausedCard(paused: p, now: now) }
                             DumpBox()
                             // One alert at most: the most pressing thing waiting on you.

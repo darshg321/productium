@@ -442,8 +442,10 @@ struct RewardBanner: View {
     let moment: LevelMoment
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "trophy.fill")
+            Image(systemName: moment.flame ? "flame.fill" : "trophy.fill")
                 .font(.title2)
+                .foregroundStyle(moment.flame ? Color.orange : Color.primary)
+                .symbolEffect(.bounce, value: moment.at)
             VStack(alignment: .leading, spacing: 2) {
                 Text(moment.title).font(.headline)
                 if let d = moment.detail { Text(d).font(.subheadline).foregroundStyle(.secondary) }

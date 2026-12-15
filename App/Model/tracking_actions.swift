@@ -61,8 +61,13 @@ extension AppModel {
         stoppedTracking(r)
     }
 
+    /// v2.1 §6.2: the XP shows where it was earned: "+42 XP · Chem lab report · Data Management Lv 7 · 41 h 20 m".
     func stoppedTracking(_ r: Entry) {
         Haptics.stop()
+        guard let stopped = state.entries.first(where: { $0.id == r.id && $0.end != nil }),
+              let line = Levels.sessionLine(stopped, ledger: state.ledger, goals: state.goals, items: state.items,
+                                            tiles: state.quickStarts, tree: state.categories, now: Date()) else { return }
+        toast = line
     }
 
     /// "What were you doing 3:10–4:30?" answered with a button: that stretch becomes a told entry.
@@ -176,11 +181,28 @@ extension AppModel {
 
     /// Re-plans, then a toast says what that changed today (or just acknowledges it).
     func logMood(_ mood: Int, energy: Int?, note: String?) {
-        let before = state.plan
-        state.moods.append(MoodEntry(mood: mood, energy: energy, note: note))
-        if state.integrations.health { HealthService.shared.logStateOfMind(mood) }
-        commit(.replan)
-        toast = MoodReplan.message(before: before, after: state.plan, next: nextActions.first, now: Date(), calendar: cal)
+        record(MoodEntry(mood: mood, energy: energy, note: note))
+    }
+
+    /// v2.1 §9: the two-axis check-in, with its optional word.
+    func logMood(_ q: MoodQuadrant, word: String? = nil) {
+        record(q.entry(word: word, at: Date()))
+    }
+
+    /// The word for the mood just logged ("tired"): kept as its note.
+    func setMoodWord(_ word: String) {
+        guard let i = state.moods.indices.last else { return }
+        state.moods[i].note = word
+        commit(.save, log: LogLine(.log, "mood_word", ["word": word]))
+    }
+
+    /// Logs a mood and says what it changed ("Low energy → today's goal 45 XP, lighter items first.").
+    private func record(_ m: MoodEntry) {
+        let before = state.plan, goal = goalToday
+        state.moods.append(m)
+        if state.integrations.health { HealthService.shared.logStateOfMind(m.mood) }
+        commit(.replan, log: LogLine(.log, "mood", ["mood": "\(m.mood)", "energy": m.energy.map(String.init) ?? ""]))
+        toast = MoodReplan.effect(m, goal: goal, before: before, after: state.plan, now: Date(), calendar: cal)
     }
 
     var todayMood: MoodEntry? { state.moods.filter { cal.isDateInToday($0.at) }.max { $0.at < $1.at } }

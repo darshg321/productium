@@ -2,6 +2,11 @@
 
 `AppState` (core `AppState.swift`) is everything stored. Changing it: AGENTS.md → migrations.
 
+## v2.1 (schema 21)
+
+- 21: the streak counts lit days: closed days and days with the minimum of work are lit; at most two freezes are held.
+  New in `DayLedger`: `lit`, `repaired`, `daysOff`, `streakGoal`.
+
 ## v2.0 (schemas 18–20)
 
 - 18: every task has a category; follow-through starts over (it was judged by blocks). 19: Other, Transition and Mixed

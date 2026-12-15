@@ -3,10 +3,12 @@ import XCTest
 
 final class AppServiceLogicTests: XCTestCase {
     func testNotificationActionIdsAreTheRegisteredOnes() {
-        let ids = NotificationAction.fixed.map(\.id) + [NotificationAction.track(2).id, NotificationAction.mood(5).id]
+        let ids = NotificationAction.fixed.map(\.id) + [NotificationAction.track(2).id, NotificationAction.mood(5).id,
+                                                        NotificationAction.feel(.drained).id]
         XCTAssertEqual(ids, ["focus.start", "focus.snooze", "task.notToday", "scroll.yes", "scroll.stop", "scroll.gap", "item.focus",
                              "item.done", "end.tomorrow", "run.pause", "sleep.yes", "sleep.reply", "reply", "track.reply", "q.yes",
-                             "q.sick", "q.noSchool", "q.skipped", "q.reply", "track.2", "mood5"])
+                             "q.sick", "q.noSchool", "q.skipped", "q.reply", "track.2", "mood5", "feel.drained"])
+        XCTAssertNil(NotificationAction(id: "feel.sleepy"))
         for id in ids { XCTAssertEqual(NotificationAction(id: id)?.id, id) }
         XCTAssertEqual(NotificationAction(id: "track.reply"), .trackReply)
         XCTAssertNil(NotificationAction(id: "com.apple.UNNotificationDefaultActionIdentifier"))

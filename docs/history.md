@@ -2,6 +2,20 @@
 
 How it got here, by version. Current behaviour is in the other docs; this is only the record.
 
+## v2.1 (autopilot and a game worth playing: `plan_v2.1.md`, in progress)
+
+**Phase 1, front and centre (schema 21)**
+- The streak counts lit days: 15 minutes of work, a queue item done or the day confirmed lights one, with a flame
+  animation; repair within two days, two freezes, planned days off, a gold flame, a commitment (7 → 14 → 30 → 100).
+- A daily goal in XP (Casual · Regular · Serious · Intense) leads Today with the streak (`TodayHeader`); a stopped
+  work session pops its XP; the Live Activity fills today's XP toward the goal.
+- The Live Activity shows only when useful (a work session, paused, a class ending into free time, leaving, bedtime,
+  Free Now); leave and bedtime are pushed when no activity is up, so there are five notifications a day by default.
+  Untracked, assumed and question prompts are quiet by default.
+- Mood: four quadrants and a word; the morning notification asks it; a low-energy day asks three quarters of the goal
+  and puts light items first, and the toast says so.
+- Widgets: Streak, Today and Mood, through an App Group (to be confirmed with Impactor and SideStore).
+
 ## v1.9 (cleanup: `plan_v1.9.md`)
 
 No new features: bugs a full read of the code found, dead code removed, one implementation per job, files split by

@@ -285,17 +285,6 @@ final class AutomaticLogTests: XCTestCase {
         XCTAssertFalse(log.contains { $0.entry != nil })
     }
 
-    func testTheLiveActivityShowsItWithDelete() {
-        let input = NowInput(now: Fx.mon(15, 35), calendar: cal, entries: [walk()], plan: Plan.empty, items: [], tree: CategoryTree())
-        let card = NowActivity.make(input)?.card
-        XCTAssertEqual(card?.kind, .auto)
-        XCTAssertEqual(card?.buttons.first?.label, "Delete")
-        XCTAssertEqual(card?.subtitle, "Logged automatically · 15:10–15:30")
-        var answered = walk()
-        answered.marks["2026-11-16"] = .confirmed
-        let later = NowInput(now: Fx.mon(15, 35), calendar: cal, entries: [answered], plan: Plan.empty, items: [], tree: CategoryTree())
-        XCTAssertNotEqual(NowActivity.make(later)?.card.kind, .auto, "answered: not asked again")
-    }
 }
 
 final class LogRegressionTests: XCTestCase {
@@ -337,26 +326,6 @@ final class LogRegressionTests: XCTestCase {
     }
 
     // MARK: D. Transitions only between productive or essential things
-
-    // MARK: E. The Live Activity doesn't ask in class
-
-    func testCardAfterAClassIsTheNextClassNotWhatAreYouDoing() throws {
-        let school = Entry(title: "P1", start: Fx.mon(9), end: Fx.mon(10), category: CategoryTree.school,
-                           repeats: Repeat(.weekdays([2, 3, 4, 5, 6]), from: Fx.mon(0, plusDays: -7)), source: .you, createdAt: Fx.mon(0, plusDays: -7))
-        let next = Entry(title: "Lunch", start: Fx.mon(10), end: Fx.mon(11), category: CategoryTree.school,
-                         repeats: Repeat(.weekdays([2, 3, 4, 5, 6]), from: Fx.mon(0, plusDays: -7)), source: .you, createdAt: Fx.mon(0, plusDays: -7))
-        let last = Entry(title: "P2", start: Fx.mon(11, 5), end: Fx.mon(12), category: CategoryTree.school,
-                         repeats: Repeat(.weekdays([2, 3, 4, 5, 6]), from: Fx.mon(0, plusDays: -7)), source: .you, createdAt: Fx.mon(0, plusDays: -7))
-        var prompts = PromptSettings()
-        prompts[.untracked] = .liveActivity
-        prompts[.assumed] = .liveActivity
-        let x = NowInput(now: Fx.mon(9, 30), calendar: cal, entries: [school, next, last], plan: .empty, items: [],
-                         tree: CategoryTree(), prompts: prompts, schoolDay: true)
-        let state = try XCTUnwrap(NowActivity.make(x))
-        XCTAssertEqual(state.card.kind, .assumed)
-        XCTAssertEqual(state.then?.kind, .assumed)
-        XCTAssertEqual(state.then?.title, "Lunch, then more until 12:00")
-    }
 
     // MARK: H. Work is spread out
 

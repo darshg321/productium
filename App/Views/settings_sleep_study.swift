@@ -105,9 +105,8 @@ struct StudySettings: View {
     var body: some View {
         List {
             Section {
-                Stepper(value: Binding(get: { model.state.prefs.dailyWorkTarget ?? 60 },
-                                       set: { model.state.prefs.dailyWorkTarget = $0 }), in: 15...480, step: 15) {
-                    LabeledContent("Daily Work Target", value: minutesLabel(model.state.prefs.dailyWorkTarget ?? 60, .long))
+                Stepper(value: Binding(get: { DailyGoal.xp(model.state.prefs) }, set: { model.setDailyGoal($0) }), in: 15...480, step: 15) {
+                    LabeledContent("Daily Goal", value: DailyGoal.title(DailyGoal.xp(model.state.prefs)))
                 }
             } footer: {
                 Text("Sleep is only cut when you choose it for a deadline that doesn't fit, and never below 5.5 hours.")

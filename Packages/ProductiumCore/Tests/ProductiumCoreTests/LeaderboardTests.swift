@@ -79,12 +79,12 @@ final class LeaderboardTests: XCTestCase {
         XCTAssertEqual(Levels.award(.pick, on: Fx.mon(16), goalId: nil, ledger: &ledger, calendar: cal)?.line, "+10 bonus · a group pick")
     }
 
-    func testTheSharedStreakCountsDaysBothClosed() {
+    func testTheSharedStreakCountsDaysBothLit() {
         func keys(_ back: [Int]) -> Set<DayKey> { Set(back.map { DayKeys.key(Fx.mon(12, plusDays: -$0), cal) }) }
         XCTAssertEqual(Streaks.shared(keys([1, 2, 3, 4]), keys([1, 2, 4]), today: Fx.mon(12), calendar: cal), 2)
         XCTAssertEqual(Streaks.shared(keys([0, 1]), keys([0, 1, 2]), today: Fx.mon(22), calendar: cal), 2)
         var state = AppState()
-        state.ledger.closed = keys([1, 2])
+        state.ledger.lit = keys([1, 2])
         let progress = GroupProgress.make(state: state, now: Fx.mon(12), calendar: cal)
         XCTAssertEqual(progress.closed.count, 2)
         XCTAssertEqual(progress.streak, 2)

@@ -240,6 +240,11 @@ extension Planner.Context {
         return (input.categories.path(category).first?.id ?? category, nil)
     }
 
+    /// v2.1 §9: today's latest mood said low energy, so light items go first.
+    var lowEnergyToday: Bool {
+        input.moods.filter { cal.isDate($0.at, inSameDayAs: input.now) }.max { $0.at < $1.at }.map { ($0.energy ?? 3) <= 2 } ?? false
+    }
+
     /// A day's sessions as one row per task, in the order to take them: what's due by tomorrow first, then the goals
     /// in turn, each by its weekly target, so a day of one subject needs a reason (§5.4 #8).
     func ordered(_ pieces: [(demand: Planner.Demand, minutes: Int)], on di: Int) -> [(demand: Planner.Demand, minutes: Int)] {
@@ -274,6 +279,10 @@ extension Planner.Context {
             let next = groups[i].rows.removeFirst()
             groups[i].placed += Double(next.minutes)
             out.append(next)
+        }
+        if di == 0, lowEnergyToday {
+            let first = out.prefix { $0.demand.item.id == picked }, rest = out.drop { $0.demand.item.id == picked }
+            out = Array(first) + rest.filter { $0.demand.item.isLight } + rest.filter { !$0.demand.item.isLight }
         }
         return out
     }

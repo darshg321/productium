@@ -34,8 +34,11 @@ scripts don't run it.
 - Install (free Apple ID, Linux): `scripts/install.sh` (latest release, or `--dev`, signed with Impactor), or SideStore
   with the source `https://github.com/darshg321/productium/releases/latest/download/source.json` (needs a public
   repo). Free signing lasts 7 days; SideStore refreshes it; the app reads its own expiry (`Signature`). Free
-  account limits: 3 apps, 10 App IDs / 7 days, no Family Controls, no time-sensitive entitlement, App Groups fail in
-  Impactor (so none are used: the widget extension takes a second App ID and gets its data from the Live Activity).
+  account limits: 3 apps, 10 App IDs / 7 days, no Family Controls, no time-sensitive entitlement. App Groups: Impactor
+  2.7 failed to register one on 2026-11-16 ("not available"); v2.1 adds `group.<app id>` to both targets again for
+  the widgets (`app_setup` writes `app.ent` and `widget.ent`, `adhoc_sign.sh` signs each), to be confirmed with
+  `install.sh --dev` before a merge. The signers rename it `group.<app id>.<team id>`; `WidgetSnapshot.groupId`
+  reads the real name from the profile.
 - `UpdateChecker` asks the public GitHub releases API once a day; Settings → Keeping It Installed shows
   version/build and "vX is available".
 - Permissions: HealthKit (read sleep/steps/daylight/resting HR/workouts, write State of Mind), EventKit, Location (Always),

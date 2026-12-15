@@ -273,26 +273,53 @@ struct ButtonEditor: View {
 
 // MARK: - Mood buttons
 
+/// v2.1 §9: the check-in on two axes, energy × pleasantness, in one tap; a word is one tap more. About three a day
+/// at most: none logged in the last 4 hours, fewer than three today.
 struct MoodButtons: View {
     @Environment(AppModel.self) private var model
     let now: Date
-    static let faces: [(Int, String)] = [(1, "😞"), (2, "🙁"), (3, "😐"), (4, "🙂"), (5, "😄")]
+    @State private var picked: MoodQuadrant?
 
     var body: some View {
-        // Logged in the last 2 hours: nothing to ask (Review shows it).
-        if model.todayMood.map({ now.timeIntervalSince($0.at) >= 2 * 3600 }) ?? true {
+        let today = model.state.moods.filter { model.cal.isDate($0.at, inSameDayAs: now) }
+        if let q = picked {
             Card {
-                HStack {
-                    Text("How are you feeling?").font(.subheadline.weight(.semibold))
-                    Spacer(minLength: 4)
-                    ForEach(Self.faces, id: \.0) { m, face in
-                        Button(face) { withAnimation { model.logMood(m, energy: nil, note: model.running?.title) } }
-                            .font(.title2).buttonStyle(TilePress())
-                            .accessibilityLabel("Mood \(m) of 5")
+                Text("\(q.emoji) \(q.title). In a word?").font(.subheadline.weight(.semibold))
+                HStack(spacing: 6) {
+                    ForEach(q.words, id: \.self) { w in
+                        Button(w) { withAnimation { model.setMoodWord(w); picked = nil } }
+                            .buttonStyle(.bordered).font(.caption.weight(.medium))
                     }
+                    Spacer(minLength: 0)
+                    Button { withAnimation { picked = nil } } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless).foregroundStyle(.secondary).accessibilityLabel("Skip")
                 }
             }
+        } else if today.count < 3, today.map(\.at).max().map({ now.timeIntervalSince($0) >= 4 * 3600 }) ?? true {
+            Card {
+                Text("How are you feeling?").font(.subheadline.weight(.semibold))
+                Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                    GridRow { cell(.stressed); cell(.excited) }
+                    GridRow { cell(.drained); cell(.calm) }
+                }
+                Text("Up: more energy · right: more pleasant").font(.caption2).foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private func cell(_ q: MoodQuadrant) -> some View {
+        Button {
+            withAnimation { model.logMood(q); picked = q }
+        } label: {
+            VStack(spacing: 2) {
+                Text(q.emoji).font(.title2)
+                Text(q.title).font(.caption.weight(.medium))
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 8)
+            .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(TilePress())
+        .accessibilityLabel("Feeling \(q.title)")
     }
 }
 

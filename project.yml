@@ -1,6 +1,6 @@
 # XcodeGen spec → Productium.xcodeproj  (generated on the macOS CI runner; no Mac needed locally)
-# Free Apple ID build: the app (HealthKit its only capability) plus one widget extension (Live Activity, controls; no
-# capabilities, so a second free App ID).
+# Free Apple ID build: the app (HealthKit and an App Group) plus one widget extension (Live Activity, controls, the
+# v2.1 widgets; the App Group only, a second free App ID). The signer names the group group.<app id>.<team id>.
 # APP_ID / APP_NAME / APP_SCHEME / APP_ICON come from CI: release builds are com.<you>.productium "Productium";
 # dev builds are com.<you>.productium.dev "Productium Dev" with their own icon and URL scheme, so both install side
 # by side with separate data. Set BUNDLE_PREFIX (e.g. com.yourname) as an env var.
@@ -51,6 +51,7 @@ targets:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
         com.apple.developer.healthkit.background-delivery: true
+        com.apple.security.application-groups: [group.${APP_ID}]
     info:
       path: App/Info.plist
       properties:
@@ -89,10 +90,15 @@ targets:
       - Shared/now_activity_attributes.swift
       - Shared/now_activity_intents.swift
       - Shared/AppInfo.swift
+      - Shared/widget_snapshot.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${APP_ID}.widgets
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET_EXTENSION
+    entitlements:
+      path: Widgets/ProductiumWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.${APP_ID}]
     info:
       path: Widgets/Info.plist
       properties:

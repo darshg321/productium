@@ -20,13 +20,13 @@ enum RunningActivity {
     }
 
     /// One activity for whatever's now: updated in place, started when there's none, ended when there's nothing to show.
-    static func sync(_ now: NowState?, rings: DayRings?, busy: String? = nil, foreground: Bool, retryVisibility: Bool) {
+    static func sync(_ now: NowState?, foreground: Bool, retryVisibility: Bool) {
         var current = Activity<NowAttributes>.activities
         guard enabled, let now else {
             for a in current { Task { await a.end(nil, dismissalPolicy: .immediate) } }
             return
         }
-        let state = NowAttributes.ContentState(card: card(now.card), then: now.then.map(card), rings: rings.map(mirror), busy: busy)
+        let state = NowAttributes.ContentState(card: card(now.card), then: now.then.map(card))
         let content = ActivityContent(state: state, staleDate: now.until)
         var started = LocalStore.defaults.double(forKey: LocalStore.Key.activityStartedAt)
         // An activity from before this was saved (a restore, an older build) counts from now, not from 1970.
@@ -67,12 +67,6 @@ enum RunningActivity {
     static func card(_ c: NowCard) -> NowAttributes.Card {
         NowAttributes.Card(kind: c.kind.rawValue, title: c.title, subtitle: c.subtitle, since: c.since,
                            buttons: c.buttons.map { NowAttributes.Button(action: $0.action, label: $0.label, symbol: $0.symbol) },
-                           other: c.other, ends: c.ends, detail: c.detail, mood: c.mood ? true : nil,
-                           starts: c.starts.isEmpty ? nil : c.starts.map { NowAttributes.Button(action: $0.action, label: $0.label, symbol: $0.symbol) })
-    }
-
-    static func mirror(_ r: DayRings) -> NowAttributes.Rings {
-        NowAttributes.Rings(work: r.work, tracked: r.tracked, limit: r.limit, workLabel: r.workLabel, trackedLabel: r.trackedLabel,
-                            limitLabel: r.limitLabel)
+                           ends: c.ends, detail: c.detail, xpBefore: c.xpBefore, xpGoal: c.xpGoal)
     }
 }

@@ -4,22 +4,19 @@ import ProductiumCore
 
 extension AppModel {
     func nowState(now: Date = Date()) -> NowState? {
-        let buttons = startButtons(now: now)
-        var input = NowInput(now: now, calendar: cal, entries: state.entries, plan: state.plan, items: state.items,
-                             book: state.dayRules, tree: state.categories, question: state.inference.pending.first { $0.isToday(now, cal) },
-                             tiles: buttons.top, prompts: state.prefs.prompts, goalLine: goalLine(for: running),
-                             paused: state.paused, resumedEnds: resumedEnds,
-                             schoolDay: isSchoolDay(now), lastMood: state.moods.map(\.at).max())
-        input.startRow = buttons.row
-        return NowActivity.make(input)
+        NowActivity.make(NowInput(now: now, calendar: cal, entries: state.entries, plan: state.plan, items: state.items,
+                                  book: state.dayRules, tree: state.categories, prompts: state.prefs.prompts,
+                                  goalLine: goalLine(for: running), paused: state.paused, resumedEnds: resumedEnds,
+                                  schoolDay: isSchoolDay(now), xpToday: xpToday, xpGoal: goalToday))
     }
 
-    /// After every replan, intent and button press (each keeps it alive), and when the app goes to the background (B2).
+    /// After every replan, intent and button press, and when the app goes to the background (B2). v2.1 §8: most of
+    /// the day there is nothing to show, so the activity ends.
     func syncNowActivity(retryVisibility: Bool = true) {
         guard !Persistence.blocked else { return }
         let foreground = UIApplication.shared.applicationState == .active
-        RunningActivity.sync(nowState(), rings: rings(Date()), busy: aiWorking, foreground: foreground,
-                            retryVisibility: retryVisibility)
+        RunningActivity.sync(nowState(), foreground: foreground, retryVisibility: retryVisibility)
+        writeWidgetSnapshot()
     }
 
     /// A Now activity button (`NowActionIntent`), run in the app's process.
@@ -34,6 +31,7 @@ extension AppModel {
             stopRunning(source: "live activity")
         case .mood:
             if let m = Int(a.argument), (1...5).contains(m) { logMood(m, energy: nil, note: nil) }
+            else if let q = MoodQuadrant(rawValue: a.argument) { logMood(q) }
         case .pause:
             pauseRunning(source: "live activity")
         case .resume:

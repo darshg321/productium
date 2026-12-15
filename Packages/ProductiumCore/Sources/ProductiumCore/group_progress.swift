@@ -8,7 +8,7 @@ public struct GroupProgress: Codable, Hashable, Sendable {
     public var level: Int
     public var minutes: Int
     public var streak: Int
-    /// Days closed in the last two weeks.
+    /// Days lit in the last two weeks (v2.1 §6.1; the name is v2.0's, when closing a day was the streak).
     public var closed: [String]
 
     public static func make(state: AppState, now: Date, calendar cal: Calendar) -> GroupProgress {
@@ -18,7 +18,7 @@ public struct GroupProgress: Codable, Hashable, Sendable {
         let recent = (0..<14).compactMap { cal.date(byAdding: .day, value: -$0, to: today) }.map { DayKeys.key($0, cal) }
         return GroupProgress(share: budget?.share ?? 0, done: budget?.done ?? 0, level: overall.level, minutes: overall.minutes,
                              streak: Streaks.current(state.ledger, today: now, calendar: cal),
-                             closed: recent.filter(state.ledger.closed.contains).sorted())
+                             closed: recent.filter(state.ledger.lit.contains).sorted())
     }
 
     public var budgetLine: String {

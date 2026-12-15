@@ -83,21 +83,84 @@ final class LevelsTests: XCTestCase {
         XCTAssertEqual(Levels.newMilestones(&ledger, goals: [g]).map(\.hours), [50])
     }
 
-    func testTheStreakCountsClosedDaysAndAFreezeIsEarnedPerSixHours() {
-        func key(_ back: Int) -> DayKey { DayKeys.key(Fx.mon(12, plusDays: -back), cal) }
+    func key(_ back: Int) -> DayKey { DayKeys.key(Fx.mon(12, plusDays: -back), cal) }
+
+    func testTheStreakCountsLitDaysAndAFreezeIsEarnedPerSixHours() {
         var ledger = DayLedger()
-        ledger.closed = [key(6), key(5), key(4), key(2), key(1)]
-        for d in 1...6 { ledger.days[key(d)] = DayXP(mark: 1, work: 130, goals: [:]) }
-        XCTAssertEqual(Streaks.current(ledger, today: Fx.mon(12), calendar: cal), 2, "day 3 was left open")
+        ledger.lit = [key(7), key(6), key(5), key(3), key(1)]
+        for d in [7, 6, 5] { ledger.days[key(d)] = DayXP(mark: 1, work: 130, goals: [:]) }
+        ledger.days[key(3)] = DayXP(mark: 1, work: 20, goals: [:])
+        XCTAssertEqual(Streaks.current(ledger, today: Fx.mon(12), calendar: cal), 2, "day 4 was missed")
         Streaks.settle(&ledger, today: Fx.mon(12), calendar: cal)
-        XCTAssertEqual(ledger.frozen, [key(3)], "390 minutes by day 4 earned a freeze; it was spent on day 3")
+        XCTAssertEqual(ledger.frozen, [key(4)], "390 minutes by day 5 earned a freeze; it was spent on day 4")
         XCTAssertEqual(ledger.freezes, 0)
-        XCTAssertEqual(ledger.settledThrough, key(2), "yesterday can still be closed")
-        XCTAssertEqual(Streaks.current(ledger, today: Fx.mon(12), calendar: cal), 5)
+        XCTAssertEqual(ledger.settledThrough, key(3), "the last two days can still be lit or repaired")
+        XCTAssertEqual(Streaks.current(ledger, today: Fx.mon(12), calendar: cal), 5, "day 2 is unsettled, so it doesn't break it")
+        XCTAssertFalse(Streaks.isPerfect(ledger, today: Fx.mon(12), calendar: cal), "a freeze kept it")
         Streaks.settle(&ledger, today: Fx.mon(12), calendar: cal)
-        XCTAssertEqual(ledger.freezeMinutes, 5 * 130 - 360, "settled once")
-        XCTAssertEqual(Streaks.current(closed: [key(1)], today: Fx.mon(12), calendar: cal), 1, "today not closed yet doesn't break it")
-        XCTAssertEqual(Streaks.current(closed: [key(3)], today: Fx.mon(12), calendar: cal), 0)
+        XCTAssertEqual(ledger.freezeMinutes, 3 * 130 + 20 - 360, "settled once")
+    }
+
+    func testAMissedDayIsRepairedByDoubleTheMinimumWithinTwoDays() {
+        var ledger = DayLedger()
+        ledger.lit = [key(6), key(4), key(3)]
+        ledger.days[key(4)] = DayXP(mark: 1, work: 2 * Streaks.litMinutes, goals: [:])
+        ledger.days[key(3)] = DayXP(mark: 1, work: 2 * Streaks.litMinutes, goals: [:])
+        Streaks.settle(&ledger, today: Fx.mon(12), calendar: cal)
+        XCTAssertEqual(ledger.repaired, [key(5): key(4)])
+        XCTAssertTrue(ledger.frozen.isEmpty, "no freeze spent")
+        XCTAssertEqual(Streaks.current(ledger, today: Fx.mon(12), calendar: cal), 3)
+
+        var two = DayLedger()
+        two.lit = [key(7), key(4), key(3)]
+        two.days[key(4)] = DayXP(mark: 1, work: 60, goals: [:])
+        Streaks.settle(&two, today: Fx.mon(12), calendar: cal)
+        XCTAssertEqual(two.repaired, [key(6): key(4)], "one day repairs one missed day")
+        XCTAssertEqual(Streaks.current(two, today: Fx.mon(12), calendar: cal), 2, "day 5 broke it")
+    }
+
+    func testPlannedDaysOffKeepAPerfectStreak() {
+        var ledger = DayLedger()
+        ledger.lit = [key(5), key(4), key(2), key(1)]
+        ledger.daysOff = [key(3)]
+        Streaks.settle(&ledger, today: Fx.mon(12), calendar: cal)
+        XCTAssertEqual(Streaks.current(ledger, today: Fx.mon(12), calendar: cal), 4)
+        XCTAssertTrue(Streaks.isPerfect(ledger, today: Fx.mon(12), calendar: cal))
+        XCTAssertEqual(Streaks.current(DayLedger(), today: Fx.mon(12), calendar: cal), 0)
+        XCTAssertEqual(Streaks.nextGoal(after: nil), 7)
+        XCTAssertEqual(Streaks.nextGoal(after: 14), 30)
+        XCTAssertNil(Streaks.nextGoal(after: 100))
+    }
+
+    func testOneRealThingLightsTheDay() {
+        var ledger = DayLedger()
+        ledger.days[key(0)] = DayXP(mark: 1, work: Streaks.litMinutes - 1, goals: [:])
+        XCTAssertTrue(Streaks.lightFromWork(&ledger).isEmpty)
+        ledger.days[key(0)]?.work = Streaks.litMinutes
+        XCTAssertEqual(Streaks.lightFromWork(&ledger), [key(0)])
+        XCTAssertTrue(Streaks.lightFromWork(&ledger).isEmpty, "lit once")
+
+        var task = WorkItem(title: "Chem lab", kind: .assignment, due: Fx.mon(12, plusDays: 3))
+        task.estimateMinutes = 60
+        let budget = DayBudget(day: Fx.mon(0), share: 20, cap: 120, queue: [], asks: [task.id: 10])
+        XCTAssertFalse(Streaks.queueItemDone(budget, items: [task], entries: [], now: Fx.mon(17), calendar: cal))
+        let session = Fx.told("Chem lab", Fx.mon(16), Fx.mon(16, 10), CategoryTree.studying, task: task.id)
+        XCTAssertTrue(Streaks.queueItemDone(budget, items: [task], entries: [session], now: Fx.mon(17), calendar: cal),
+                      "today's ask of 10 minutes is done")
+    }
+
+    func testTodaysXPAndTheSessionLine() {
+        var ledger = DayLedger()
+        let today = DayKeys.key(Fx.mon(12), cal)
+        ledger.days[today] = DayXP(mark: 1, work: 42, goals: [:])
+        ledger.bonuses = [XPBonus(day: today, kind: .budgetMet, xp: 10)]
+        XCTAssertEqual(Levels.today(ledger, now: Fx.mon(12), calendar: cal), 52)
+        let e = Fx.told("Chem lab report", Fx.mon(16), Fx.mon(16, 42), CategoryTree.studying)
+        XCTAssertEqual(Levels.sessionLine(e, ledger: ledger, goals: [], items: [], tiles: QuickStarts(), tree: CategoryTree(), now: Fx.mon(17)),
+                       "+42 XP · Chem lab report · Overall Lv 0 · 42 m")
+        let scroll = Fx.told("TikTok", Fx.mon(16), Fx.mon(16, 42), CategoryTree.scrolling)
+        XCTAssertNil(Levels.sessionLine(scroll, ledger: ledger, goals: [], items: [], tiles: QuickStarts(), tree: CategoryTree(), now: Fx.mon(17)))
+        XCTAssertEqual(DailyGoal.title(120), "Serious · 120 XP")
     }
 
     func testClosingADayNeedsNoOpenGapAndIsStored() {

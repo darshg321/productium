@@ -92,6 +92,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         case .runPause: model.pauseRunning(source: "notification")
         case .sleepYes: if let w = r.window { model.confirmSleep(w) }
         case .mood(let m): model.logMood(m, energy: nil, note: nil)
+        case .feel(let q): model.logMood(q)
         case .track(let i): startTracked(i, r, model)
         case .questionYes, .questionSick, .questionNoSchool, .questionSkipped, .questionReply:
             model.answerQuestion(action, id: r.id, text: r.text)

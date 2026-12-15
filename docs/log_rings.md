@@ -16,12 +16,21 @@ What happened (`TimeLog.past`) and what's shown and sent from it.
 - Levels (`levels.swift`): 1 XP is one minute of tracked work. `Levels.refresh` keeps each day's hours in
   `AppState.ledger.days` (re-read only when that day's entries change); each goal that is time to put in is a skill
   (`Levels.skills`), with an overall level, milestones at fixed hours, and small capped bonuses shown apart
-  (`Levels.award`). The streak counts closed days; a freeze is earned per six hours of work (`Streaks`).
-  Celebrations, the day score and the Tracked ring are gone: the one ring is today's budget.
-- Notifications (`NudgePlanner.plan`): Morning at wake (silent: the budget and the first item), Free Now once a day
-  (when a free window opens with budget left and nothing running; `PromptLog.freeNowAt`), Close the Day at wind-down,
-  and a deadline only when it needs a decision. Bedtime and leaving are pushed only if set to, or once iOS has ended
-  the Live Activity. Lead-ups, session end, still-up, daylight, if-then reminders and Welcome home are gone.
+  (`Levels.award`). v2.1 §6.1: the streak counts lit days (`DayLedger.lit`): one real thing lights a day
+  (`Streaks.LitBy`: `Streaks.litMinutes` of work, a queue item done, `Streaks.queueItemDone`, or the day confirmed).
+  A day is settled three days on (`Streaks.settle`): a missed one is repaired by double the minimum within
+  `Streaks.repairDays` (`DayLedger.repaired`), else a freeze (one per six hours of work, `Streaks.maxFreezes` held)
+  keeps it; planned days off (`DayLedger.daysOff`) keep it without counting. A gold flame when no freeze or repair was
+  needed (`Streaks.isPerfect`); a commitment (`DayLedger.streakGoal`, `Streaks.goals`). The daily goal is
+  `Preferences.dailyWorkTarget` in XP (`DailyGoal`: Casual 30 · Regular 60 · Serious 120 · Intense 180; low energy or a
+  rough day asks three quarters, `DailyGoal.today`); today's XP is `Levels.today`; a stopped work session pops
+  `Levels.sessionLine`. The group's progress posts lit days (in its `closed` field).
+- Notifications (`NudgePlanner.plan`): Morning at wake (silent: the budget and the first item, and how you feel with
+  the four mood quadrants as its buttons, `NotificationCategory.morning`; just the mood on a day with nothing asked),
+  Free Now once a day (when a free window opens with budget left and nothing running; `PromptLog.freeNowAt`), Close
+  the Day at wind-down, and a deadline only when it needs a decision. Bedtime and leaving (Live Activity by default)
+  are pushed unless an activity is up to show them (v2.1: there usually is none). Lead-ups, session end, still-up,
+  daylight, if-then reminders and Welcome home are gone.
   `PromptKind.shown` is what Settings lists. The daily cap counts deliveries (`PromptLog.sent`).
 
 ### 3.4 The log and the rings
@@ -79,14 +88,13 @@ the reverse. The Inbox can also apply `schedule.tidy` to remove duplicate plan b
   activity, gap answers).
 - `GridTidy`: the insight pass's `grid` lines (add / merge / rename / hide) become `InsightChange.grid` in the
   `ChangeLog` (own cap a run), refused for pinned or edited tiles, a full grid, or hiding one used in 30 days.
-- `NowActivity.card` picks one card, first that applies: running > paused > question > automatic log (a sensor log
-  going on or ended within `NowActivity.autoShownFor`: Delete · Keep) > untracked (≥ `NowActivity.untrackedAfter`
-  min, awake, outside quiet hours) > assumed (a series occurrence now: "Still at School until 15:00?", with `then` =
-  untracked from its end, shown once stale) > leave for school (within 30 min) > up next. When fixed time
-  (`TimeLog.isFixed`) follows within 10 min, `then` is that class instead ("Lunch, then more until 15:00", `fixedRun`),
-  and an untracked card has `until` = the next fixed start with that class as `then`, so the Lock Screen never asks
-  "What are you doing?" in class. A kind shows only when its severity is Live Activity. One row of controls at most
-  (`NowActivity.controls`: the card's buttons, else mood, else starts).
+- v2.1 §8: no Live Activity is the normal state. `NowActivity.make` picks a card only while it changes what you'd do
+  in the next minutes, first that applies: a work session running (`NowCard.xpBefore` / `xpGoal`: the widget fills
+  today's XP toward the goal live) > paused > a class ending within 10 min into free time with work left ("Chem ends
+  in 8 min", Start the top item; `then` = Free Now) > leaving for school (within 20 min) > bedtime (within 30 min) >
+  Free Now (for 15 min after the queue's first free window opens, `NudgePlanner.queueForecast`). Leave, bedtime and
+  Free Now show unless their prompt is Off. iOS starts an activity only from the app or an intent, so each of these is
+  also a push. Questions, untracked and assumed time, automatic logs, up next, the rings, mood and starts are gone.
 - The app mirrors it into `NowAttributes` (`Shared/now_activity_attributes.swift`) and the widget draws it; buttons
   are `NowActionIntent(action:)` (`Shared/now_activity_intents.swift`) run in the app (`AppModel.nowAction`; actions
   are `NowAction`). Synced after every replan and on going inactive; updated in the background only when an activity
@@ -94,16 +102,19 @@ the reverse. The Inbox can also apply `schedule.tidy` to remove duplicate plan b
   ends it at 8 h.
 - Pause (`PausedSession`, `AppState.paused`: the entry ends at the pause; Resume starts it again with the time left;
   Stop clears it; nothing about it is sent while paused) is on the running row, the Live Activity and the session-end
-  notification. A running task session's card counts down to the planned session's end (`NowCard.ends`), says what's
-  next, and has Done · +15 · Stop. Up Next and the untracked card offer the next most urgent task too (`nextTask`).
-  `NowAttributes.ContentState.busy` shows "Sorting categories" etc. while Claude works in the background
-  (`AppModel.busy`, `BusyJob`; also on Today's date line, `AppModel.aiWorking`).
+  notification. A running task session's card counts down to its share of today's queue (`NowCard.ends`), says
+  what's next, and has Pause · Done · Stop.
+- v2.1 §7: Home and Lock Screen widgets (`Widgets/home_widgets.swift`): Streak, Today (XP ring, the top item with
+  Start, a running timer with Stop) and Mood (the four quadrants, logged without opening the app). Streak and Today
+  read `WidgetSnapshot` (`Shared/widget_snapshot.swift`), written to the App Group by `AppModel.writeWidgetSnapshot`
+  on each Now sync; the group's name is read from the embedded profile (the signer names it
+  `group.<app id>.<team id>`). Without one they say to open the app.
 
 ### 3.5 Notifications and prompts
 
 `PromptSettings` (`Preferences.prompts`) gives each `PromptKind` a `Severity` (off, quiet, Live Activity, notification,
 alarm; any kind can be any). `effective` turns Alarm into a notification without `Integrations.alarms` ("Alarms
-Allowed"); a Live Activity prompt isn't sent as a notification. `NudgePlanner.plan` and the app's final list
+Allowed"); a Live Activity prompt is sent as a notification unless an activity is up to show it (`liveUntil`). `NudgePlanner.plan` and the app's final list
 (`NudgeFilter`) are filtered by it; `NudgePlanner.alarms` rings bedtime / leave / missed start only when set to Alarm;
 the wake alarm when `.wake` is Alarm; any other notification whose kind is Alarm also rings
 (`PromptSettings.alarms(from:)`, `PlannedAlarm.Kind.prompt`). `NudgeSettings` holds only `level`.

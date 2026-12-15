@@ -7,6 +7,9 @@ import AppIntents
 struct ProductiumWidgets: WidgetBundle {
     var body: some Widget {
         NowLiveActivity()
+        StreakWidget()
+        TodayWidget()
+        MoodWidget()
         if #available(iOSApplicationExtension 18.0, *) {
             StopControl()
             StartNextControl()
@@ -15,14 +18,14 @@ struct ProductiumWidgets: WidgetBundle {
     }
 }
 
-// MARK: - D5 / v1.3 B: the Now activity on the Lock Screen and in the Dynamic Island
+// MARK: - v2.1 §8: the Now activity, only when useful
 
 struct NowLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: NowAttributes.self) { context in
-            NowLockScreen(card: shown(context), rings: context.state.rings, busy: context.state.busy)
+            NowLockScreen(card: shown(context))
                 .padding(16)
-                .widgetURL(link(shown(context)))
+                .widgetURL(AppInfo.url("today"))
         } dynamicIsland: { context in
             let card = shown(context)
             return DynamicIsland {
@@ -31,10 +34,8 @@ struct NowLiveActivity: Widget {
                         .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if card.showsTimer {
+                    if card.hasTimer {
                         NowTimer(card: card).font(.system(.title3, design: .rounded).weight(.semibold)).frame(maxWidth: 100)
-                    } else if let r = context.state.rings {
-                        MiniRings(rings: r).frame(width: 28, height: 28)
                     }
                 }
                 DynamicIslandExpandedRegion(.center) {
@@ -43,12 +44,11 @@ struct NowLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 8) {
                         if let sub = card.subtitle { Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                        XPBar(card: card)
                         if card.isTimerCard {
                             CircleControls(buttons: card.buttons, size: 40).frame(maxWidth: .infinity, alignment: .trailing)
-                        } else if card.mood == true {
-                            MoodButtons()
                         } else {
-                            ControlRow(card: card)
+                            ControlRow(buttons: card.buttons)
                         }
                     }
                 }
@@ -57,26 +57,17 @@ struct NowLiveActivity: Widget {
             } compactTrailing: {
                 if card.hasTimer {
                     NowTimer(card: card).font(.caption.weight(.semibold)).frame(maxWidth: 62)
-                } else if card.kind == "paused" {
-                    Image(systemName: "pause.fill").accessibilityLabel("Paused")
-                } else if let r = context.state.rings {
-                    MiniRings(rings: r).frame(width: 18, height: 18)
                 }
             } minimal: {
                 Image(systemName: NowLook.symbol(card.kind)).foregroundStyle(NowLook.tint(card.kind))
             }
-            .widgetURL(link(card))
+            .widgetURL(AppInfo.url("today"))
         }
     }
 
-    /// Past its stale date the card that comes next shows (School ended: "What are you doing?").
+    /// Past its stale date the card that comes next shows (class over: Free Now).
     private func shown(_ context: ActivityViewContext<NowAttributes>) -> NowAttributes.Card {
         context.isStale ? (context.state.then ?? context.state.card) : context.state.card
-    }
-
-    /// Tapping the activity answers in the app what its buttons can't.
-    private func link(_ card: NowAttributes.Card) -> URL? {
-        AppInfo.url(card.kind == "question" ? "question" : card.kind == "untracked" ? "box" : "today")
     }
 }
 
@@ -84,7 +75,6 @@ private extension NowAttributes.Card {
     var hasTimer: Bool { ends != nil || since != nil }
     /// Running or paused: a big timer with round controls beside it, like the Clock app's timer.
     var isTimerCard: Bool { kind == "running" || kind == "paused" }
-    var showsTimer: Bool { hasTimer && (kind == "running" || ends != nil) }
 }
 
 private struct NowTimer: View {
@@ -106,24 +96,38 @@ private struct NowTimer: View {
     }
 }
 
+/// v2.1 §6.2: today's XP toward the goal, filling a minute a minute while the session runs.
+private struct XPBar: View {
+    let card: NowAttributes.Card
+
+    var body: some View {
+        if let before = card.xpBefore, let goal = card.xpGoal, goal > 0, let since = card.since {
+            let zero = since.addingTimeInterval(-Double(before) * 60)
+            VStack(alignment: .leading, spacing: 3) {
+                ProgressView(timerInterval: zero...zero.addingTimeInterval(Double(goal) * 60), countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
+                    .tint(.blue)
+                Text("\(before) XP before this session · goal \(goal) XP").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+    }
+}
+
 enum NowLook {
     static func symbol(_ kind: String) -> String {
         switch kind {
         case "running": return "record.circle"
         case "paused": return "pause.circle"
-        case "question": return "questionmark.bubble"
-        case "untracked": return "questionmark.circle"
-        case "assumed": return "checkmark.circle.badge.questionmark"
-        case "auto": return "sensor.tag.radiowaves.forward"
-        default: return "list.bullet"
+        case "classEnding": return "bell.badge"
+        case "leave": return "figure.walk.departure"
+        case "bedtime": return "moon.zzz.fill"
+        default: return "play.circle"
         }
     }
 
     static func tint(_ kind: String) -> Color {
         switch kind {
         case "running": return .orange
-        case "question": return .purple
-        case "untracked": return .orange
+        case "bedtime": return .indigo
         default: return .blue
         }
     }
@@ -139,8 +143,6 @@ enum NowLook {
 
 private struct NowLockScreen: View {
     let card: NowAttributes.Card
-    let rings: NowAttributes.Rings?
-    let busy: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -159,25 +161,16 @@ private struct NowLockScreen: View {
                     }
                     if let sub = card.subtitle { Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                     if let d = card.detail { Text(d).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
-                    if let busy { Text(busy).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: 8)
-                trailing
+                if card.isTimerCard {
+                    CircleControls(buttons: card.buttons)
+                } else if card.hasTimer {
+                    NowTimer(card: card).font(.system(.title2, design: .rounded).weight(.semibold)).frame(maxWidth: 100)
+                }
             }
-            if !card.isTimerCard && card.mood != true { ControlRow(card: card) }
-        }
-    }
-
-    @ViewBuilder private var trailing: some View {
-        if card.isTimerCard {
-            CircleControls(buttons: card.buttons)
-        } else if card.showsTimer {
-            NowTimer(card: card).font(.system(.title2, design: .rounded).weight(.semibold)).frame(maxWidth: 100)
-        } else if card.mood == true {
-            MoodButtons()
-        } else if let rings {
-            MiniRings(rings: rings).frame(width: 36, height: 36)
-                .accessibilityLabel("Work \(rings.workLabel), tracked \(rings.trackedLabel), limit \(rings.limitLabel)")
+            XPBar(card: card)
+            if !card.isTimerCard { ControlRow(buttons: card.buttons) }
         }
     }
 }
@@ -205,70 +198,24 @@ private struct CircleControls: View {
     }
 }
 
-/// The card's answers, or things to start: up to three, equal width.
+/// The card's buttons (Start the top item): up to three, equal width.
 private struct ControlRow: View {
-    let card: NowAttributes.Card
+    let buttons: [NowAttributes.Button]
 
     var body: some View {
-        let buttons = card.buttons.isEmpty ? (card.starts ?? []) : card.buttons
         if !buttons.isEmpty {
             HStack(spacing: 8) {
                 ForEach(buttons.prefix(3), id: \.action) { b in
                     Button(intent: NowActionIntent(action: b.action)) {
-                        Text(b.label).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+                        Label(b.label, systemImage: b.symbol ?? "play.fill").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.roundedRectangle(radius: 10))
                     .tint(.primary)
-                    .accessibilityLabel(b.verb == .start || b.verb == .task ? "Start \(b.label)" : b.label)
                 }
             }
             .font(.subheadline.weight(.semibold))
         }
-    }
-}
-
-/// v1.7.6: how are you feeling, in one tap (logged as 1, 3 or 5).
-private struct MoodButtons: View {
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach([(1, "😔", "Rough"), (3, "😐", "Okay"), (5, "😊", "Good")], id: \.0) { m in
-                Button(intent: NowActionIntent(action: NowAttributes.Button.action(.mood, "\(m.0)"))) { Text(m.1).font(.title3) }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.small)
-                    .tint(.primary)
-                    .accessibilityLabel("Mood: \(m.2)")
-            }
-        }
-    }
-}
-
-/// D2: the three rings, small (Work blue, Tracked green, Limit teal → red).
-struct MiniRings: View {
-    let rings: NowAttributes.Rings
-
-    var body: some View {
-        GeometryReader { g in
-            let w = min(g.size.width, g.size.height)
-            let line = w * 0.13
-            ZStack {
-                ring(rings.work, Color(red: 0.98, green: 0.07, blue: 0.31), w, line)
-                ring(rings.tracked, Color(red: 0.45, green: 0.85, blue: 0.0), w - 2.2 * line, line)
-                ring(rings.limit, rings.limit >= 1 ? .red : Color(red: 0.0, green: 0.78, blue: 0.9), w - 4.4 * line, line)
-            }
-            .frame(width: g.size.width, height: g.size.height)
-        }
-    }
-
-    private func ring(_ p: Double, _ c: Color, _ size: CGFloat, _ line: CGFloat) -> some View {
-        ZStack {
-            Circle().stroke(c.opacity(0.25), lineWidth: line)
-            Circle().trim(from: 0, to: min(1, max(0.001, p)))
-                .stroke(c, style: StrokeStyle(lineWidth: line, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-        .frame(width: max(1, size), height: max(1, size))
     }
 }
 

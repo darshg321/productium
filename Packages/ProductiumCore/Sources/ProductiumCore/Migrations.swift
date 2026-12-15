@@ -39,7 +39,16 @@ public enum Migrations {
         Step(from: 17, run: step17),
         Step(from: 18, run: step18),
         Step(from: 19, run: step19),
+        Step(from: 20, run: step20),
     ]
+
+    /// v2.1 §6.1 (schema 20 → 21): the streak counts lit days. Every closed day, and every day with the minimum of
+    /// work, is lit; at most two freezes are held.
+    static func step20(_ state: inout AppState, _: Date) {
+        state.ledger.lit.formUnion(state.ledger.closed)
+        Streaks.lightFromWork(&state.ledger)
+        state.ledger.freezes = min(state.ledger.freezes, Streaks.maxFreezes)
+    }
 
     /// v2.0 §4–§5.6 (schema 19 → 20): what the plan removes is dropped on decode (`retired`); levels, closed days and
     /// findings start empty. A daily time target becomes a weekly one, so each goal has one number (a skill's weekly

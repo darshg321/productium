@@ -1,4 +1,4 @@
-# The app's identity (bundle id, name, URL scheme, icon), its ad-hoc signing entitlements and, optionally, the Xcode
+# The app's identity (bundle id, name, URL scheme, icon), its and the widgets' ad-hoc signing entitlements and, optionally, the Xcode
 # project. Dev builds are a separate app (own bundle id, name, icon, URL scheme and data) next to the release one.
 # Sets BUNDLE_PREFIX, APP_ID, APP_NAME, APP_SCHEME and APP_ICON for the rest of the job.
 name: App setup
@@ -30,12 +30,15 @@ runs:
         fi
         { echo "BUNDLE_PREFIX=$prefix"; echo "APP_ID=$id"; echo "APP_NAME=$name"
           echo "APP_SCHEME=$scheme"; echo "APP_ICON=$icon"; } >> "$GITHUB_ENV"
-        # The ad-hoc signature's entitlements are project.yml's (the re-signer keeps the HealthKit entitlement).
-        ruby -ryaml -rjson -e '
-          ent = YAML.safe_load(File.read("project.yml")).dig("targets", "Productium", "entitlements", "properties")
-          abort "project.yml has no Productium entitlements" unless ent.is_a?(Hash)
-          File.write("app.ent.json", JSON.generate(ent))'
-        plutil -convert xml1 -o app.ent app.ent.json && rm app.ent.json
+        # The ad-hoc signatures' entitlements are project.yml's (the re-signer keeps HealthKit and the App Group).
+        APP_ID=$id ruby -ryaml -rjson -e '
+          spec = YAML.safe_load(File.read("project.yml"))
+          { "Productium" => "app", "ProductiumWidgets" => "widget" }.each do |target, name|
+            ent = spec.dig("targets", target, "entitlements", "properties")
+            abort "project.yml has no #{target} entitlements" unless ent.is_a?(Hash)
+            File.write("#{name}.ent.json", JSON.generate(ent).gsub("${APP_ID}", ENV.fetch("APP_ID")))
+          end'
+        for e in app widget; do plutil -convert xml1 -o $e.ent $e.ent.json && rm $e.ent.json; done
     - uses: maxim-lobanov/setup-xcode@v1
       if: inputs.generate == 'true'
       with: { xcode-version: latest-stable }

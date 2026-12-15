@@ -35,7 +35,7 @@ struct GoalsEditor: View {
                 Text("\(Levels.hours(overall.toNext)) to Level \(overall.level + 1) · today \(Levels.hours(recent.today)) · this week \(Levels.hours(recent.week))")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if overall.bonus > 0 { Text("+\(overall.bonus) bonus XP, kept apart from hours").font(.caption).foregroundStyle(.secondary) }
-                Label(model.streak == 0 ? "Close a day to start a streak" : "\(model.streak) closed day\(model.streak == 1 ? "" : "s") in a row"
+                Label(model.streak == 0 ? "\(Streaks.litMinutes) minutes of work starts a streak" : "\(model.streak) day\(model.streak == 1 ? "" : "s") in a row"
                       + (model.state.ledger.freezes > 0 ? " · \(model.state.ledger.freezes) freeze\(model.state.ledger.freezes == 1 ? "" : "s") banked" : ""),
                       systemImage: "flame").font(.subheadline)
             }

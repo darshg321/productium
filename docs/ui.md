@@ -4,7 +4,9 @@ Views only render and call `AppModel`; logic is in core.
 
 ## v2.0 screens (plan_v2.0.md §5.11)
 
-- Today (`today_view.swift`, `today_budget.swift`): the running row, the Box, one alert at most (the runaway
+- Today (`today_view.swift`, `today_budget.swift`): v2.1 §6 the streak and today's XP (`TodayHeader`,
+  `today_header.swift`; a tap opens `StreakSheet`: daily goal, commitment, freezes, days off), the running row, the
+  Box, one alert at most (the runaway
   question, a setup problem or a deadline's decision, an approval, a question), `BudgetCard` (the one ring with the
   queue: the top item large with Start, then "When You're Ahead"), `GapStrip` (gaps to label: a guess, Choose, In
   Pieces, Not Sure), `CloseDayCard` in the evening (`CloseDaySheet`), then Start / Switch To. `SessionFeelCard`
@@ -36,7 +38,8 @@ Tomorrow or Yesterday, else the date; clock and duration text come from core (`T
   (`NextCard`, `"upnext"`: one recommended task with its reason, how to do the session under it (`NextAction.how`: the
   planner's instruction, else the first step), and up to two alternates; Not Now hides one for the day; a footnote
   with the rest of today's fixed points, `DayAnchors`: "Chem 13:10 · free from 19:40 · bed 22:30"), Start / Switch To
-  (`StartList`, `"grid"`), mood (`MoodButtons`: a tap re-plans and a toast says what changed, `MoodReplan`), and Catch Up (`CatchUpCard`, `"gaps"`: untracked stretches and "Did these happen?"). Toolbar:
+  (`StartList`, `"grid"`), mood (`MoodButtons`, v2.1 §9: four quadrants, energy × pleasantness, then an optional word;
+  at most about three a day; a tap re-plans and a toast says what it changed, `MoodReplan.effect`), and Catch Up (`CatchUpCard`, `"gaps"`: untracked stretches and "Did these happen?"). Toolbar:
   Whiteboard (full screen) and Group. Tap the running timer to change when it started (`StartTimeSheet`); long press a
   start button for "5 · 10 · 15 · 30 min ago · Pick a Time".
 - **Schedule** (`schedule_view.swift`, the grid in `day_grid.swift`): week strip + the day on an hour grid: Planned

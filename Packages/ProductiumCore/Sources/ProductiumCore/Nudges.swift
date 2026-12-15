@@ -111,6 +111,7 @@ public enum NudgeKind: String, Codable, CaseIterable, Sendable {
         case .sleepConfirm: return .sleepConfirm
         case .question: return .question
         case .sessionEnd: return .sessionEnd
+        case .morning: return .morning
         default: return nil
         }
     }
@@ -126,6 +127,8 @@ public enum NotificationCategory: String, CaseIterable, Sendable {
     case start = "BLOCK_START", lead = "LEAD_UP", checkIn = "CHECK_IN", deadline = "DEADLINE", scroll = "SCROLL"
     case untracked = "UNTRACKED", sleepConfirm = "SLEEP_CONFIRM", question = "QUESTION"
     case sessionEnd = "SESSION_END"
+    /// v2.1 §9: the morning's mood quadrants.
+    case morning = "MORNING"
 
     public var takesText: Bool {
         switch self {
@@ -291,14 +294,17 @@ public enum NudgePlanner {
         return Array(dedupe(kept).sorted { $0.at < $1.at }.prefix(input.limit))
     }
 
-    /// Morning, at wake, silent: today's budget and the first item. Nothing when nothing is asked.
+    /// Morning, at wake, silent: today's budget and the first item, and (v2.1 §9) how you feel, one tap on its
+    /// buttons: the day's first tap. On a day with nothing asked, just the mood.
     static func morning(_ w: WakePlan, input: NudgeInput) -> PlannedNudge? {
-        guard let day = input.plan.budget(on: w.wake, calendar: input.calendar), day.left > 0, let first = day.queue.first else { return nil }
         let key = Int(input.calendar.startOfDay(for: w.wake).timeIntervalSince1970)
-        let more = day.queue.count - 1
-        var brief = PlannedNudge(id: "plan.morning.\(key)", kind: .morning, at: w.wake, title: "Today: \(minutesLabel(day.left, .long))",
-                                 body: "First: \(first.title) (\(minutesLabel(first.minutes, .long)))" + (more > 0 ? ", then \(more) more." : "."),
-                                 itemId: first.itemId, deeplink: "productium://today")
+        let day = input.plan.budget(on: w.wake, calendar: input.calendar).flatMap { $0.left > 0 && !$0.queue.isEmpty ? $0 : nil }
+        let title = day.map { "Today: \(minutesLabel($0.left, .long))" } ?? "Good morning"
+        let body = day.map { d in
+            "First: \(d.queue[0].title) (\(minutesLabel(d.queue[0].minutes, .long)))" + (d.queue.count > 1 ? ", then \(d.queue.count - 1) more." : ".")
+        }.map { $0 + " How are you feeling?" } ?? "How are you feeling?"
+        var brief = PlannedNudge(id: "plan.morning.\(key)", kind: .morning, at: w.wake, title: title, body: body,
+                                 itemId: day?.queue[0].itemId, deeplink: "productium://today")
         brief.silent = true
         return brief
     }
@@ -309,9 +315,7 @@ public enum NudgePlanner {
         let now = input.now, cal = input.calendar
         guard let today = input.plan.budget(on: now, calendar: cal), today.left > 0, let top = today.queue.first else { return nil }
         if let sent = input.freeNowAt, cal.isDate(sent, inSameDayAs: now), sent <= now { return nil }
-        let dayEnd = Days.dayInterval(now, cal).end
-        let ahead = input.plan.blocks.filter { $0.isStudy && $0.itemId != nil && !($0.sourceId?.hasPrefix("entry:") ?? false)
-            && $0.end > now && $0.start < dayEnd }.sorted { $0.start < $1.start }
+        let ahead = queueForecast(input.plan, now: now, calendar: cal)
         guard let window = ahead.first else { return nil }
         if window.start <= now, input.running != nil { return nil }
         let block = ahead.first { $0.itemId == top.itemId } ?? window
@@ -320,6 +324,13 @@ public enum NudgePlanner {
                             title: "Free now: \(top.title)",
                             body: "\(minutesLabel(session, .long)) of today's \(minutesLabel(today.left, .long)).",
                             blockId: block.id, itemId: top.itemId, deeplink: "productium://now")
+    }
+
+    /// Today's queue as the plan forecasts it into free time, in order; the first is where the next free window is.
+    static func queueForecast(_ plan: Plan, now: Date, calendar cal: Calendar) -> [PlannedBlock] {
+        let dayEnd = Days.dayInterval(now, cal).end
+        return plan.blocks.filter { $0.isStudy && $0.itemId != nil && !($0.sourceId?.hasPrefix("entry:") ?? false)
+            && $0.end > now && $0.start < dayEnd }.sorted { $0.start < $1.start }
     }
 
     /// Close the Day, at wind-down (before bed when no wind-down is planned).
