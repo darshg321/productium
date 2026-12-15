@@ -220,7 +220,14 @@ struct DayEntryList: View {
                         zoom = min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, zoom * Double(v.magnification)))
                         pinch = 1
                     })
-                .onAppear { scrollToStart(proxy, rows: rows, span: span, now: now) }
+                // A page in the paging row appears before it's laid out, so scrolling on appear did nothing: scroll once
+                // it has settled, and again a moment later in case the row was still paging to it.
+                .task(id: span.start) {
+                    for wait in [80, 400] {
+                        try? await Task.sleep(for: .milliseconds(wait))
+                        scrollToStart(proxy, rows: rows, span: span, now: Date())
+                    }
+                }
             }
             .sheet(item: $editing) { EntrySheet(day: $0) }
             .sheet(isPresented: $sleepSettings) {
@@ -238,7 +245,7 @@ struct DayEntryList: View {
         let cal = model.cal
         let anchor = span.contains(now) ? now : (rows.map(\.start).filter { $0 >= span.start }.min() ?? span.start)
         let hour = max(0, cal.component(.hour, from: anchor) - 1)
-        DispatchQueue.main.async { proxy.scrollTo(hour, anchor: .top) }
+        proxy.scrollTo(hour, anchor: .top)
     }
 
     private func grid(rows: [DayEntry], actual: [LogSlice], gaps: [LogSlice], worked: Set<String>,
