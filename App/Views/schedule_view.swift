@@ -214,6 +214,9 @@ struct DayEntryList: View {
                             .padding(.trailing, 12).padding(.top, 12).padding(.bottom, 24)
                     }
                 }
+                // Opens near the current hour (or the day's first entry): set as the scroll view's starting point, since
+                // scrollTo from a page of the paging row never moved it on CI.
+                .defaultScrollAnchor(UnitPoint(x: 0.5, y: Double(startHour(rows: rows, span: span, now: now)) / 24))
                 .simultaneousGesture(MagnifyGesture()
                     .onChanged { pinch = $0.magnification }
                     .onEnded { v in
@@ -242,10 +245,13 @@ struct DayEntryList: View {
     }
 
     private func scrollToStart(_ proxy: ScrollViewProxy, rows: [DayEntry], span: DateInterval, now: Date) {
-        let cal = model.cal
+        proxy.scrollTo(startHour(rows: rows, span: span, now: now), anchor: .top)
+    }
+
+    /// An hour before now on today, else an hour before the day's first entry.
+    private func startHour(rows: [DayEntry], span: DateInterval, now: Date) -> Int {
         let anchor = span.contains(now) ? now : (rows.map(\.start).filter { $0 >= span.start }.min() ?? span.start)
-        let hour = max(0, cal.component(.hour, from: anchor) - 1)
-        proxy.scrollTo(hour, anchor: .top)
+        return max(0, model.cal.component(.hour, from: anchor) - 1)
     }
 
     private func grid(rows: [DayEntry], actual: [LogSlice], gaps: [LogSlice], worked: Set<String>,
