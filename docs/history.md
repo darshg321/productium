@@ -55,6 +55,10 @@ How it got here, by version. Current behaviour is in the other docs; this is onl
 - Darsh's review: one duration format everywhere ("25 min", "2 hr 30 min"; the planner goldens changed only in that);
   on iOS 26 Today drops the running card for the tab bar accessory (now with Pause, and a tap for the full controls);
   mood comes first on Today in the morning.
+- Setup in four screens (`OnboardingView`, setup version 6): your week (timetable photo, the server key inline, restore),
+  sleep, the group, then widgets + autopilot with the laptop's pairing code last; people already set up see the last
+  screen once. Goals come from the two-week suggestion, activities keep their defaults, scrolling apps are in Settings →
+  Screen Time, and Keep It Installed is a one-time Today card (`KeepInstalledCard`). Test command `setup N`.
 
 ## v1.9 (cleanup: `plan_v1.9.md`)
 

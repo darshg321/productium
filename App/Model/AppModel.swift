@@ -36,7 +36,8 @@ final class AppModel {
     var planChanges: (at: Date, lines: [String])?
     /// Dev test runner: the card id a screen should scroll to (`scroll <card>`).
     var scrollTarget: String?
-    static let setupVersion = 5
+    // 6: v2.1's four-screen setup; people already set up see its last screen (widgets, autopilot, the laptop) once.
+    static let setupVersion = 6
     var setupDone = LocalStore.defaults.integer(forKey: LocalStore.Key.setupVersion)
     /// v1.8: setup only reopens when an update adds setup pages, not on every release.
     var needsSetup: Bool { setupDone < Self.setupVersion }
@@ -76,6 +77,8 @@ final class AppModel {
     var voiceRequested = false
     /// The test runner's Dynamic Type (`textsize largest`); nil: the phone's own.
     var testTextSize: DynamicTypeSize?
+    /// The test runner's onboarding page (`setup N`).
+    var testSetupPage: Int?
     var boxEcho: String?
     var boxStream: String?
     @ObservationIgnored var providerMs: Int?

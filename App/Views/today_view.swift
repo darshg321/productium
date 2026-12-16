@@ -67,6 +67,7 @@ struct TodayView: View {
                         DetailsMention(now: now)
                         DumpBox().id("box")
                         QuestsCard()
+                        KeepInstalledCard()
                         CloseDayCard(now: now).id("tomorrow")
                         StartList(now: now).id("grid")
                         if !morning { MoodButtons(now: now) }

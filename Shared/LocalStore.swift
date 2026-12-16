@@ -23,6 +23,8 @@ enum LocalStore {
         /// When "Opened an App" last sent the literal "App" (its App field isn't Shortcut Input).
         static let appLiteralAt = "apps.literalAt"
         static let setupVersion = "setup.version"
+        /// v2.1 §10.2: the one-time Keep It Installed card on Today was dismissed.
+        static let keepInstalledSeen = "setup.keepInstalledSeen"
         static let serverReset = "box.serverReset"
         /// Before 1.9, per-day scrolling pause counters; cleared at launch.
         static let oldPausesPrefix = "friction.pauses."

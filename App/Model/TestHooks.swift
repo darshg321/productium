@@ -69,6 +69,12 @@ final class TestHooks {
             m.finishSetup()
             await settle(1.2)
             return "ok"
+        case "setup":
+            // v2.1 §10.2: onboarding's screens, by number from 0, after `reset`.
+            guard let n = Int(arg) else { return "error: setup N" }
+            m.testSetupPage = n
+            await settle(0.6)
+            return "ok"
         case "reset":
             dismissSheets()
             m.loadScenario(AppState())
