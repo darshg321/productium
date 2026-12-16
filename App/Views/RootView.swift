@@ -155,11 +155,12 @@ struct PauseSheet: View {
     }
 }
 
-/// The test runner's text size, or the phone's.
+/// The test runner's text size, or the phone's. One view either way: an if/else here gave the tabs a new identity, so
+/// switching sizes rebuilt them (and reloaded the Board's web view).
 struct TestTextSize: ViewModifier {
     let size: DynamicTypeSize?
     func body(content: Content) -> some View {
-        if let size { content.dynamicTypeSize(size) } else { content }
+        content.transformEnvironment(\.dynamicTypeSize) { if let size { $0 = size } }
     }
 }
 

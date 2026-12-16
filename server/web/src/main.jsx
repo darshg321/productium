@@ -34,6 +34,10 @@ const POLL_MS = 5000;
 const POLL_MAX_MS = 120000;
 // Phones open on a locked text tool (a tap is a note) with a simpler menu; desktop and tablets are unchanged.
 const phone = window.matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 600;
+// In the app the board follows the phone's appearance (the web view reports the app's); a browser keeps the theme you
+// picked, else the system's.
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+const systemTheme = () => (darkQuery.matches ? "dark" : "light");
 const bytesOf = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
 const shown = (refused) => Object.values(refused).filter((r) => !r.element.isDeleted).length;
 
@@ -185,7 +189,7 @@ function Board({ session, onSignedOut }) {
   const [kept, setKept] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [note, setNote] = useState(null);
-  const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) || "light");
+  const [theme, setTheme] = useState(() => (native ? systemTheme() : localStorage.getItem(THEME_KEY) || systemTheme()));
   // v2.1 §4.2: on a tablet with a Pencil, the pen draws and fingers pan.
   const penMode = !phone && navigator.maxTouchPoints > 0 && window.matchMedia("(any-pointer: fine)").matches;
   const initialData = useMemo(() => ({ appState: { theme, penMode }, libraryItems: get("library", store).then((items) => items || []) }), [store]);
@@ -440,7 +444,13 @@ function Board({ session, onSignedOut }) {
   }, [store]);
   const changed = useRef(null);
   const seen = useRef("");
-  useEffect(() => localStorage.setItem(THEME_KEY, theme), [theme]);
+  useEffect(() => { if (!native) localStorage.setItem(THEME_KEY, theme); }, [theme]);
+  useEffect(() => {
+    if (!native || !excalidraw) return;
+    const follow = () => excalidraw.updateScene({ appState: { theme: systemTheme() }, captureUpdate: CaptureUpdateAction.NEVER });
+    darkQuery.addEventListener("change", follow);
+    return () => darkQuery.removeEventListener("change", follow);
+  }, [excalidraw]);
   const onChange = useCallback((elements, appState, files) => {
     setTheme(appState.theme);
     const selected = Object.keys(appState.selectedElementIds || {}).filter((id) => appState.selectedElementIds[id]);
@@ -542,11 +552,11 @@ function Board({ session, onSignedOut }) {
         onLibraryChange={(items) => set("library", items, store)}
         viewModeEnabled={!loaded}
         UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: { saveFileToDisk: true } } }}
-        renderTopRightUI={() => (
+        renderTopRightUI={() => (phone && ["loading", "synced"].includes(status.kind) && !dropped && !kept ? null : (
           <div className={`status ${status.kind}`} role="status" aria-live="polite">
             {label}{dropped ? ` · ${dropped}` : ""}{kept ? ` · ${kept} too big to sync (kept here)` : ""}
           </div>
-        )}
+        ))}
       >
         <MainMenu>
           {!phone && <MainMenu.DefaultItems.SaveAsImage />}

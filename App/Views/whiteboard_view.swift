@@ -66,6 +66,7 @@ struct WhiteboardView: View {
     private func handle(_ event: String) {
         switch event {
         case "review": showRequests = true
+        case "loading": model.boardStatus = "loading"
         case "ready":
             model.boardStatus = "ready"
             model.log(.lifecycle, "board_ready")
@@ -176,6 +177,9 @@ private struct WhiteboardCanvas: UIViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { onEvent("ended") }
+
+        /// A new page load (the first, a Reload from the page's error screen): not ready until the page says so.
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { onEvent("loading") }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame, message.frameInfo.request.url == url, let action = message.body as? String,
