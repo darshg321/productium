@@ -34,6 +34,7 @@ struct RootView: View {
                 .modifier(TestTextSize(size: model.testTextSize))
             } else {
                 OnboardingView(updating: model.state.onboarded)
+                    .modifier(TestTextSize(size: model.testTextSize))
             }
         }
         .overlay(alignment: .bottom) {

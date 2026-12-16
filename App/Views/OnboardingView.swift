@@ -46,15 +46,20 @@ struct OnboardingView: View {
                 .accessibilityLabel("Step \((pages.firstIndex(of: page) ?? 0) + 1) of \(pages.count)")
             }
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    content
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        content
+                        Color.clear.frame(height: 0).id("setupend")
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 28)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 28)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .scrollDismissesKeyboard(.interactively)
+                // The test runner's `scroll setupend`: the bottom of a long screen (the laptop pairing code).
+                .onChange(of: model.scrollTarget) { _, t in if t == "setupend" { proxy.scrollTo("setupend", anchor: .bottom) } }
             }
-            .scrollDismissesKeyboard(.interactively)
 
             HStack {
                 if page != pages.first {
@@ -62,7 +67,7 @@ struct OnboardingView: View {
                 }
                 Spacer()
                 Button { advance() } label: {
-                    Text(page == pages.last ? (updating ? "Back to Productium" : "Get Started") : page == .group ? "Skip or Continue" : "Continue")
+                    Text(page == pages.last ? (updating ? "Back to Productium" : "Get Started") : page == .group && model.state.leaderboard.groups.isEmpty ? "Skip" : "Continue")
                         .frame(minWidth: 120)
                 }
                 .buttonStyle(.borderedProminent)
@@ -71,7 +76,7 @@ struct OnboardingView: View {
             .padding(20)
         }
         .background(Theme.background)
-        .sheet(isPresented: $showGroup) { GroupView() }
+        .sheet(isPresented: $showGroup) { GroupView().modifier(TestTextSize(size: model.testTextSize)) }
         .onAppear {
             if updating { page = .finish }
             if offer == nil && !updating {
@@ -232,7 +237,7 @@ struct OnboardingView: View {
             if !model.state.leaderboard.groups.isEmpty {
                 Label("You're in a group.", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             } else if needsKey && !ClaudeClient.shared.isConfigured {
-                Text("A group goes through the Productium server, so it needs the key from the first step. You can start or join one later from Today.")
+                Text("A group goes through the Productium server, so it needs the key from the first step.")
                     .font(.subheadline).foregroundStyle(.secondary)
             } else {
                 Button(model.pendingInvite == nil ? "Start or Join a Group" : "Join Your Invite") { showGroup = true }

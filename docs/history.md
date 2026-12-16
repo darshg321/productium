@@ -58,7 +58,9 @@ How it got here, by version. Current behaviour is in the other docs; this is onl
 - Setup in four screens (`OnboardingView`, setup version 6): your week (timetable photo, the server key inline, restore),
   sleep, the group, then widgets + autopilot with the laptop's pairing code last; people already set up see the last
   screen once. Goals come from the two-week suggestion, activities keep their defaults, scrolling apps are in Settings →
-  Screen Time, and Keep It Installed is a one-time Today card (`KeepInstalledCard`). Test command `setup N`.
+  Screen Time, and Keep It Installed is a one-time Today card (`KeepInstalledCard`). Test command `setup N`, with
+  `scroll setupend` for the bottom of a screen; `textsize` reaches setup too. The group screen's button says Skip
+  until you're in one.
 
 ## v1.9 (cleanup: `plan_v1.9.md`)
 
