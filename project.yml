@@ -63,6 +63,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIRequiresFullScreen: true
         UIFileSharingEnabled: true
+        # Plain http to this device or the local network only: the CI simulator's local server (`server <url>`).
+        NSAppTransportSecurity: {NSAllowsLocalNetworking: true}
         LSSupportsOpeningDocumentsInPlace: true
         NSSupportsLiveActivities: true
         UIBackgroundModes: [fetch, location]

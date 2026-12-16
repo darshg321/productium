@@ -61,6 +61,11 @@ How it got here, by version. Current behaviour is in the other docs; this is onl
   Screen Time, and Keep It Installed is a one-time Today card (`KeepInstalledCard`). Test command `setup N`, with
   `scroll setupend` for the bottom of a screen; `textsize` reaches setup too. The group screen's button says Skip
   until you're in one.
+- The Board on the phone (it flashed white, then went black and ignored touches in v2.0): the bundle's names carry a
+  content hash (the old `app.js` was served immutable, so a web view kept its first copy for a year); the page has an
+  error boundary and reports errors and `ready` to the app; a web process that dies is rebuilt once, then the Board
+  says so instead of staying black. CI opens the real Board: `ui-test.yml` `local_server` runs a copy of the server
+  with a throwaway key (`scripts/test/fake_upstream.py`) and `scripts/test/board.txt` waits on the page (`board N`).
 
 ## v1.9 (cleanup: `plan_v1.9.md`)
 

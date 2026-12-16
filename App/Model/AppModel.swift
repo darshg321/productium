@@ -79,6 +79,8 @@ final class AppModel {
     var testTextSize: DynamicTypeSize?
     /// The test runner's onboarding page (`setup N`).
     var testSetupPage: Int?
+    /// The Board's page: nil until it opens, then "loading", "ready" or "error: …" (the test runner's `board` waits on it).
+    var boardStatus: String?
     var boxEcho: String?
     var boxStream: String?
     @ObservationIgnored var providerMs: Int?

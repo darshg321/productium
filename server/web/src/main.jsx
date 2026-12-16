@@ -15,6 +15,19 @@ window.EXCALIDRAW_ASSET_PATH = "/whiteboard/assets/";
 const native = window.__PRODUCTIUM__ || null;
 const AUTH_KEY = "productium.whiteboard.session";
 const notifyPhone = (event) => window.webkit?.messageHandlers?.whiteboard?.postMessage(event);
+// Errors go to the app's log (`error:`), and one that takes the page down (`crash:`) to the Board's status too, so a
+// failure on the phone is never just an empty, unresponsive page.
+const errorText = (what) => String(what?.message || what || "unknown error").slice(0, 300);
+let lastError = "";
+const reportError = (what, kind = "error") => {
+  const text = errorText(what);
+  console.error("[board]", what);
+  if (kind === "error" && text === lastError) return;
+  lastError = text;
+  notifyPhone(`${kind}:${text}`);
+};
+window.addEventListener("error", (e) => reportError(e.error || e.message));
+window.addEventListener("unhandledrejection", (e) => reportError(e.reason));
 const CLIENT_KEY = "productium.whiteboard.client";
 const THEME_KEY = "productium.whiteboard.theme";
 const POLL_MS = 5000;
@@ -405,6 +418,7 @@ function Board({ session, onSignedOut }) {
 
   useEffect(() => {
     if (loaded && phone) excalidraw.setActiveTool({ type: "text", locked: true });
+    if (loaded) notifyPhone("ready");
   }, [loaded, excalidraw]);
 
   const queue = useCallback(async (elements, files) => {
@@ -604,5 +618,22 @@ function App() {
   return <Board key={session.token} session={session} onSignedOut={signOut} />;
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+// A render error would otherwise unmount everything and leave a blank page that ignores touches.
+class Crash extends React.Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error) { reportError(error, "crash"); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="pair" role="alert">
+        <h1>The Board stopped</h1>
+        <p>{errorText(this.state.error)}</p>
+        <button onClick={() => location.reload()}>Reload</button>
+      </div>
+    );
+  }
+}
+
+createRoot(document.getElementById("root")).render(<Crash><App /></Crash>);
 if ("serviceWorker" in navigator && !native) navigator.serviceWorker.register("/whiteboard/sw.js", { scope: "/whiteboard" }).catch(() => {});

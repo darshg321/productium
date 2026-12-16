@@ -9,7 +9,8 @@ import ProductiumCore
 ///   scenario <fresh|today|history|evening|alerts|leaderboard>   reset   tab <today|schedule|tasks|review|group|settings>
 ///   open <productium://…>   say <text>   start <title>   start-next   stop   mood <1-5>   confirm-today   approve   decline
 ///   answer <yes|no|skipped|sick|no-school>   dismiss   scroll <card>   review   now <action>   backup
-///   refresh   replan   learn   leaderboard   server   wait <seconds>   shot <name>   dump <name>
+///   refresh   replan   learn   leaderboard   server [http://127.0.0.1:PORT]   board [seconds]   wait <seconds>
+///   shot <name>   dump <name>
 @MainActor
 final class TestHooks {
     /// The `.id`s `scroll` can reach: Today's (today_view) and Review's cards.
@@ -169,16 +170,36 @@ final class TestHooks {
             return "ok"
         case "server":
             // The key arrives as Documents/test/server-key.txt (scripts/test/connect-server.sh) and goes straight to the
-            // Keychain; it's never echoed. The address is always the Productium server.
+            // Keychain; it's never echoed. The address is the Productium server, or with an argument a server on this
+            // Mac (loopback only: the CI simulator's copy, ui-test.yml `local-server`).
+            if !arg.isEmpty {
+                guard let url = URL(string: arg), url.scheme == "http", ["127.0.0.1", "localhost"].contains(url.host ?? "")
+                else { return "error: server [http://127.0.0.1:PORT]" }
+                ClaudeClient.testServer = url
+            }
             let file = Self.dir.appendingPathComponent("server-key.txt")
             if let key = (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
                 ClaudeClient.shared.apiKey = key
             }
             try? FileManager.default.removeItem(at: file)
             guard ClaudeClient.shared.isConfigured else { return "error: no key (push server-key.txt first)" }
+            // The local copy has no claude-server behind it; the Whiteboard routes are what it's for.
+            if ClaudeClient.testServer != nil { return "ok: local server" }
             let check = await ClaudeClient.shared.verify()
             m.serverOnline = check == .ok
             return check == .ok ? "ok: connected to \(ClaudeClient.shared.baseURL?.host ?? "")" : "error: \(check) (online?)"
+        case "board":
+            // Opens the Board and waits (default 30 s) for its page to say it loaded; fails with the page's own error.
+            dismissSheets()
+            m.deepLink = "productium://board"
+            let limit = Double(arg) ?? 30
+            var waited = 0.0
+            while waited < limit, m.boardStatus != "ready", !(m.boardStatus ?? "").hasPrefix("error") {
+                await settle(0.5)
+                waited += 0.5
+            }
+            if m.boardStatus == "ready" { return "ok: ready after \(Int(waited)) s" }
+            return "error: board \(m.boardStatus ?? "never opened")\(waited >= limit ? " after \(Int(limit)) s" : "")"
         case "wait":
             await settle(Double(arg) ?? 1)
             return "ok"

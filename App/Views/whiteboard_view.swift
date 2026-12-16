@@ -1,6 +1,9 @@
 import SwiftUI
 import WebKit
+import os
 import ProductiumCore
+
+private let boardLog = Logger(subsystem: "app.productium", category: "board")
 
 struct WhiteboardView: View {
     @Environment(AppModel.self) private var model
@@ -12,23 +15,16 @@ struct WhiteboardView: View {
     @State private var showRequests = false
     @State private var showDevices = false
     @State private var renewed = false
+    /// Times the web view was rebuilt after its page process ended (once, then the error shows).
+    @State private var restarts = 0
 
     var body: some View {
         NavigationStack {
             Group {
                 if let client = WhiteboardClient() {
                     if let session, session.scope == client.board {
-                        WhiteboardCanvas(url: client.url, session: session) { event in
-                            if event == "review" { showRequests = true }
-                            if event == "signedOut" {
-                                // An idle session lapses (server `WB_SESSION_IDLE_DAYS`): get a new one once before showing the error.
-                                self.session = nil
-                                if renewed { error = "This session was disconnected." }
-                                else { renewed = true; Task { await connect(reset: true) } }
-                            }
-                            if event == "failed" { self.session = nil; error = "The Whiteboard page couldn't load." }
-                        }
-                        .id(session.id)
+                        WhiteboardCanvas(url: client.url, session: session) { event in handle(event) }
+                            .id("\(session.id)-\(restarts)")
                     } else if let error {
                         ContentUnavailableView {
                             Label("Whiteboard Unavailable", systemImage: "rectangle.dashed")
@@ -67,15 +63,52 @@ struct WhiteboardView: View {
         }
     }
 
+    private func handle(_ event: String) {
+        switch event {
+        case "review": showRequests = true
+        case "ready":
+            model.boardStatus = "ready"
+            model.log(.lifecycle, "board_ready")
+        case "signedOut":
+            // An idle session lapses (server `WB_SESSION_IDLE_DAYS`): get a new one once before showing the error.
+            self.session = nil
+            if renewed { fail("This session was disconnected.") }
+            else { renewed = true; Task { await connect(reset: true) } }
+        case "failed":
+            self.session = nil
+            fail("The Whiteboard page couldn't load.")
+        case "ended":
+            // The page's web process was killed (out of memory) or crashed: a dead web view stays blank and ignores
+            // touches, so build a new one once, then say so.
+            boardLog.error("web content process ended (restarts: \(restarts, privacy: .public))")
+            model.log(.error, "board_process_ended", ["restarts": "\(restarts)"])
+            if restarts == 0 { restarts += 1; model.boardStatus = "loading" }
+            else { self.session = nil; fail("The Board stopped working. Reconnect to try again.") }
+        default:
+            // "crash:<message>" took the page down (it shows its own Reload); "error:<message>" is logged only.
+            let crashed = event.hasPrefix("crash:")
+            let message = String(event.drop(while: { $0 != ":" }).dropFirst())
+            boardLog.error("page \(crashed ? "crash" : "error", privacy: .public): \(message, privacy: .public)")
+            model.log(.error, crashed ? "board_crash" : "board_error", level: crashed ? .error : .warn, ["message": message])
+            if crashed { model.boardStatus = "error: \(message)" }
+        }
+    }
+
+    private func fail(_ message: String) {
+        error = message
+        model.boardStatus = "error: \(message)"
+    }
+
     private func connect(reset: Bool = false) async {
         error = nil
+        model.boardStatus = "loading"
         guard let client = WhiteboardClient() else { return }
         do {
             let session = try await client.session(reset: reset)
             guard WhiteboardClient()?.board == client.board, !Task.isCancelled else { return }
             self.session = session
         } catch {
-            if !Task.isCancelled { self.error = "Couldn't connect. Check your connection and try again." }
+            if !Task.isCancelled { fail("Couldn't connect. Check your connection and try again.") }
         }
     }
 }
@@ -99,6 +132,11 @@ private struct WhiteboardCanvas: UIViewRepresentable {
         }
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
+        // The app's own background until the page paints (no white flash in dark mode).
+        web.isOpaque = false
+        web.backgroundColor = .systemBackground
+        web.scrollView.backgroundColor = .systemBackground
+        if AppInfo.isDev { web.isInspectable = true }
         web.load(URLRequest(url: url))
         return web
     }
@@ -137,10 +175,13 @@ private struct WhiteboardCanvas: UIViewRepresentable {
             if (error as NSError).code != NSURLErrorCancelled { onEvent("failed") }
         }
 
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { onEvent("ended") }
+
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.frameInfo.isMainFrame, message.frameInfo.request.url == url,
-                  let action = message.body as? String, ["review", "signedOut"].contains(action) else { return }
-            onEvent(action)
+            guard message.frameInfo.isMainFrame, message.frameInfo.request.url == url, let action = message.body as? String,
+                  ["review", "signedOut", "ready"].contains(action) || action.hasPrefix("crash:") || action.hasPrefix("error:")
+            else { return }
+            onEvent(String(action.prefix(400)))
         }
     }
 }

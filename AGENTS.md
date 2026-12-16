@@ -49,7 +49,8 @@ Shared/                    Code in both targets: now_activity_attributes (`NowAt
                            (`NowActionIntent`, …), LocalStore (`LocalStore.Key`), AppInfo
 server/                    productium-server (Python, FastAPI): the group, sealed backups, Whiteboard. server/web is the
                            Whiteboard page (Excalidraw, esbuild); server/deploy has install.sh, site.caddy, the deploy hook
-scripts/test/              The dev-build test runner: sim.sh (CI simulator), device.sh (USB/Wi-Fi phone), smoke.txt
+scripts/test/              The dev-build test runner: sim.sh (CI simulator), device.sh (USB/Wi-Fi phone), smoke.txt,
+                           board.txt (the Board end to end: `-f local_server=true`)
 scripts/inbox-eval/        Box evals against the real prompt (`run.sh`; `swift run -q InboxEval --v12-reference` offline)
 scripts/desk/              productium-desk, the laptop agent (v2.1 §3): `productium_desk.py`, `install.sh`, its user service
 .github/                   workflows/ios.yml (core tests, app compile, dev/main builds and releases), ui-test.yml,

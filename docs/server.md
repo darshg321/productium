@@ -13,8 +13,11 @@ card. `GET /v1/desk/cards?after=` (the phone) returns them with a cursor; cards 
 `POST /v1/desk/details` (the Board's Details panel, `clean_details`) queues task details; the phone pulls them
 (`GET ?after=`) and applies them (`TaskDetailEstimates.apply`). A signed-in browser can make a pairing code too
 ("Add Another Device"). The Board is an installable web app: `server/web/public` (manifest, icons, `sw.js`: the page
-and its bundle network first, hashed assets cache first, the API never) is served at `/whiteboard/<name>`; the page
-turns on pen mode on tablets with a fine pointer and has a Today panel (queue, streak, details).
+network first, assets cache first, the API never) is served at `/whiteboard/<name>`; the page turns on pen mode on
+tablets with a fine pointer and has a Today panel (queue, streak, details). Every asset name carries a content hash
+(`build.mjs` writes the bundle's names into `index.html` and `sw.js`), because `/whiteboard/assets/*` is served immutable
+for a year and the app's web view has no service worker to refresh it. The page tells the app `ready` once loaded,
+`error:<message>` for an error and `crash:<message>` when one took it down (it then shows the message and Reload).
 
 v2.1 §6.4: the live day's `progress` may also carry `working`, `weekMinutes`, `sleepStreak` (only when shared),
 `seasonXP`, `lastSeasonXP` and up to five `commitments` (`clean_progress`; a v2.0 phone's day still lands).

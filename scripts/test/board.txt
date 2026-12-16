@@ -1,0 +1,18 @@
+# The Board end to end, on the CI simulator's own copy of the server:
+#   gh workflow run ui-test.yml --ref dev -f file=scripts/test/board.txt -f local_server=true
+scenario today
+server http://127.0.0.1:8798
+board 60
+wait 2
+shot board-light
+# Still alive a few seconds later (a page or web process crash would show here).
+wait 6
+board 30
+appearance dark
+wait 1
+shot board-dark
+board 10
+textsize largest
+wait 1
+shot board-large
+board 10

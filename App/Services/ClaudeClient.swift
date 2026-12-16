@@ -122,7 +122,10 @@ final class ClaudeClient {
     static let shared = ClaudeClient()
     /// v1.6.1: every app uses the Productium server on the Pi (Caddy in front of claude-server and productium-server,
     /// `server/`); there's no other address to pick.
-    static let defaultURL = URL(string: ProductiumServer.url)!
+    static var defaultURL: URL { testServer ?? URL(string: ProductiumServer.url)! }
+    /// Dev builds' test runner only (`server http://127.0.0.1:PORT`: a server on the Mac running the simulator, so the
+    /// CI run can open the Board); kept in memory, never stored.
+    nonisolated(unsafe) static var testServer: URL?
 
     var onUsage: (@MainActor (AIFeature, String, TokenCount, UUID) -> Void)?
     var onCall: (@MainActor (AICall) -> Void)?
