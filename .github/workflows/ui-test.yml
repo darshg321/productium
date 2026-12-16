@@ -59,6 +59,11 @@ jobs:
             PRODUCTIUM_SERVER_PORT=8798 nohup /tmp/srv/bin/python -m productium_server > /tmp/server.log 2>&1 &)
           for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8798/whiteboard && break; sleep 1; done
           curl -sSf -o /dev/null http://127.0.0.1:8798/whiteboard
+          # Left idle while the app installs, the server's first answers took 11-22 s (past the app's 20 s timeout):
+          # a session now (key check included) warms it, and a ping every 2 s keeps both servers awake for the run.
+          curl -sSf -o /dev/null -w 'first session %{time_total}s\n' -X POST http://127.0.0.1:8798/v1/wb/session \
+            -H 'x-api-key: cs_ci-local-board' -H 'content-type: application/json' -d '{"label":"warm-up"}'
+          nohup sh -c 'while sleep 2; do curl -s -o /dev/null http://127.0.0.1:8798/health; curl -s -o /dev/null http://127.0.0.1:8799/v1/usage; done' >/dev/null 2>&1 &
       - name: Install and run the script
         env:
           INPUT_COMMANDS: ${{ inputs.commands }}
@@ -97,6 +102,7 @@ jobs:
           xcrun simctl spawn "$udid" log show --last 30m --style compact \
             --predicate 'process BEGINSWITH "com.apple.WebKit" OR (process == "Productium" AND subsystem == "com.apple.WebKit")' > out/webkit.log 2>/dev/null || true
           cp /tmp/server.log out/server.log 2>/dev/null || true
+          [ "${{ inputs.local_server }}" = true ] && curl -s -o /dev/null -w 'server after the run: %{http_code} in %{time_total}s\n' http://127.0.0.1:8798/health || true
           sleep 8   # crash reports are written a few seconds after the crash
           find ~/Library/Logs/DiagnosticReports -name '*.ips' -newer build.log 2>/dev/null | while read -r f; do
             grep -q 'Productium' "$f" && cp "$f" out/
