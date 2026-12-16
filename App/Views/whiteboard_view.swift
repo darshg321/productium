@@ -101,8 +101,8 @@ struct WhiteboardView: View {
 
     private func connect(reset: Bool = false) async {
         error = nil
+        guard let client = WhiteboardClient() else { model.boardStatus = "error: no server key"; return }
         model.boardStatus = "loading"
-        guard let client = WhiteboardClient() else { return }
         do {
             let session = try await client.session(reset: reset)
             guard WhiteboardClient()?.board == client.board, !Task.isCancelled else { return }

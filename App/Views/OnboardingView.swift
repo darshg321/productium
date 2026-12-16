@@ -49,6 +49,7 @@ struct OnboardingView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
+                        Color.clear.frame(height: 0).id("setuptop")
                         content
                         Color.clear.frame(height: 0).id("setupend")
                     }
@@ -59,6 +60,8 @@ struct OnboardingView: View {
                 .scrollDismissesKeyboard(.interactively)
                 // The test runner's `scroll setupend`: the bottom of a long screen (the laptop pairing code).
                 .onChange(of: model.scrollTarget) { _, t in if t == "setupend" { proxy.scrollTo("setupend", anchor: .bottom) } }
+                // Each screen starts at its top (Back from a scrolled screen would otherwise open the next one mid-way).
+                .onChange(of: page) { _, _ in proxy.scrollTo("setuptop", anchor: .top) }
             }
 
             HStack {
@@ -68,11 +71,14 @@ struct OnboardingView: View {
                 Spacer()
                 Button { advance() } label: {
                     Text(page == pages.last ? (updating ? "Back to Productium" : "Get Started") : page == .group && model.state.leaderboard.groups.isEmpty ? "Skip" : "Continue")
+                        .lineLimit(1).minimumScaleFactor(0.7)
                         .frame(minWidth: 120)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
             }
+            // The largest sizes would break "Get Started" across lines; the screen's text above still grows.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             .padding(20)
         }
         .background(Theme.background)

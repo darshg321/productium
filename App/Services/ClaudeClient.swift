@@ -1,17 +1,28 @@
 import Foundation
 import Security
+import os
 import ProductiumCore
 
 enum Keychain {
+    /// Dev builds on the unsigned CI simulator have no Keychain (errSecMissingEntitlement): their values live in memory
+    /// for the run instead. Release builds never use this.
+    nonisolated(unsafe) private static var memory: [String: String] = [:]
+    private static let lock = NSLock()
+    private static let log = Logger(subsystem: "app.productium", category: "keychain")
+
     static func set(_ value: String?, for key: String) {
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key,
                                    kSecAttrService as String: "productium"]
         SecItemDelete(base as CFDictionary)
+        lock.withLock { memory[key] = nil }
         guard let value, let data = value.data(using: .utf8) else { return }
         var add = base
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(add as CFDictionary, nil)
+        let status = SecItemAdd(add as CFDictionary, nil)
+        guard status != errSecSuccess else { return }
+        log.error("add \(key, privacy: .public) failed: \(status, privacy: .public)")
+        if status == errSecMissingEntitlement, AppInfo.isDev { lock.withLock { memory[key] = value } }
     }
 
     static func get(_ key: String) -> String? {
@@ -19,7 +30,9 @@ enum Keychain {
                                 kSecAttrService as String: "productium", kSecReturnData as String: true,
                                 kSecMatchLimit as String: kSecMatchLimitOne]
         var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else {
+            return AppInfo.isDev ? lock.withLock { memory[key] } : nil
+        }
         return String(data: d, encoding: .utf8)
     }
 }
