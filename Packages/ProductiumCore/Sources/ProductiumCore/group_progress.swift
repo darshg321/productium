@@ -183,21 +183,31 @@ public struct GroupCommitment: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// v2.1 §6.4: the weekly friend quest (Duolingo Friends Quests): two members a week on a shared target, five days.
-/// Every phone works out the same pairs from the member list and the week, so no server state is needed.
+/// v2.1 §6.4: the weekly friend quest (Duolingo Friends Quests): a team a week on a shared target, five days.
+/// Every phone works out the same teams from the member list and the week, so no server state is needed.
 public struct FriendQuest: Hashable, Sendable {
-    public var partner: String
-    public var partnerName: String
+    public struct Friend: Hashable, Sendable {
+        public var id: String
+        public var name: String
+        public var minutes: Int
+    }
+    public var friends: [Friend]
     public var target: Int
     public var mine: Int
-    public var theirs: Int
+    public var theirs: Int { friends.reduce(0) { $0 + $1.minutes } }
     public var done: Bool { mine + theirs >= target }
+    /// "Fei" / "Fei and Sam"
+    public var names: String {
+        let n = friends.map(\.name)
+        return n.count < 2 ? n.joined() : n.dropLast().joined(separator: ", ") + " and " + n[n.count - 1]
+    }
     /// "8 h together this week: 5 h 20 m so far"
     public var line: String { "\(Levels.hours(target)) together this week: \(Levels.hours(min(target, mine + theirs))) so far" }
 }
 
 public enum FriendQuests {
-    public static let target = 8 * 60
+    /// The shared target is this much per member of the team: 8 h for two, 12 h for three.
+    public static let perMember = 4 * 60
     public static let nudges = ["Your turn: an hour today gets us there.", "We're close. Want to study at the same time tonight?",
                                 "Nice work today! I'm doing mine now."]
 
@@ -208,23 +218,34 @@ public enum FriendQuests {
             .filter { !cal.isDateInWeekend($0) && $0 <= now }.reduce(0) { $0 + (ledger.days[DayKeys.key($1, cal)]?.work ?? 0) }
     }
 
-    /// This week's pairs: the members in an order seeded by the week, two by two (an odd one out waits a week).
-    public static func pairs(_ ids: [String], week: Int) -> [String: String] {
-        let order = ids.sorted { Planner.stableUUID("pair|\(week)|\($0)").uuidString < Planner.stableUUID("pair|\(week)|\($1)").uuidString }
-        var out: [String: String] = [:]
-        for i in stride(from: 0, to: order.count - 1, by: 2) {
-            out[order[i]] = order[i + 1]
-            out[order[i + 1]] = order[i]
+    /// This week's teammates for each member (§13 Q3: groups of 2–4). Two: the same pair every week. Three: one team.
+    /// Four: the three ways to pair up, in turn. Larger: pairs in an order seeded by the week, an odd one joining a pair.
+    public static func teams(_ ids: [String], week: Int) -> [String: [String]] {
+        let sorted = Array(Set(ids)).sorted()
+        var groups: [[String]]
+        switch sorted.count {
+        case ..<2: return [:]
+        case 2, 3: groups = [sorted]
+        case 4:
+            let k = 1 + ((week % 3) + 3) % 3
+            groups = [[sorted[0], sorted[k]], sorted.indices.filter { $0 != 0 && $0 != k }.map { sorted[$0] }]
+        default:
+            let order = sorted.sorted { Planner.stableUUID("pair|\(week)|\($0)").uuidString < Planner.stableUUID("pair|\(week)|\($1)").uuidString }
+            groups = stride(from: 0, to: order.count - 1, by: 2).map { [order[$0], order[$0 + 1]] }
+            if order.count % 2 == 1, let odd = order.last { groups[groups.count - 1].append(odd) }
         }
+        var out: [String: [String]] = [:]
+        for g in groups { for id in g { out[id] = g.filter { $0 != id } } }
         return out
     }
 
     public static func make(_ board: GroupActivityBoard, me: String, myMinutes: Int, now: Date, calendar cal: Calendar) -> FriendQuest? {
         let week = cal.component(.weekOfYear, from: now) + 100 * cal.component(.yearForWeekOfYear, from: now)
-        guard let partner = pairs(board.members.map(\.id), week: week)[me],
-              let member = board.members.first(where: { $0.id == partner }) else { return nil }
-        return FriendQuest(partner: partner, partnerName: member.name, target: target, mine: myMinutes,
-                           theirs: member.activity?.progress.weekMinutes ?? 0)
+        let friends = (teams(board.members.map(\.id), week: week)[me] ?? []).compactMap { id in
+            board.members.first { $0.id == id }.map { FriendQuest.Friend(id: id, name: $0.name, minutes: $0.activity?.progress.weekMinutes ?? 0) }
+        }
+        guard !friends.isEmpty else { return nil }
+        return FriendQuest(friends: friends, target: perMember * (friends.count + 1), mine: myMinutes)
     }
 
     /// Minutes today you worked while a friend was working too (their day's productive blocks against your work).

@@ -181,7 +181,7 @@ public enum BoxContext {
 
     public static func make(_ c: BoxContextInput) -> String {
         let w = Sections(c)
-        return (w.header() + w.series() + w.days() + w.plan() + w.tasks() + w.goals() + w.places() + w.rules() + w.categories())
+        return (w.header() + w.series() + w.days() + w.plan() + w.tasks() + w.goals() + w.terms() + w.places() + w.rules() + w.categories())
             .joined(separator: "\n")
     }
 
@@ -233,7 +233,8 @@ public enum BoxContext {
             for (i, d) in days.enumerated() where i == 0 || d.share > 0 {
                 guard i <= BoxContext.daysAhead else { break }
                 let queue = d.queue.map { "\(Ref.task($0.itemId)) \"\($0.title)\" \($0.minutes)m\($0.isReview ? " review" : "")" }.joined(separator: "; ")
-                let head = i == 0 ? "today: share \(d.share)m, done \(d.done)m, left \(d.left)m" : "\(dayF.string(from: d.day)): \(d.share)m"
+                let head = i == 0 ? "today: share \(d.share)m, done \(d.done)m, left \(d.left)m"
+                    + (d.moved > 0 ? ", \(d.moved)m moved to later days (the day took free time)" : "") : "\(dayF.string(from: d.day)): \(d.share)m"
                 l.append("  \(head) of a usual \(d.cap)m\(d.isStretched ? " (over: unmet work spread here)" : "")\(queue.isEmpty ? "" : " · \(queue)")")
             }
             for d in FitDecisions.make(plan: p, items: s.items, now: now) {
@@ -333,6 +334,13 @@ public enum BoxContext {
                 let p = Goals.progress(g, entries: s.entries, tree: s.categories, items: s.items, now: now, book: s.dayRules,
                                        calendar: cal)
                 return "\(g.ref) \(p.line) (\(g.period.rawValue))"
+            }.joined(separator: "; ")]
+        }
+
+        func terms() -> [String] {
+            guard !s.terms.isEmpty else { return [] }
+            return ["Terms: " + s.terms.map { t in
+                "\(t.name) \(dayF.string(from: t.start))–\(dayF.string(from: cal.date(byAdding: .day, value: -1, to: t.end) ?? t.end))"
             }.joined(separator: "; ")]
         }
 
@@ -437,6 +445,7 @@ public enum BoxPrompt {
         end to the next start.
         - What happens on the side (music, babysitting) goes in note; one active entry at a time. \
         Scrolling is Unproductive › Scrolling whatever the app.
+        - School calendar or syllabus: term add (title, start, end = last day) per term, task add per assignment.
         - For "X should be under Y", use category move. A standing preference ("spares are for easy work") becomes fields (open time, task difficulty), not a rule.
         - A task like ones the track record says they drop: say so with its numbers; set a small firstStep.
 

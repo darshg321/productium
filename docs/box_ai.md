@@ -27,6 +27,9 @@ noun, `BoxSideOps.swift` (settings, screens), `refs.swift` (`Ref`); App `box_act
 `AIResponse` (`ai_response.swift`): the tool's input, else JSON repaired from the text (`StructuredRepair`,
 `LooseJSON`); `ModelText` cleans text the user sees.
 
+- Files (v2.1 §13 Q4: there's no school account or LMS link): the Inbox's file button takes a PDF, image or text
+  file. PDF pages go as images (`DumpBox.pdfPages` at most, so tables keep their layout), text goes into the box. A
+  school calendar or syllabus becomes `term add` per term (seasons) and `task add` per assignment.
 - `AppModel.submit` saves each message (including screenshots) to the outbox before sending it to Claude. Offline
   messages can be retried from the Inbox and retry on launch and refresh; duplicate failed sends reuse the item.
   Subscription limits defer sending until reset. Start buttons still work offline. `BoxReceipt.honest` reports failed

@@ -59,7 +59,7 @@ struct SeasonCard: View {
     }
 }
 
-/// Terms typed in once (§13 Q4's simplest answer): each is a season.
+/// Terms (§11.4): each is a season. Typed here, or read from a school calendar sent to the Inbox (§13 Q4).
 struct TermsSettings: View {
     @Environment(AppModel.self) private var model
     @State private var name = ""
@@ -74,7 +74,10 @@ struct TermsSettings: View {
                     LabeledContent(t.name, value: "\(t.start.formatted(date: .abbreviated, time: .omitted)) – \(t.end.formatted(date: .abbreviated, time: .omitted))")
                         .swipeActions { Button("Delete", role: .destructive) { model.setTerms(terms.filter { $0.id != t.id }) } }
                 }
-            } footer: { Text("Each term is a season: season XP and badges start again, lifetime levels never do.") }
+            } footer: {
+                Text("Each term is a season: season XP and badges start again, lifetime levels never do. "
+                     + "Or send your school calendar to the Inbox as a PDF, screenshot or text.")
+            }
             Section("Add a Term") {
                 TextField("Name (e.g. Semester 2)", text: $name)
                 DatePicker("Starts", selection: $start, displayedComponents: .date)
@@ -148,16 +151,18 @@ struct GroupGameCard: View {
                 }
             }
             if let q = model.friendQuests[group.id] {
-                Text("Friend quest with \(q.partnerName)").font(.subheadline.weight(.semibold))
+                Text("Friend quest with \(q.names)").font(.subheadline.weight(.semibold))
                 ProgressView(value: Double(min(q.target, q.mine + q.theirs)), total: Double(q.target)).tint(q.done ? .green : .blue)
                 Text(q.line).font(.caption).foregroundStyle(.secondary)
                 if !q.done {
-                    Menu("Nudge \(q.partnerName)") {
-                        ForEach(FriendQuests.nudges, id: \.self) { line in
-                            Button(line) { Task { _ = await model.sendNudge(line, to: q.partner, in: group.id) } }
+                    ForEach(q.friends, id: \.id) { friend in
+                        Menu("Nudge \(friend.name)") {
+                            ForEach(FriendQuests.nudges, id: \.self) { line in
+                                Button(line) { Task { _ = await model.sendNudge(line, to: friend.id, in: group.id) } }
+                            }
                         }
+                        .font(.subheadline)
                     }
-                    .font(.subheadline)
                 }
             }
             ForEach(model.state.commitments.filter { $0.due > Date().addingTimeInterval(-3 * 86400) }) { c in

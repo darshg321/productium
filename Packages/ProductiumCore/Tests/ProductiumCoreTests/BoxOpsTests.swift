@@ -506,6 +506,22 @@ extension BoxOpsTests {
 }
 
 extension BoxOpsTests {
+    func testTermsFromAnUploadedCalendarReplaceOverlapsAndUndo() {
+        var s = BoxState()
+        s.terms = [Term(name: "Fall", start: Fx.mon(0, plusDays: -60), end: Fx.mon(0, plusDays: 30))]
+        let r = apply([BoxOp(.term, .add, BoxFields(title: "Semester 1", start: "2026-09-03", end: "2027-01-29")),
+                       BoxOp(.term, .add, BoxFields(title: "Semester 2", start: "2027-02-01", end: "2027-06-25"))], &s, approved: true)
+        XCTAssertTrue(r.problems.isEmpty, "\(r.problems)")
+        XCTAssertEqual(s.terms.map(\.name), ["Semester 1", "Semester 2"], "an overlapping term is replaced")
+        XCTAssertEqual(s.terms[0].end, DayKeys.date("2027-01-30", cal), "its last day counts")
+        let c = apply([BoxOp(.term, .change, ref: "semester 2", BoxFields(end: "2027-06-28"))], &s, approved: true)
+        XCTAssertEqual(s.terms[1].end, DayKeys.date("2027-06-29", cal))
+        XCTAssertEqual(apply([BoxOp(.term, .add, BoxFields(title: "Summer"))], &s, approved: true).problems.count, 1)
+        BoxApplier.undo(c, in: &s)
+        BoxApplier.undo(r, in: &s)
+        XCTAssertEqual(s.terms.map(\.name), ["Fall"])
+    }
+
     func testADateOnlyDueIsTheEndOfThatDay() {
         var s = BoxState()
         let r = apply([BoxOp(.task, .add, BoxFields(title: "Essay", due: "2026-11-18"))], &s, approved: true)

@@ -52,6 +52,8 @@ public enum DayStandings {
         if let d = decisions.first {
             s.line = "\(d.title) is \(minutesLabel(d.minutes)) short, due \(FitDecisions.dayName(d.deadline, now: now, calendar: cal))"
                 + (decisions.count > 1 ? ", and \(decisions.count - 1) more" : "")
+        } else if today.moved >= 10 {
+            s.line = "Less free time today than planned: \(minutesLabel(today.moved)) moved to the days ahead"
         } else if let worst = slipped.filter({ $0.value >= 10 && byId[$0.key]?.isOpen == true }).max(by: { ($0.value, $1.key.uuidString) < ($1.value, $0.key.uuidString) }),
                   let item = byId[worst.key] {
             let days = (plan.days ?? []).filter { ($0.asks[worst.key] ?? 0) > 0 }.count

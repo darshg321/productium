@@ -106,3 +106,5 @@ Tomorrow or Yesterday, else the date; clock and duration text come from core (`T
   metadata. The snapshot uses a member-authenticated endpoint, expires at the member's local midnight, and is deleted
   on leave; writes are rate-limited to one every 30 s per member. The server keeps each member's last post of each day
   for `Board.HISTORY_DAYS` (`GET …/activity?at=<epoch>`), and the Group view swipes back through them.
+- Friend quest (`FriendQuests.teams`, groups of 2–4): two members share one quest every week, three share one as a
+  team, four pair up each of the three ways in turn; the target is `FriendQuests.perMember` per teammate.

@@ -117,7 +117,7 @@ public struct BoxFields: Codable, Hashable, Sendable {
 }
 
 public struct BoxOp: Codable, Hashable, Sendable {
-    public enum Noun: String, Codable, CaseIterable, Sendable { case entry, task, rule, setting, mood, screen_time, query, goal, place, category, quick_start, schedule }
+    public enum Noun: String, Codable, CaseIterable, Sendable { case entry, task, rule, setting, mood, screen_time, query, goal, place, category, quick_start, schedule, term }
     public enum Verb: String, Codable, CaseIterable, Sendable {
         case add, change, remove, start, stop, skip, confirm, done, drop, move, tidy
     }
@@ -164,6 +164,7 @@ public struct BoxReceipt: Hashable, Sendable {
     public var dayRulesBefore: DayRuleBook?
     public var goalsBefore: [Goal]?
     public var placesBefore: PlaceBook?
+    public var termsBefore: [Term]?
     var plannedRemoved: [Entry] = []
     var taskRecordsBefore: [UUID: TaskRecord?] = [:]
     public init() {}
@@ -201,6 +202,8 @@ public struct BoxState: Sendable {
     /// The planner's future entries (shown in the context with refs). Editing or removing one makes it yours.
     public var planned: [Entry] = []
     public var categoryRules = CategoryRules()
+    /// v2.1 §13 Q4: school terms (seasons), read from a calendar you uploaded or pasted.
+    public var terms: [Term] = []
 
     public init(entries: [Entry] = [], rules: [Rule] = [], items: [WorkItem] = [], categories: CategoryTree = CategoryTree(),
                 dayRules: DayRuleBook = DayRuleBook(), sleepFloorMinutes: Int = 420) {
@@ -292,6 +295,7 @@ public enum BoxApplier {
             if let old { s.taskHistory.add(old) }
         }
         if let p = r.placesBefore { s.places = p }
+        if let t = r.termsBefore { s.terms = t }
     }
 
     struct Ctx {
@@ -331,6 +335,7 @@ public enum BoxApplier {
             case (.place, .add), (.place, .change), (.place, .remove): place(op, &s)
             case (.category, .add), (.category, .change), (.category, .remove), (.category, .move): categoryOp(op, &s)
             case (.schedule, .tidy): tidy(op.fields, &s)
+            case (.term, .add), (.term, .change), (.term, .remove): term(op, &s)
             default: problem("\(op.noun.rawValue) \(op.verb.rawValue) isn't handled here")
             }
         }

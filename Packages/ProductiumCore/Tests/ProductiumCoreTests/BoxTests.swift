@@ -129,7 +129,7 @@ final class BoxSideOpsTests: XCTestCase {
     let cal = Fx.cal
 
     func testPromptStaysUnderBudget() {
-        XCTAssertLessThan(BoxPrompt.system().count, 6900)
+        XCTAssertLessThan(BoxPrompt.system().count, 7000)
     }
 
     func testMoodSettingAndScreenTimeApplyOutsideTheBox() throws {

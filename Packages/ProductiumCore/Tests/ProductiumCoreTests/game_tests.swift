@@ -69,10 +69,15 @@ final class GameTests: XCTestCase {
                   GroupCommitment(text: "5 h by Monday", minutes: 300, goalId: nil, made: Fx.mon(8), due: Fx.mon(12))]
         XCTAssertEqual(GroupCommitment.settle(&cs, ledger: ledger, now: Fx.mon(9, plusDays: 2), calendar: cal).map(\.text), ["2 h by Tuesday"])
         XCTAssertEqual(cs.map(\.kept), [true, false])
-        let pairs = FriendQuests.pairs(["a", "b", "c", "d"], week: 202647)
-        XCTAssertEqual(pairs.count, 4)
-        XCTAssertEqual(pairs.keys.map { pairs[pairs[$0]!] == $0 }.allSatisfy { $0 }, true, "pairs both ways")
-        XCTAssertEqual(FriendQuests.pairs(["a", "b", "c"], week: 1).count, 2, "one waits a week")
+        XCTAssertEqual(FriendQuests.teams(["a"], week: 1), [:])
+        XCTAssertEqual(FriendQuests.teams(["a", "b"], week: 1), ["a": ["b"], "b": ["a"]], "two: the same pair every week")
+        XCTAssertEqual(FriendQuests.teams(["c", "a", "b"], week: 1)["a"], ["b", "c"], "three: one team, nobody waits")
+        let partners = (202647...202649).map { FriendQuests.teams(["a", "b", "c", "d"], week: $0)["a"]! }
+        XCTAssertEqual(Set(partners), [["b"], ["c"], ["d"]], "four: everyone in turn over three weeks")
+        let four = FriendQuests.teams(["a", "b", "c", "d"], week: 202647)
+        XCTAssertTrue(four.allSatisfy { id, mates in mates.count == 1 && four[mates[0]] == [id] }, "pairs both ways")
+        let five = FriendQuests.teams(["a", "b", "c", "d", "e"], week: 3)
+        XCTAssertEqual(five.count, 5, "an odd one joins a pair")
         let mine = [Fx.told("Essay", Fx.mon(16), Fx.mon(17), CategoryTree.studying)]
         let theirs = [GroupActivity.Block(title: "Studying", category: "Studying", start: Int(Fx.mon(16, 30).timeIntervalSince1970),
                                           end: Int(Fx.mon(17, 30).timeIntervalSince1970))]

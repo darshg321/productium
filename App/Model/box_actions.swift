@@ -26,6 +26,7 @@ extension AppModel {
         b.goals = state.goals
         b.places = state.placeBook
         b.categoryRules = state.categoryRules
+        b.terms = state.prefs.terms ?? []
         if let v = state.visits.last, v.departure == nil { b.here = v }
         return b
     }
@@ -46,6 +47,7 @@ extension AppModel {
         state.categories = b.categories
         state.categoryRules = b.categoryRules
         state.dayRules = b.dayRules
+        if b.terms != (state.prefs.terms ?? []) { state.prefs.terms = b.terms }
         if state.quickStarts != b.quickStarts { state.quickStarts = b.quickStarts }
     }
 

@@ -56,7 +56,7 @@ extension AppModel {
         var changed = false
         let week = cal.component(.weekOfYear, from: now)
         if let quest, quest.done, let b = Levels.award(.friendQuest, on: now, key: "\(g.id)|\(week)", ledger: &state.ledger, calendar: cal) {
-            toast = "Friend quest done with \(quest.partnerName) · \(b.line)"
+            toast = "Friend quest done with \(quest.names) · \(b.line)"
             changed = true
         }
         let today = Days.dayInterval(now, cal)

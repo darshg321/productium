@@ -563,14 +563,20 @@ public struct DayBudget: Codable, Hashable, Sendable {
     public var queue: [QueueItem]
     /// The share by task (today's: as the day began). What the day is judged against, in minutes.
     public var asks: [UUID: Int]
+    /// Today: required minutes moved to later days because the day took free time it had (§13 Q5). Not stored: the
+    /// next replan works it out again.
+    public var moved = 0
 
-    public init(day: Date, share: Int, done: Int = 0, cap: Int, queue: [QueueItem], asks: [UUID: Int] = [:]) {
+    enum CodingKeys: String, CodingKey { case day, share, done, cap, queue, asks }
+
+    public init(day: Date, share: Int, done: Int = 0, cap: Int, queue: [QueueItem], asks: [UUID: Int] = [:], moved: Int = 0) {
         self.day = day
         self.share = share
         self.done = done
         self.cap = cap
         self.queue = queue
         self.asks = asks
+        self.moved = moved
     }
 
     /// The budget: always the share less what's done.

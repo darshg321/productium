@@ -23,9 +23,14 @@ extension Planner.Context {
     /// A day's room for work: its cap, and never into the free time it keeps.
     func dayCap(_ di: Int) -> Int { max(0, min(days[di].studyCap, days[di].freeTotal - days[di].freeFloor)) }
 
+    /// Free time the day took that you didn't choose to spend (§13 Q5: the plan not matching the day) below this
+    /// is noise and doesn't move work.
+    static var takenMinimum: Int { 30 }
+
     /// Today's cap as the day began: its free time measured from the morning, around what was fixed ahead (the
     /// timetable, events, sessions pinned for later), so today's share doesn't shrink as the clock runs (§2.1 #3).
-    func wholeDayCap() -> Int {
+    /// `planned` is that cap; `now` also takes off the free time the day has since taken.
+    func wholeDayCaps() -> (planned: Int, now: Int) {
         let today = cal.startOfDay(for: input.now)
         var morning = input
         morning.now = today
@@ -33,8 +38,31 @@ extension Planner.Context {
         morning.entries = input.entries.filter { $0.repeats != nil || $0.source == .calendar || $0.start >= input.now || $0.start < today }
         var c = Planner.Context(input: morning)
         c.buildDays()
-        guard let day = c.days.first, let mine = days.first else { return 0 }
-        return max(0, min(mine.studyCap, day.freeTotal - mine.freeFloor))
+        guard let day = c.days.first, let mine = days.first else { return (0, 0) }
+        func cap(_ free: Int) -> Int { max(0, min(mine.studyCap, free - mine.freeFloor)) }
+        return (cap(day.freeTotal), cap(day.freeTotal - timeTaken(from: day.free)))
+    }
+
+    /// Minutes of the morning's free time that went, before now, to things that weren't work or rest: an
+    /// appointment, practice running long, travel, chores. Scrolling or resting there doesn't count (you chose it), nor
+    /// sleep, meals and routines (the morning already planned them).
+    func timeTaken(from free: [Interval]) -> Int {
+        let today = Days.dayInterval(input.now, cal), tree = input.categories
+        let planned = [CategoryTree.sleep, CategoryTree.meals, CategoryTree.gettingReady, CategoryTree.windDown]
+        let taken = input.entries.compactMap { e -> DateInterval? in
+            guard e.taskId == nil, e.repeats == nil, e.source != .calendar, e.source != .plan, e.start >= today.start, e.start < input.now,
+                  tree.group(e.category) == .essential || tree.isUnder(e.category, CategoryTree.school)
+                    || tree.isUnder(e.category, CategoryTree.extracurricular),
+                  !planned.contains(where: { tree.isUnder(e.category, $0) }) else { return nil }
+            let end = min(e.end ?? input.now, input.now)
+            return end > e.start ? DateInterval(start: e.start, end: end) : nil
+        }
+        var seconds = 0.0
+        for f in free where f.end > f.start {
+            for t in taken { seconds += DateInterval(start: f.start, end: f.end).intersection(with: t)?.duration ?? 0 }
+        }
+        let minutes = Int(seconds / 60)
+        return minutes >= Self.takenMinimum ? minutes : 0
     }
 
     /// Required work done today, whatever it was on: it all counts toward today's budget.
@@ -47,11 +75,18 @@ extension Planner.Context {
         var caps = days.indices.map { dayCap($0) }
         let done = requiredDoneToday()
         var whole = caps
-        whole[0] = wholeDayCap()
+        let wholeCaps = wholeDayCaps()
+        whole[0] = wholeCaps.now
         func over(_ c: [Int]) -> [Int] { c.map { Int(Double($0) * Self.stretch) / 5 * 5 } }
         let demands = buildDemands()
         let start = best(buildDemands(asOfDayStart: true), caps: whole, stretched: over(whole))
         let share = start.load[0]
+        var moved = 0
+        if wholeCaps.planned > wholeCaps.now {
+            var planned = whole
+            planned[0] = wholeCaps.planned
+            moved = max(0, best(buildDemands(asOfDayStart: true), caps: planned, stretched: over(planned)).load[0] - share)
+        }
         let timeLeft = days[0].free.reduce(0) { $0 + $1.minutes }
         caps[0] = min(max(0, share - done), timeLeft)
         // What today still owes, task by task: its share as the day began less what's been put into it. Work past a
@@ -78,7 +113,8 @@ extension Planner.Context {
             var asks: [UUID: Int] = [:]
             for p in di == 0 ? start.assigned[0] : lv.assigned[di] { asks[p.demand.item.id, default: 0] += p.minutes }
             budgets.append(DayBudget(day: days[di].start, share: di == 0 ? max(share, done + lv.load[0]) : lv.load[di],
-                                     done: di == 0 ? done : 0, cap: di == 0 ? whole[0] : caps[di], queue: queue, asks: asks))
+                                     done: di == 0 ? done : 0, cap: di == 0 ? whole[0] : caps[di], queue: queue, asks: asks,
+                                     moved: di == 0 ? moved : 0))
             pour(units, into: di)
         }
         openWork = openQueue()
