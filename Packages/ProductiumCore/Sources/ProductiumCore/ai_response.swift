@@ -37,6 +37,12 @@ public struct AIResponse: Decodable, Sendable {
         stop_reason = c.lenient(.stop_reason)
         usage = c.lenient(.usage)
         rawContent = c.lenient(.content)
+        if case .array(let blocks)? = rawContent {
+            rawContent = .array(blocks.filter { b in
+                if case .object(let o) = b, case .string(let t)? = o["type"] { return !["thinking", "redacted_thinking"].contains(t) }
+                return true
+            })
+        }
         switch rawContent {
         case .array(let blocks)?:
             content = blocks.compactMap { b in
@@ -61,11 +67,11 @@ public struct AIResponse: Decodable, Sendable {
     public var isTruncated: Bool { stop_reason == "max_tokens" }
 
     var candidates: [JSONValue] {
-        content.compactMap { b -> JSONValue? in
+        (content.compactMap { b -> JSONValue? in
             guard b.type == "tool_use", let input = b.input else { return nil }
             if case .object(let o) = input, o.isEmpty { return nil }
             return input
-        } + [StructuredRepair.parse(text)].compactMap { $0 }
+        } + [StructuredRepair.parse(text)].compactMap { $0 }).map(\.droppingNulls)
     }
 
     public var structured: JSONValue? { candidates.first }

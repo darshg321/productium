@@ -10,7 +10,7 @@ extension AppModel {
             self?.recordUsage(feature, model: model, tokens: tokens, callId: callId)
         }
         ClaudeClient.shared.onCall = { [weak self] call in self?.logCall(call) }
-        ClaudeClient.shared.overBudget = { [weak self] in (self?.dollarsToday ?? 0) >= HackClubAI.dailyDollars }
+        ClaudeClient.shared.overBudget = { [weak self] in self?.overDollarLimit ?? false }
         NotificationService.register()
         LocationService.shared.onTransition = { [weak self] place, entered in
             Task { @MainActor in self?.handleGeofence(place, entered: entered) }

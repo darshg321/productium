@@ -43,7 +43,7 @@ func send(_ req: AIRequest) async throws -> AIResponse {
     r.setValue(key, forHTTPHeaderField: "x-api-key")
     r.setValue("application/json", forHTTPHeaderField: "Content-Type")
     r.timeoutInterval = 300
-    r.httpBody = try JSONEncoder().encode(req)
+    r.httpBody = try JSONEncoder().encode(V12.evalRequest(req))
     let (d, resp) = try await URLSession.shared.data(for: r)
     guard (resp as! HTTPURLResponse).statusCode == 200 else { fatalError(String(data: d, encoding: .utf8)!) }
     return try JSONDecoder().decode(AIResponse.self, from: d)

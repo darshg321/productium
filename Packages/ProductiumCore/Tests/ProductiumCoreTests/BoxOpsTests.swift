@@ -353,6 +353,14 @@ final class BoxOpsTests: XCTestCase {
         XCTAssertEqual(s.items.count, 3, "\(other.lines)")
     }
 
+    func testStepsAddedTogetherAreNotTwins() {
+        var s = BoxState()
+        let r = BoxApplier.apply([BoxOp(.task, .add, BoxFields(title: "Annotated bibliography for English presentation", due: "2026-11-24 23:59", minutes: 120)),
+                                  BoxOp(.task, .add, BoxFields(title: "Practice English presentation", due: "2026-11-24 23:59", minutes: 45))],
+                                 to: &s, now: Fx.mon(13), calendar: Fx.cal)
+        XCTAssertEqual(s.items.map(\.title), ["Annotated bibliography for English presentation", "Practice English presentation"], "\(r.lines)")
+    }
+
     func testTasksThatShareOneWordAreNotTwins() {
         let icey = WorkItem(title: "Film Icey reel", kind: .project, due: Fx.mon(23, 59), estimateMinutes: 90)
         var s = BoxState(items: [icey])

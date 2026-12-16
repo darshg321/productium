@@ -62,6 +62,7 @@ struct SettingsView: View {
     private var claudeStatus: String {
         guard ClaudeClient.shared.isConfigured else { return "Not connected" }
         if model.aiProvider == .hackClub { return model.serverOnline == false ? "Offline. Check the internet connection." : "Hack Club AI" }
+        if model.aiProvider == .deepseek, model.serverOnline == true { return "\(DeepSeekAI.title) · \(ClaudeClient.shared.baseURL?.host ?? "")" }
         switch model.serverOnline {
         case true?: return "Connected · \(ClaudeClient.shared.baseURL?.host ?? "")"
         case false?: return "Offline. Check the internet connection."

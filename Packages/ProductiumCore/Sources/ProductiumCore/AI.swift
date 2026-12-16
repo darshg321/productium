@@ -171,10 +171,12 @@ public struct AIRequest: Encodable, Sendable {
     public var tool_choice: ToolChoice?
     /// v2.0: ask for the reply as an event stream (`MessageStream` puts it back together).
     public var stream: Bool?
+    /// Set for DeepSeek only (`DeepSeekAI.request`); claude-server decides thinking for Claude.
+    public var thinking: JSONValue?
     // Sent as the x-cache-ttl header, not in the body.
     public var cacheTTL: Int?
 
-    enum CodingKeys: String, CodingKey { case model, max_tokens, system, messages, output_config, tools, tool_choice, stream }
+    enum CodingKeys: String, CodingKey { case model, max_tokens, system, messages, output_config, tools, tool_choice, stream, thinking }
 
     public init(model: String = AIModel.sonnet, system: String, messages: [AIMessage], schema: JSONValue? = nil,
                 maxTokens: Int = 600, cacheTTL: Int? = nil, effort: String? = nil) {

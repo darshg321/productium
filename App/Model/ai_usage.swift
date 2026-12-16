@@ -45,17 +45,21 @@ extension AppModel {
 
     func aiAllowed(_ feature: AIFeature) -> Bool {
         guard ClaudeClient.shared.isConfigured, activeServerReset == nil else { return false }
-        if paysInDollars { return dollarsToday < HackClubAI.dailyDollars }
+        // Past DeepSeek's daily dollars, calls go to Claude, which keeps its token budget.
+        if aiProvider == .deepseek { return !overDollarLimit || state.usage.allows(feature, now: Date(), calendar: cal) }
+        if paysInDollars { return !overDollarLimit }
         return state.usage.allows(feature, now: Date(), calendar: cal)
     }
 
     /// v1.7.4: on Hack Club AI the budget is $1 a day of what the calls cost, not tokens.
-    var paysInDollars: Bool { aiProvider == .hackClub }
+    var paysInDollars: Bool { aiProvider != .server }
     var dollarsToday: Double { state.usage.dollars(on: Date(), calendar: cal) }
+    var dailyDollarLimit: Double { aiProvider == .deepseek ? DeepSeekAI.dailyDollars : HackClubAI.dailyDollars }
+    var overDollarLimit: Bool { dollarsToday >= dailyDollarLimit }
 
     var tokensToday: Int { state.usage.total(on: Date(), calendar: cal).counted }
     var usageFraction: Double {
-        paysInDollars ? dollarsToday / HackClubAI.dailyDollars : state.usage.fractionUsed(now: Date(), calendar: cal)
+        paysInDollars ? dollarsToday / dailyDollarLimit : state.usage.fractionUsed(now: Date(), calendar: cal)
     }
     /// Today's use, as the meter shows it: dollars on Hack Club AI, output tokens on the server.
     var usageLabel: String { paysInDollars ? dollarsLabel(dollarsToday) : tokensLabel(tokensToday) }

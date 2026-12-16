@@ -84,11 +84,12 @@ public enum TaskMatch {
     }
 
     /// v1.6 B2: an open task that a new one repeats: due the same day, and half its words (or its subject) match.
-    public static func twin(of new: WorkItem, in items: [WorkItem], calendar cal: Calendar) -> Int? {
+    /// `skipping`: tasks added in the same turn, which are its sibling steps, never repeats.
+    public static func twin(of new: WorkItem, in items: [WorkItem], calendar cal: Calendar, skipping: Set<UUID> = []) -> Int? {
         let w = words(new.title).filter { $0.count >= 4 && !["study", "studying", "prepare", "review", "practice"].contains($0) }
         let hits = items.indices.filter { i in
             let t = items[i]
-            guard t.isOpen, t.id != new.id, cal.isDate(t.due, inSameDayAs: new.due) else { return false }
+            guard t.isOpen, t.id != new.id, !skipping.contains(t.id), cal.isDate(t.due, inSameDayAs: new.due) else { return false }
             let theirs = words(t.title)
             let shared = w.filter { a in theirs.contains { same(a, $0) } }.count
             // "ASIC reel" and "Film Icey reel" share a word but each names something the other doesn't.
