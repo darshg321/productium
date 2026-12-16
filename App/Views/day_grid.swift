@@ -53,13 +53,6 @@ struct DayGrid<Blocks: View>: View {
                 let layout = DayGridLayout(span: span, hourHeight: hourHeight, gutter: gutter,
                                            width: max(0, (geo.size.width - gutter) / 2))
                 ZStack(alignment: .topLeading) {
-                    // Scroll targets, one per hour at its place on the grid.
-                    VStack(spacing: 0) {
-                        ForEach(0...Int(span.duration / 3600), id: \.self) { hour in
-                            Color.clear.frame(height: hourHeight).id(hour)
-                        }
-                    }
-                    .accessibilityHidden(true)
                     ForEach(0...Int(span.duration / 3600), id: \.self) { hour in
                         let date = span.start.addingTimeInterval(Double(hour) * 3600)
                         HStack(spacing: 6) {
@@ -84,6 +77,16 @@ struct DayGrid<Blocks: View>: View {
                 }
             }
             .frame(height: CGFloat(span.duration / 3600) * hourHeight)
+            // Scroll targets, one per hour at its place on the grid. Outside the GeometryReader: inside it every id
+            // resolved to the grid's top, so Schedule always opened at midnight.
+            .background(alignment: .top) {
+                VStack(spacing: 0) {
+                    ForEach(0..<max(1, Int(span.duration / 3600)), id: \.self) { hour in
+                        Color.clear.frame(height: hourHeight).id(hour)
+                    }
+                }
+                .accessibilityHidden(true)
+            }
         }
     }
 }

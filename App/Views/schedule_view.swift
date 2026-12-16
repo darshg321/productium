@@ -214,9 +214,6 @@ struct DayEntryList: View {
                             .padding(.trailing, 12).padding(.top, 12).padding(.bottom, 24)
                     }
                 }
-                // Opens near the current hour (or the day's first entry): set as the scroll view's starting point, since
-                // scrollTo from a page of the paging row never moved it on CI.
-                .defaultScrollAnchor(UnitPoint(x: 0.5, y: Double(startHour(rows: rows, span: span, now: now)) / 24))
                 .simultaneousGesture(MagnifyGesture()
                     .onChanged { pinch = $0.magnification }
                     .onEnded { v in
