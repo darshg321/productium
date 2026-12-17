@@ -229,10 +229,18 @@ struct TaskRow: View {
         }
     }
 
+    /// "Due tomorrow", "Due Fri Dec 18, 8:30 AM": the time only when it isn't the end of the day, the date only past tomorrow.
+    private var dueLabel: String {
+        let cal = Calendar.current
+        let endOfDay = cal.component(.hour, from: item.due) == 23 && cal.component(.minute, from: item.due) == 59
+        let day = Theme.nearDay(item.due, calendar: cal)?.lowercased() ?? item.due.dayAndDate
+        return endOfDay ? "Due \(day)" : "Due \(day), \(item.due.hm)"
+    }
+
     private func subtitle(steps: [WorkItem]) -> String {
         var parts: [String] = []
         if item.isDone, let d = item.doneAt { parts.append("Done \(d.relativeDay)") }
-        else { parts.append("Due \(item.due.dayAndDate), \(item.due.hm)") }
+        else { parts.append(dueLabel) }
         if let s = item.subject, !s.isEmpty { parts.append(s.capitalized) }
         if !steps.isEmpty { parts.append("\(steps.filter(\.isDone).count)/\(steps.count) steps") }
         if item.isOpen, let p = item.putOffLabel { parts.append(p) }

@@ -381,26 +381,27 @@ struct KeepInstalledCard: View {
 
     var body: some View {
         if !seen, let expiry = model.signatureExpiry {
+            // One row, not four steps on Today: the guide is in Settings → Keeping It Installed.
             Card(padding: 14) {
-                CardHeader(title: "Keep It Installed", symbol: "arrow.clockwise", color: .indigo,
-                           detail: "works until \(expiry.formatted(.dateTime.month().day()))")
-                Text("A free Apple account signs apps for 7 days. SideStore re-signs them over Wi-Fi, so you never need a cable again.")
-                    .font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                VStack(alignment: .leading, spacing: 6) {
-                    line(1, "On your computer, install SideStore with iloader (it also sets up the pairing file).")
-                    line(2, "Install LocalDevVPN from the App Store.")
-                    line(3, "Download Productium-free.ipa on this phone, open SideStore, tap +, and choose it.")
-                    line(4, "In Shortcuts, add a daily automation (e.g. 3 am) that runs SideStore's “Refresh All Apps”, set to Run Immediately.")
+                HStack(spacing: 12) {
+                    NavigationLink { InstallSettings() } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "arrow.clockwise").foregroundStyle(.indigo)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Keep It Installed").font(.subheadline.weight(.semibold))
+                                Text("Works until \(expiry.formatted(.dateTime.month().day()))").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Button { withAnimation { seen = true } } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless).foregroundStyle(.secondary)
+                        .accessibilityLabel("Hide")
                 }
-                Button("Got It") { withAnimation { seen = true } }.buttonStyle(.bordered)
             }
-        }
-    }
-
-    private func line(_ n: Int, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("\(n)").font(.footnote.weight(.bold).monospacedDigit()).foregroundStyle(Color.accentColor)
-            Text(text).font(.footnote).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

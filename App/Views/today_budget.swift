@@ -2,7 +2,7 @@ import SwiftUI
 import ProductiumCore
 
 // v2.0 §5.11: Today's middle. One ring (today's budget) with the queue under it: the top item large with Start, the
-// rest in order, then "When you're ahead". No clock times for work; the forecast is labelled as one.
+// rest in order, then "When you're ahead". No clock times for work.
 
 struct BudgetCard: View {
     @Environment(AppModel.self) private var model
@@ -18,30 +18,20 @@ struct BudgetCard: View {
             SectionHeader("Queue")
             Card {
                 AdaptiveStack(spacing: 16) {
-                    ZStack {
-                        RingArc(progress: standing.share == 0 ? 0 : min(1, Double(standing.done) / Double(standing.share)),
-                                color: RingStyle.work, lineWidth: 12)
-                        VStack(spacing: 0) {
-                            Text(minutesLabel(standing.left)).font(.headline.monospacedDigit())
-                            Text("left").font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(width: 84, height: 84)
-                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Queue: \(minutesLabel(standing.done)) of \(minutesLabel(standing.share)) done")
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(standing.share == 0 ? "Nothing required today" : "\(minutesLabel(standing.done)) of \(minutesLabel(standing.share))")
-                            .font(.subheadline.weight(.semibold))
+                    // Less is more: a plain ring like Activity's, what's left, and whether that's on pace. The done/total,
+                    // the "done by" guess and the bonus line (Quests shows it) were four more lines saying the same.
+                    RingArc(progress: standing.share == 0 ? 0 : min(1, Double(standing.done) / Double(standing.share)),
+                            color: RingStyle.work, lineWidth: 8)
+                        .frame(width: 44, height: 44)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(standing.share == 0 ? "Nothing required today" : "\(minutesLabel(standing.left)) left")
+                            .font(.headline)
                         Text(standing.line).font(.subheadline).foregroundStyle(standing.onPace ? Color.secondary : Color.orange)
                             .fixedSize(horizontal: false, vertical: true)
-                        if let forecast = standing.forecast(model.cal) {
-                            Text(forecast).font(.caption).foregroundStyle(.secondary)
-                        }
-                        ForEach(model.todaysBonuses(now: now), id: \.kind) { b in
-                            Text(b.line).font(.caption.weight(.medium)).foregroundStyle(Theme.focus)
-                        }
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue("\(minutesLabel(standing.done)) of \(minutesLabel(standing.share)) done")
                     Spacer(minLength: 0)
                 }
                 if let waiting = standing.waiting {
@@ -107,10 +97,6 @@ struct BudgetCard: View {
                     Text(q.title).font(primary ? .headline : .body).lineLimit(2)
                     Text(minutesLabel(q.minutes) + (q.isReview ? " · review" : "") + (picked ? " · a group pick" : ""))
                         .font(.subheadline).foregroundStyle(.secondary)
-                    if primary, let item, let how = NextActions.how(item, hint: q.hint, items: model.state.items) {
-                        Text(how).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true).padding(.top, 2)
-                    }
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { showing = item }

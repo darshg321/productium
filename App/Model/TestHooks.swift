@@ -42,7 +42,9 @@ final class TestHooks {
 
     private func runInbox(_ model: AppModel) async {
         running = true
-        defer { running = false }
+        // A run takes minutes: keep the screen on so Auto-Lock doesn't suspend the app halfway through.
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { running = false; UIApplication.shared.isIdleTimerDisabled = false }
         guard let text = try? String(contentsOf: inbox, encoding: .utf8) else { return }
         try? FileManager.default.removeItem(at: inbox)
         var out: [String] = []

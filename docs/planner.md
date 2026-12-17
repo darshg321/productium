@@ -21,7 +21,7 @@ at their times; work blocks are the queue poured into free time as a forecast (`
 - Balance: the queue takes goals in turn by their weekly targets (`ordered`, `goalKey`); what's due by tomorrow leads;
   a group member's pick for today leads everything (`PlannerInput.first`).
 - `day_standing.swift` (`DayStandings.make`): Today's one line ("Still on pace", or exactly what slipped), the forecast
-  ("At this pace: done by 18:10"), what is waiting when open work is started early, and the one offer once the budget
+  ("At this pace: done by 18:10"; Today stopped showing it in v2.1, less is more), what is waiting when open work is started early, and the one offer once the budget
   is met (`AheadOffer`: "Get ahead: … (35 min)" with what it buys, or the top open item).
 - Judged by minutes: `AdherenceLearner.judge` compares what a day asked of each task with what was put into it, at any
   hour and in any order; `Accountability.asked` reads `DayBudget.asks`; `Sessions.pending` is only sessions you pinned;

@@ -306,7 +306,6 @@ struct MoodButtons: View {
                     GridRow { cell(.stressed); cell(.excited) }
                     GridRow { cell(.drained); cell(.calm) }
                 }
-                Text("Up: more energy · right: more pleasant").font(.caption2).foregroundStyle(.secondary)
             }
         }
     }
