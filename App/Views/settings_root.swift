@@ -15,9 +15,13 @@ struct SettingsView: View {
                         IconTile(symbol: "bubble.left.and.bubble.right.fill", color: .teal, size: 56)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Claude").font(.title3.weight(.semibold))
-                            // One line: at the largest sizes the host name broke into hyphenated pieces.
-                            Text(claudeStatus).font(.subheadline).foregroundStyle(.secondary)
-                                .lineLimit(1).truncationMode(.middle)
+                            // The whole line if it fits on one, else just the state before " · " ("Connected"): the
+                            // host name broke into hyphenated pieces at the largest sizes, and cutting it read as "pro…ctium".
+                            ViewThatFits(in: .horizontal) {
+                                Text(claudeStatus).lineLimit(1)
+                                Text(claudeStatus.components(separatedBy: " · ")[0]).fixedSize(horizontal: false, vertical: true)
+                            }
+                            .font(.subheadline).foregroundStyle(.secondary)
                             Text("\(model.usageLabel)\(model.paysInDollars ? "" : " tokens") used today")
                                 .font(.subheadline).foregroundStyle(Theme.meter(model.usageFraction))
                         }
