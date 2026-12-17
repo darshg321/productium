@@ -406,6 +406,19 @@ struct RoundControl: View {
     }
 }
 
+/// A sheet's close button: the system's round ✕ on iOS 26 (a long text button pushed the title off centre), "Close" before.
+struct CloseButton: View {
+    let action: () -> Void
+    init(action: @escaping () -> Void) { self.action = action }
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            Button(role: .close, action: action) { Label("Close", systemImage: "xmark") }
+        } else {
+            Button("Close", action: action)
+        }
+    }
+}
+
 struct Notice: View {
     let text: String
     var undo: (() -> Void)?
@@ -501,39 +514,3 @@ extension Date {
     }
 }
 
-struct UsageToolbar: ViewModifier {
-    @Environment(AppModel.self) private var model
-    @State private var showUsage = false
-
-    func body(content: Content) -> some View {
-        content
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showUsage = true } label: { TokenMeter() }
-                        .accessibilityLabel("AI usage today: \(model.usageLabel)\(model.paysInDollars ? "" : " output tokens")")
-                }
-            }
-            .sheet(isPresented: $showUsage) { UsageView() }
-    }
-}
-
-extension View {
-    func usageMeter() -> some View { modifier(UsageToolbar()) }
-}
-
-struct TokenMeter: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let f = model.usageFraction
-        HStack(spacing: 5) {
-            ProgressRing(fraction: f, color: Theme.meter(f), lineWidth: 3)
-                .frame(width: 16, height: 16)
-            Text(model.usageLabel)
-                .font(.footnote.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.primary)
-        }
-        .padding(.horizontal, 2)
-        .animation(.easeOut(duration: 0.3), value: f)
-    }
-}

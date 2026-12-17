@@ -27,20 +27,20 @@ struct WhiteboardView: View {
                             .id("\(session.id)-\(restarts)")
                     } else if let error {
                         ContentUnavailableView {
-                            Label("Whiteboard Unavailable", systemImage: "rectangle.dashed")
+                            Label("Board Unavailable", systemImage: "rectangle.dashed")
                         } description: {
                             Text(error)
                         } actions: {
                             Button("Reconnect") { Task { await connect(reset: true) } }
                         }
                     } else {
-                        ProgressView("Opening Whiteboard…")
+                        ProgressView("Opening Board…")
                     }
                 } else {
                     ContentUnavailableView {
                         Label("Connect to Productium", systemImage: "rectangle.dashed")
                     } description: {
-                        Text("Add your Productium server key to sync your Whiteboard.")
+                        Text("Add your Productium server key to sync your Board.")
                     } actions: {
                         NavigationLink("Add Key") { ClaudeSettings() }.buttonStyle(.borderedProminent)
                     }
@@ -49,7 +49,7 @@ struct WhiteboardView: View {
             .navigationTitle("Board")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !inTab { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+                if !inTab { ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } } }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if WhiteboardClient() != nil {
                         Button("Review selections", systemImage: "list.bullet.rectangle") { showRequests = true }
@@ -77,7 +77,7 @@ struct WhiteboardView: View {
             else { renewed = true; Task { await connect(reset: true) } }
         case "failed":
             self.session = nil
-            fail("The Whiteboard page couldn't load.")
+            fail("The Board page couldn't load.")
         case "ended":
             // The page's web process was killed (out of memory) or crashed: a dead web view stays blank and ignores
             // touches, so build a new one once, then say so.
@@ -213,15 +213,15 @@ struct WhiteboardRequests: View {
                     }
                 }
                 if model.whiteboardSyncing { ProgressView() }
-                else if model.whiteboardError { Text("Couldn't sync with Whiteboard. Pull down to retry.").foregroundStyle(.secondary) }
+                else if model.whiteboardError { Text("Couldn't sync with the Board. Pull down to retry.").foregroundStyle(.secondary) }
                 else if model.whiteboardPending.isEmpty { Text("No selections to review.").foregroundStyle(.secondary) }
                 if let error { Text(error).foregroundStyle(Theme.alert) }
             }
             .refreshable { await model.refreshWhiteboard() }
             .task { await model.refreshWhiteboard() }
-            .navigationTitle("Whiteboard Requests")
+            .navigationTitle("Board Requests")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } } }
             .sheet(item: $selection) { request in
                 if let board = model.whiteboardBoard, board == WhiteboardClient()?.board {
                     WhiteboardReview(request: request, board: board)
@@ -262,7 +262,7 @@ private struct WhiteboardReview: View {
                 Button("Review") { showEditor = true }
                     .disabled(request.kind == .attach && target == nil)
             }
-            .navigationTitle("Whiteboard Selection")
+            .navigationTitle("Board Selection")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .onAppear {
@@ -314,7 +314,7 @@ private struct WhiteboardDevices: View {
             }
             .navigationTitle("Use on Another Device")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } } }
             .task { await refresh() }
             .refreshable { await refresh() }
         }

@@ -63,6 +63,12 @@ struct CloseDaySheet: View {
     @State private var other = ""
     @State private var note = ""
     @State private var skipped: Set<String> = []
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// The answer buttons go one per line at accessibility sizes (side by side they broke a letter per line).
+    private var buttonRow: AnyLayout {
+        typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+    }
 
     var body: some View {
         let cards = model.deckCards().filter { !skipped.contains($0.id) }
@@ -88,7 +94,7 @@ struct CloseDaySheet: View {
             .background(Theme.background)
             .navigationTitle(model.canCloseDay(now: Date()) ? "Confirm Today" : "Today's Drafts")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Not Now") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } } }
             .sheet(item: $fixing) { card in fix(card) }
         }
     }
@@ -97,7 +103,8 @@ struct CloseDaySheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("\(TimeText.clock(card.start, model.cal))–\(TimeText.clock(card.end, model.cal)) · \(minutesLabel(card.minutes))")
                 .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            Text(card.question ?? card.title ?? "Something").font(.title3.weight(.semibold))
+            // Nothing seen: ask, rather than a card called "Something" whose Correct button can't be used.
+            Text(card.question ?? card.title ?? "What were you doing?").font(.title3.weight(.semibold))
             if card.question == nil, let c = card.category {
                 Text(model.state.categories.pathText(c)).font(.subheadline).foregroundStyle(.secondary)
             }
@@ -108,18 +115,19 @@ struct CloseDaySheet: View {
 
     @ViewBuilder private func controls(_ card: DeckCard) -> some View {
         if case .inference(let id) = card.kind, let q = model.state.inference.pending.first(where: { $0.id == id }) {
-            HStack(spacing: 8) {
+            buttonRow {
                 ForEach(q.answers.filter { $0.plainKey != "somethingelse" }, id: \.self) { a in
                     Button(a) { withAnimation { model.answer(card, .reply(a)) } }.buttonStyle(.bordered)
                 }
                 Button("Not Sure") { withAnimation { model.answer(card, .notSure) } }.buttonStyle(.bordered).tint(.secondary)
             }
         } else {
-            HStack(spacing: 10) {
+            // The arrows are the swipe directions: left fixes it, up leaves it unlabelled, right confirms it.
+            buttonRow {
                 Button { fixing = card } label: { Label("Fix", systemImage: "arrow.left") }.buttonStyle(.bordered)
                 Button { withAnimation { model.answer(card, .notSure) } } label: { Label("Not Sure", systemImage: "arrow.up") }
                     .buttonStyle(.bordered).tint(.secondary)
-                Button { withAnimation { model.answer(card, .right) } } label: { Label("Right", systemImage: "arrow.right") }
+                Button { withAnimation { model.answer(card, .right) } } label: { Label("Correct", systemImage: "arrow.right") }
                     .buttonStyle(.borderedProminent).disabled(card.title == nil)
             }
             .frame(maxWidth: .infinity)

@@ -27,7 +27,7 @@ struct ClaudeSettings: View {
             }
 
             Section {
-                LabeledContent("Inbox and Whiteboard", value: model.aiProvider == .deepseek ? DeepSeekAI.title : AIFeature.box.route.title)
+                LabeledContent("Inbox and Board", value: model.aiProvider == .deepseek ? DeepSeekAI.title : AIFeature.box.route.title)
                 LabeledContent("In the background", value: model.aiProvider == .deepseek ? DeepSeekAI.title
                                : AIFeature.refine.route(hackClub: model.aiProvider == .hackClub).title)
             } header: { Text("Model") } footer: {
@@ -40,23 +40,6 @@ struct ClaudeSettings: View {
         .navigationTitle("Claude")
         .navigationBarTitleDisplayMode(.inline)
         .usageRefresh()
-    }
-}
-
-struct UsageView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List { UsageSections() }
-                .listStyle(.insetGrouped)
-                .navigationTitle("AI Usage")
-                .navigationBarTitleDisplayMode(.inline)
-                .usageRefresh()
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-        .presentationDetents([.medium, .large])
     }
 }
 

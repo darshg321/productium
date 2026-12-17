@@ -115,8 +115,8 @@ public enum Recovery {
         switch status(serverConnected: serverConnected, serverAt: serverAt, now: now) {
         case .current: return nil
         case .notConnected: return "Add your Productium API key so a sealed copy is kept on the server."
-        case .never: return "No copy has reached the Productium server yet. Try Back Up Now."
-        case .stale: return "The last server copy is more than 3 days old. Try Back Up Now."
+        case .never: return "No copy has reached the Productium server yet. Open Backup and tap Back Up Now."
+        case .stale: return "The last server copy is more than 3 days old. Open Backup and tap Back Up Now."
         }
     }
 }

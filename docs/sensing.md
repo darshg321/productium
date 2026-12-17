@@ -11,7 +11,7 @@ What the phone notices.
   notification or on Today.
 - The evening deck (`EveningDeck.cards`, App `deck_actions.swift`, `CloseDaySheet` in `evening_deck.swift`): weak
   sensed time, waiting inferences and gaps (with `GapPieces.candidates`: usual here, usual at this hour, often), oldest
-  first. Right confirms (and learns the title's category), Fix relabels (a rule when only the category changed), Not
+  first. Correct (swipe right) confirms (and learns the title's category), Fix relabels (a rule when only the category changed), Not
   Sure leaves it unlabelled. Gaps under `Autopilot.betweenMinutes` between two things aren't cards. Confirm Today
   turns what's left into guesses and closes the day; after midnight yesterday's are guessed too (`guessGaps`,
   sensor entries noted "guessed").

@@ -14,6 +14,13 @@ struct RootView: View {
         if Persistence.newerSchema != nil { NewerSaveView() } else { planner }
     }
 
+    /// How far banners sit from the bottom: above the tab bar, and on iOS 26 above its accessory too.
+    private var bannerInset: CGFloat {
+        guard model.state.onboarded && !model.needsSetup else { return 16 }
+        if #available(iOS 26.0, *) { return 120 }
+        return 64
+    }
+
     private var planner: some View {
         Group {
             if model.state.onboarded && !model.needsSetup {
@@ -37,30 +44,31 @@ struct RootView: View {
                     .modifier(TestTextSize(size: model.testTextSize))
             }
         }
+        // Rewards and notices both sit above the tab bar and its accessory, stacked. A reward used to come in from the
+        // top, over the large title and the top-right buttons; a notice used to cover the accessory's Pause and Stop.
         .overlay(alignment: .bottom) {
-            if let t = model.toast {
-                Notice(text: t, undo: model.toastUndo.map { id in { model.reopen(id); model.toast = nil; model.toastUndo = nil } }
-                    ?? model.toastAction.map { action in { action(); model.toast = nil } })
-                    .padding(.bottom, 64)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .onTapGesture { model.toast = nil; model.toastUndo = nil }
-                    .task(id: t) {
-                        do { try await Task.sleep(nanoseconds: model.toastUndo == nil && model.toastAction == nil ? 4_000_000_000 : 7_000_000_000) } catch { return }
-                        withAnimation { model.toast = nil; model.toastUndo = nil }
-                    }
+            VStack(spacing: 8) {
+                if let m = model.rewardMoment {
+                    RewardBanner(moment: m)
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                        .onTapGesture { model.rewardMoment = nil }
+                        .task(id: m.at) {
+                            do { try await Task.sleep(nanoseconds: 4_000_000_000) } catch { return }
+                            withAnimation { model.rewardMoment = nil }
+                        }
+                }
+                if let t = model.toast {
+                    Notice(text: t, undo: model.toastUndo.map { id in { model.reopen(id); model.toast = nil; model.toastUndo = nil } }
+                        ?? model.toastAction.map { action in { action(); model.toast = nil } })
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .onTapGesture { model.toast = nil; model.toastUndo = nil }
+                        .task(id: t) {
+                            do { try await Task.sleep(nanoseconds: model.toastUndo == nil && model.toastAction == nil ? 4_000_000_000 : 7_000_000_000) } catch { return }
+                            withAnimation { model.toast = nil; model.toastUndo = nil }
+                        }
+                }
             }
-        }
-        .overlay(alignment: .top) {
-            if let m = model.rewardMoment {
-                RewardBanner(moment: m)
-                    .padding(.top, 8)
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-                    .onTapGesture { model.rewardMoment = nil }
-                    .task(id: m.at) {
-                        do { try await Task.sleep(nanoseconds: 4_000_000_000) } catch { return }
-                        withAnimation { model.rewardMoment = nil }
-                    }
-            }
+            .padding(.bottom, bannerInset)
         }
         .sensoryFeedback(.success, trigger: model.rewardMoment) { _, new in new != nil }
         .animation(.spring(duration: 0.35), value: model.toast)
@@ -149,7 +157,7 @@ struct PauseSheet: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Paused")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { Friction.ended(by: .productium); dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { Friction.ended(by: .productium); dismiss() } } }
         }
         .presentationDetents([.medium])
     }
@@ -202,9 +210,30 @@ private struct RunningAccessory: View {
                     .accessibilityLabel("Pause")
                 Button { model.stopRunning(source: "accessory") } label: { Image(systemName: "stop.fill") }
                     .accessibilityLabel("Stop")
+            } else if let p = model.state.paused {
+                // Paused from here: Resume takes Pause's place instead of the bar turning into Start Next.
+                Button { showRunning = true } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "pause.circle.fill").foregroundStyle(.orange)
+                        Text(p.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text("Paused").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows Resume and Stop")
+                Button { model.resumePaused(source: "accessory") } label: { Image(systemName: "play.fill") }
+                    .accessibilityLabel("Resume")
+                Button { model.clearPause() } label: { Image(systemName: "stop.fill") }
+                    .accessibilityLabel("Stop")
             } else {
                 Image(systemName: "flame.fill").foregroundStyle(model.litToday ? .orange : .secondary)
-                Text("\(model.streak) · \(model.xpToday)/\(model.goalToday) XP").font(.subheadline).monospacedDigit()
+                    .accessibilityHidden(true)
+                // A bare streak number didn't say what it counted.
+                Text("\(model.streak) \(model.streak == 1 ? "day" : "days") · \(model.xpToday)/\(model.goalToday) XP")
+                    .font(.subheadline).monospacedDigit().lineLimit(1)
+                    .accessibilityLabel("\(model.streak) day streak, \(model.xpToday) of \(model.goalToday) XP today")
                 Spacer(minLength: 4)
                 Button("Start Next") { model.startNowOrNext() }.font(.subheadline.weight(.semibold))
             }
@@ -222,13 +251,17 @@ private struct RunningSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                if let r = model.running { RunningCard(entry: r).padding(16) }
+                if let r = model.running {
+                    RunningCard(entry: r).padding(16)
+                } else if let p = model.state.paused {
+                    PausedCard(paused: p, now: Date()).padding(16)
+                }
             }
             .background(Theme.background)
-            .navigationTitle("Running")
+            .navigationTitle(model.running == nil && model.state.paused != nil ? "Paused" : "Running")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
-            .onChange(of: model.running == nil) { _, gone in if gone { dismiss() } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } } }
+            .onChange(of: model.running == nil && model.state.paused == nil) { _, gone in if gone { dismiss() } }
         }
         .presentationDetents([.medium])
     }

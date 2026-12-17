@@ -15,7 +15,9 @@ struct SettingsView: View {
                         IconTile(symbol: "bubble.left.and.bubble.right.fill", color: .teal, size: 56)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Claude").font(.title3.weight(.semibold))
+                            // One line: at the largest sizes the host name broke into hyphenated pieces.
                             Text(claudeStatus).font(.subheadline).foregroundStyle(.secondary)
+                                .lineLimit(1).truncationMode(.middle)
                             Text("\(model.usageLabel)\(model.paysInDollars ? "" : " tokens") used today")
                                 .font(.subheadline).foregroundStyle(Theme.meter(model.usageFraction))
                         }
@@ -56,7 +58,7 @@ struct SettingsView: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Settings")
-        .usageMeter()
+        // No usage ring in the toolbar: an unlabelled "0" beside the Claude row that already says "0 tokens used today".
     }
 
     private var claudeStatus: String {
