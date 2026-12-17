@@ -83,7 +83,8 @@ as `/etc/caddy/<site>.caddy`, imported from `/etc/caddy/Caddyfile`:
 - anything else → the install page (`/var/www/productium`, re-signed by `/opt/productium-ota`) on production, a 404
   on preview.
 - preview: `preview.productium.darsh.app` → its own copy on `defaults.PORT` + 1 (`install.sh preview`), deployed from
-  `dev`.
+  `dev`. Productium Dev talks to it (`ProductiumServer.server(forBundle:)`), so a dev build and its server come from
+  the same branch; its groups and backups stay on preview, and the keys are the same claude-server ones.
 
 Every route reads its body through one `read_body(request, limit)` (413 past the limit, checked while it streams;
 `Refused` errors become JSON) and authenticates through one dependency per kind of caller: `member_key` (a group

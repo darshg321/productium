@@ -144,7 +144,7 @@ struct PauseSheet: View {
                     } footer: { Text("Planned \(b.start.relativeDay) at \(b.start.hm).") }
                 }
                 Section {
-                    Button("Go Back to the App Anyway") {
+                    Button("Keep Scrolling Anyway") {
                         Friction.grant(minutes: 10)
                         dismiss()
                     }
@@ -156,7 +156,8 @@ struct PauseSheet: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("Paused")
+            // Not "Paused": that's what a paused session says, and "the App" didn't say which one.
+            .navigationTitle("Before You Scroll")
             .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { Friction.ended(by: .productium); dismiss() } } }
         }
         .presentationDetents([.medium])

@@ -69,13 +69,26 @@ struct OnboardingView: View {
                     Button("Back") { move(-1) }.buttonStyle(.bordered).controlSize(.large)
                 }
                 Spacer()
-                Button { advance() } label: {
-                    Text(page == pages.last ? (updating ? "Back to Productium" : "Get Started") : page == .group && model.state.leaderboard.groups.isEmpty ? "Skip" : "Continue")
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .frame(minWidth: 120)
+                if asksAutopilot {
+                    // The last screen's one main action sits here (it was half under this bar in the scroll view,
+                    // beside a second blue button); Skip finishes without it.
+                    Button("Skip") { advance() }.buttonStyle(.bordered).controlSize(.large)
+                    Button { Task { await askAll() } } label: {
+                        Text(workingPermissions ? "Asking…" : "Turn On Autopilot")
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(workingPermissions)
+                } else {
+                    Button { advance() } label: {
+                        Text(page == pages.last ? (updating ? "Back to Productium" : "Get Started") : page == .group && model.state.leaderboard.groups.isEmpty ? "Skip" : "Continue")
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .frame(minWidth: 120)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
             }
             // The largest sizes would break "Get Started" across lines; the screen's text above still grows.
             .dynamicTypeSize(...DynamicTypeSize.accessibility2)
@@ -109,6 +122,9 @@ struct OnboardingView: View {
         guard let i = pages.firstIndex(of: page), pages.indices.contains(i + d) else { return }
         withAnimation(.easeInOut(duration: 0.2)) { page = pages[i + d] }
     }
+
+    /// The last screen before its permissions are asked: Turn On Autopilot is the main button, with Skip beside it.
+    private var asksAutopilot: Bool { page == .finish && !permissionsDone }
 
     private func advance() {
         if page == pages.last, updating {
@@ -271,13 +287,6 @@ struct OnboardingView: View {
             }
             if permissionsDone {
                 Label("Autopilot is on.", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-            } else {
-                Button { Task { await askAll() } } label: {
-                    Text(workingPermissions ? "Asking…" : "Turn On Autopilot").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(workingPermissions)
             }
 
             Text("Widgets").font(.headline).padding(.top, 8)

@@ -23,6 +23,13 @@ final class LeaderboardTests: XCTestCase {
         XCTAssertEqual(ProductiumServer.current("https://other.example"), "https://other.example")
     }
 
+    func testDevBuildsUsePreview() {
+        XCTAssertEqual(ProductiumServer.server(forBundle: "com.darshg321.productium.dev"), ProductiumServer.previewHost)
+        XCTAssertEqual(ProductiumServer.server(forBundle: "com.darshg321.productium.dev.573BBB2JRN.widgets"), ProductiumServer.previewHost)
+        XCTAssertEqual(ProductiumServer.server(forBundle: "com.darshg321.productium.573BBB2JRN"), ProductiumServer.productionHost)
+        XCTAssertEqual(ProductiumServer.server(forBundle: nil), ProductiumServer.productionHost)
+    }
+
     func testYourRowIsOnlyYourName() throws {
         let post = BoardPost(name: String(repeating: "n", count: 60))
         XCTAssertEqual(post.name.count, 40)
