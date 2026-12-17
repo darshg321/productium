@@ -24,7 +24,7 @@ struct DrillSheet: View {
                 Section("By category") {
                     ForEach(byLeaf.sorted { $0.value > $1.value }, id: \.key) { k, m in
                         LabeledContent {
-                            Text(minutesLabel(m, .long)).monospacedDigit()
+                            Text(minutesLabel(m)).monospacedDigit()
                         } label: {
                             Label(tree.pathText(k), systemImage: Theme.symbol(category: k, tree: tree))
                         }
@@ -41,7 +41,7 @@ struct DrillSheet: View {
                                     Text("\(s.start.hm)–\(s.end.hm)" + (s.assumed ? " · assumed" : "")).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Text(minutesLabel(s.minutes, .long)).font(.caption.monospacedDigit())
+                                Text(minutesLabel(s.minutes)).font(.caption.monospacedDigit())
                             }
                         }
                         .disabled(s.entry == nil)

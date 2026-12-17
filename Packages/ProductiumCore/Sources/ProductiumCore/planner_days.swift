@@ -153,7 +153,7 @@ extension Planner.Context {
             lastNightDebt = max(0, prefs.sleepNeedMinutes - slept)
             if lastNightDebt >= 120 {
                 todayFactor *= 0.8
-                warnings.append(PlanWarning(level: .info, message: "Short night (\(slept / 60)h \(slept % 60)m). Today's plan is lighter. No late studying, and bed on time beats catching up."))
+                warnings.append(PlanWarning(level: .info, message: "Short night (\(minutesLabel(slept))). Today's plan is lighter. No late studying, and bed on time beats catching up."))
             } else if lastNightDebt >= 60 {
                 todayFactor *= 0.9
             }

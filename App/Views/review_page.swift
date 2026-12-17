@@ -21,6 +21,7 @@ struct PaceCard: View {
                         .foregroundStyle(Color.secondary.opacity(0.6)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 }
                 .frame(height: 140)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 Text("Minutes asked each day; the dashed line is what a usual day takes.").font(.caption).foregroundStyle(.secondary)
             }
             ForEach(page.runways) { r in
@@ -39,20 +40,48 @@ struct PaceCard: View {
 /// against open work, what's tracked, and the weeks since you started.
 struct TimeWentCard: View {
     let page: ReviewPage
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Wide enough for "55 hr 51 min" in caption type, growing with it.
+    @ScaledMetric(relativeTo: .caption) private var beforeWidth: CGFloat = 84
 
     var body: some View {
         TitledCard("Where Did the Time Go?", detail: "Last 7 days") {
-            ForEach(page.groups) { g in
-                HStack {
-                    Text(g.group.title)
-                    Spacer()
-                    Text(Levels.hours(g.minutes)).monospacedDigit()
-                    Text(change(g.minutes, g.previous)).font(.caption).foregroundStyle(.secondary).frame(width: 70, alignment: .trailing)
+            // One line a row under a "Week Before" header: a 70 pt column wrapped "32 hr / 30 min" onto two lines and
+            // needed a footnote to say what it was. Accessibility sizes stack each row instead.
+            if typeSize.isAccessibilitySize {
+                ForEach(page.groups) { g in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(g.group.title).font(.subheadline.weight(.semibold))
+                        Text(Levels.hours(g.minutes)).font(.subheadline).monospacedDigit()
+                        if g.previous > 0 {
+                            Text("\(Levels.hours(g.previous)) the week before").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
                 }
-                .font(.subheadline)
-                .accessibilityElement(children: .combine)
+            } else {
+                HStack {
+                    Spacer()
+                    Text("Week Before").frame(width: beforeWidth, alignment: .trailing)
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+                ForEach(page.groups) { g in
+                    HStack(spacing: 12) {
+                        Text(g.group.title).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(Levels.hours(g.minutes)).monospacedDigit().lineLimit(1).fixedSize()
+                        Text(change(g.minutes, g.previous)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .frame(width: beforeWidth, alignment: .trailing)
+                    }
+                    .font(.subheadline)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(g.previous > 0
+                        ? "\(g.group.title), \(Levels.hours(g.minutes)), \(Levels.hours(g.previous)) the week before"
+                        : "\(g.group.title), \(Levels.hours(g.minutes))")
+                }
             }
-            Text("Second column: the 7 days before.").font(.caption).foregroundStyle(.secondary)
             if !page.courses.isEmpty {
                 Divider()
                 Text("Courses").font(.subheadline.weight(.semibold))

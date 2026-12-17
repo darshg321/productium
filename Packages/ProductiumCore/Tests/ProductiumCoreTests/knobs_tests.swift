@@ -18,7 +18,7 @@ final class KnobsTests: XCTestCase {
         var s = Fx.state()
         guard case .changed(let line) = Knobs.set("sleep", "9", by: .box, in: &s, now: Fx.mon(9), calendar: Fx.cal) else { return XCTFail() }
         XCTAssertEqual(s.prefs.sleepNeedMinutes, 540)
-        XCTAssertEqual(line, "Sleep need → 9 h")
+        XCTAssertEqual(line, "Sleep need → 9 hr")
         guard case .changed = Knobs.set("sleepNeedMinutes", "8.5 h", by: .box, in: &s, now: Fx.mon(9), calendar: Fx.cal) else { return XCTFail() }
         XCTAssertEqual(s.prefs.sleepNeedMinutes, 510, "half hours aren't dropped")
         guard case .changed = Knobs.set("sleepFloorMinutes", "7", by: .box, in: &s, now: Fx.mon(9), calendar: Fx.cal) else { return XCTFail() }

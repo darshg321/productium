@@ -24,7 +24,7 @@ public enum Severity: String, Codable, CaseIterable, Comparable, Sendable {
         switch self {
         case .off: return "Nothing"
         case .quiet: return "Only in the app"
-        case .liveActivity: return "On the Lock Screen, in the Now activity"
+        case .liveActivity: return "In the Now activity when it's up, else a notification"
         case .notification: return "A normal notification"
         case .alarm: return "Full screen with sound, even on silent"
         }
@@ -40,10 +40,12 @@ public enum PromptKind: String, Codable, CaseIterable, Sendable {
     case weeklyReview
     /// v2.0 §5.9: "Close the day" at wind-down.
     case closeDay
+    /// v2.1 §11.1: the daily reality check.
+    case realityCheck
 
     /// The kinds 2.0 still sends, in the order Settings lists them: the three defaults first.
-    public static let shown: [PromptKind] = [.paceBrief, .sessionStart, .closeDay, .deadline, .wake, .bedtime, .leave, .untracked,
-                                             .assumed, .questions, .sleepCheck, .scrollCheckIns, .weeklyReview]
+    public static let shown: [PromptKind] = [.paceBrief, .sessionStart, .closeDay, .realityCheck, .deadline, .wake, .bedtime, .leave,
+                                             .untracked, .assumed, .questions, .sleepCheck, .scrollCheckIns, .weeklyReview]
 
     public var title: String {
         switch self {
@@ -67,6 +69,7 @@ public enum PromptKind: String, Codable, CaseIterable, Sendable {
         case .paceBrief: return "Morning"
         case .weeklyReview: return "Weekly Review"
         case .closeDay: return "Close the Day"
+        case .realityCheck: return "What Are You Doing?"
         }
     }
 
@@ -92,17 +95,18 @@ public enum PromptKind: String, Codable, CaseIterable, Sendable {
         case .paceBrief: return "sun.horizon"
         case .weeklyReview: return "chart.bar.doc.horizontal"
         case .closeDay: return "checkmark.circle"
+        case .realityCheck: return "camera.viewfinder"
         }
     }
 
     /// v2.0 §5.9: three notifications a day by default (Morning, Free Now, Close the Day), a deadline only when it
-    /// needs a decision, and your own alarms. The gap prompt and what's happening now are in the app and on the Live
-    /// Activity; their push is a setting.
+    /// needs a decision, and your own alarms. v2.1 §8: leaving and bedtime are on the Live Activity when it's up, else
+    /// pushed (`filter`); §2.3: untracked time, assumed time and questions are never asked about, only drafted.
     public var defaultSeverity: Severity {
         switch self {
         case .wake: return .alarm
-        case .paceBrief, .sessionStart, .closeDay, .deadline: return .notification
-        case .untracked, .assumed, .questions, .leave, .bedtime: return .liveActivity
+        case .paceBrief, .sessionStart, .closeDay, .deadline, .realityCheck: return .notification
+        case .leave, .bedtime: return .liveActivity
         default: return .quiet
         }
     }
@@ -119,6 +123,7 @@ public enum PromptKind: String, Codable, CaseIterable, Sendable {
         case .morning: self = .paceBrief
         case .weeklyReview: self = .weeklyReview
         case .closeDay: self = .closeDay
+        case .realityCheck: self = .realityCheck
         case .intention: self = .reminders
         case .daylight: self = .daylight
         case .untracked: self = .untracked
@@ -152,8 +157,7 @@ public struct PromptSettings: Codable, Hashable, Sendable {
         }
     }
 
-    /// What actually happens: an Alarm without alarms allowed is a notification. v1.8: a Live Activity prompt never
-    /// falls back to a push when the activity isn't showing; Today shows it instead.
+    /// What actually happens: an Alarm without alarms allowed is a notification.
     public func effective(_ k: PromptKind, alarmsAllowed: Bool) -> Severity {
         let s = self[k]
         if s == .alarm && !alarmsAllowed { return .notification }
@@ -176,12 +180,12 @@ public struct PromptSettings: Codable, Hashable, Sendable {
         }
     }
 
-    /// Keeps the notifications whose kind is set to notify, and the Live Activity's ones that fall after iOS has
-    /// ended it (`liveUntil`): a push is the fallback until the app is opened again.
+    /// Keeps the notifications whose kind is set to notify, and the Live Activity's ones when no activity is up or
+    /// after iOS has ended it (`liveUntil`). v2.1 §8: there is usually none, so a push is the way they arrive.
     public func filter(_ xs: [PlannedNudge], liveUntil: Date? = nil) -> [PlannedNudge] {
         xs.filter { n in
             guard let k = PromptKind(n.kind) else { return true }
-            return notifies(k) || (self[k] == .liveActivity && (liveUntil.map { n.at >= $0 } ?? false))
+            return notifies(k) || (self[k] == .liveActivity && (liveUntil.map { n.at >= $0 } ?? true))
         }
     }
 }

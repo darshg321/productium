@@ -406,7 +406,7 @@ final class LevelingTests: XCTestCase {
         let comfortable = DayStandings.make(plan: Planner.plan(easy), input: easy)
         XCTAssertEqual(comfortable.offer?.kind, .openWork)
         XCTAssertEqual(comfortable.offer?.line, "asic?")
-        XCTAssertEqual(comfortable.line, "Today's budget is met")
+        XCTAssertEqual(comfortable.line, "Today's queue is done")
     }
 
     func testWhatSlippedIsNamedExactly() {
@@ -443,6 +443,23 @@ final class LevelingTests: XCTestCase {
         let demands = all.buildDemands()
         let order = all.ordered(demands.map { ($0, $0.minutes) }, on: 0).map(\.demand.title)
         XCTAssertEqual(order, ["Due today", "Math 1", "Bio 1", "Math 2", "Bio 2"])
+    }
+
+    func testFreeTimeTheDayTookMovesWorkOnButTimeYouChoseDoesNot() {
+        let essay = WorkItem(title: "Essay", kind: .essay, due: Fx.mon(23, plusDays: 3), estimateMinutes: 600)
+        let share = day(Planner.plan(Fx.input(now: Fx.mon(20), items: [essay]))).share
+        func at8pm(_ category: CategoryID) -> PlannerInput {
+            var input = Fx.input(now: Fx.mon(20), items: [essay])
+            input.entries.append(Fx.told("Out", Fx.mon(15, 30), Fx.mon(20), category))
+            return input
+        }
+        let scrolled = day(Planner.plan(at8pm(CategoryTree.scrolling)))
+        XCTAssertEqual(scrolled.share, share, "an evening of scrolling doesn't shrink what today asks")
+        XCTAssertEqual(scrolled.moved, 0)
+        let input = at8pm(CategoryTree.travel), plan = Planner.plan(input)
+        XCTAssertLessThan(day(plan).share, share, "an unplanned trip took the evening")
+        XCTAssertEqual(day(plan).moved, share - day(plan).share)
+        XCTAssertTrue(DayStandings.make(plan: plan, input: input).line.hasPrefix("Less free time today than planned"))
     }
 }
 

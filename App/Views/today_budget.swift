@@ -2,7 +2,7 @@ import SwiftUI
 import ProductiumCore
 
 // v2.0 §5.11: Today's middle. One ring (today's budget) with the queue under it: the top item large with Start, the
-// rest in order, then "When you're ahead". No clock times for work; the forecast is labelled as one.
+// rest in order, then "When you're ahead". No clock times for work.
 
 struct BudgetCard: View {
     @Environment(AppModel.self) private var model
@@ -15,32 +15,23 @@ struct BudgetCard: View {
         let queue = model.todayBudget(now: now)?.queue ?? []
         let picks = Set(model.openPicks(now: now).map(\.taskId))
         VStack(alignment: .leading, spacing: 8) {
-            SectionHeader("Today")
+            SectionHeader("Queue")
             Card {
-                HStack(alignment: .center, spacing: 16) {
-                    ZStack {
-                        RingArc(progress: standing.share == 0 ? 0 : min(1, Double(standing.done) / Double(standing.share)),
-                                color: RingStyle.work, lineWidth: 12)
-                        VStack(spacing: 0) {
-                            Text(minutesLabel(standing.left)).font(.headline.monospacedDigit())
-                            Text("left").font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(width: 84, height: 84)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Budget: \(minutesLabel(standing.done, .long)) of \(minutesLabel(standing.share, .long)) done")
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(standing.share == 0 ? "Nothing required today" : "\(minutesLabel(standing.done, .long)) of \(minutesLabel(standing.share, .long))")
-                            .font(.subheadline.weight(.semibold))
+                AdaptiveStack(spacing: 16) {
+                    // Less is more: a plain ring like Activity's, what's left, and whether that's on pace. The done/total,
+                    // the "done by" guess and the bonus line (Quests shows it) were four more lines saying the same.
+                    RingArc(progress: standing.share == 0 ? 0 : min(1, Double(standing.done) / Double(standing.share)),
+                            color: RingStyle.work, lineWidth: 8)
+                        .frame(width: 44, height: 44)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(standing.share == 0 ? "Nothing required today" : "\(minutesLabel(standing.left)) left")
+                            .font(.headline)
                         Text(standing.line).font(.subheadline).foregroundStyle(standing.onPace ? Color.secondary : Color.orange)
                             .fixedSize(horizontal: false, vertical: true)
-                        if let forecast = standing.forecast(model.cal) {
-                            Text(forecast).font(.caption).foregroundStyle(.secondary)
-                        }
-                        ForEach(model.todaysBonuses(now: now), id: \.kind) { b in
-                            Text(b.line).font(.caption.weight(.medium)).foregroundStyle(Theme.focus)
-                        }
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue("\(minutesLabel(standing.done)) of \(minutesLabel(standing.share)) done")
                     Spacer(minLength: 0)
                 }
                 if let waiting = standing.waiting {
@@ -81,7 +72,7 @@ struct BudgetCard: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(q.title).font(.body).lineLimit(2)
-                                Text("No deadline · outside the budget").font(.caption).foregroundStyle(.secondary)
+                                Text("No deadline · when you're ahead").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 4)
                             Button { model.startQueued(q.itemId) } label: { Image(systemName: "play.fill") }
@@ -98,22 +89,19 @@ struct BudgetCard: View {
     @ViewBuilder private func row(_ q: QueueItem, primary: Bool, picked: Bool) -> some View {
         let item = model.state.items.first { $0.id == q.itemId }
         let color = item.map { Theme.color(for: $0, in: model.state) } ?? Theme.focus
+        let running = model.running?.taskId == q.itemId
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 12) {
                 IconTile(symbol: item?.kind.symbol ?? "pencil.line", color: color, size: primary ? 38 : 30)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(q.title).font(primary ? .headline : .body).lineLimit(2)
-                    Text(minutesLabel(q.minutes, .long) + (q.isReview ? " · review" : "") + (picked ? " · a group pick" : ""))
+                    Text(minutesLabel(q.minutes) + (q.isReview ? " · review" : "") + (picked ? " · a group pick" : ""))
                         .font(.subheadline).foregroundStyle(.secondary)
-                    if primary, let item, let how = NextActions.how(item, hint: q.hint, items: model.state.items) {
-                        Text(how).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true).padding(.top, 2)
-                    }
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { showing = item }
                 Spacer(minLength: 4)
-                if !primary {
+                if !primary && !running {
                     Button { model.startQueued(q.itemId) } label: { Image(systemName: "play.fill") }
                         .buttonStyle(.borderedProminent).buttonBorderShape(.circle).tint(color)
                         .accessibilityLabel("Start \(q.title)")
@@ -121,7 +109,11 @@ struct BudgetCard: View {
             }
             if primary {
                 HStack(spacing: 8) {
-                    Button("Start") { model.startQueued(q.itemId) }.buttonStyle(.borderedProminent).tint(color)
+                    if running {
+                        Label("Running", systemImage: "record.circle").foregroundStyle(color)
+                    } else {
+                        Button("Start") { model.startQueued(q.itemId) }.buttonStyle(.borderedProminent).tint(color)
+                    }
                     Button("Done") { withAnimation { model.complete(q.itemId) } }.buttonStyle(.bordered)
                     Spacer(minLength: 0)
                 }
@@ -186,53 +178,6 @@ struct RunawayCard: View {
     }
 }
 
-/// Open gaps to label: each one in a tap (what you usually do then), in pieces, or left Unlabelled on purpose.
-struct GapStrip: View {
-    @Environment(AppModel.self) private var model
-    let now: Date
-    @State private var splitting: DateInterval?
-    @State private var filling: DateInterval?
-
-    var body: some View {
-        let gaps = model.closing(now: now).gaps.filter { $0.duration >= Double(TrackPrompts.goalMinutes) * 60 }
-        if !gaps.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                SectionHeader("Gaps to Label")
-                Card {
-                    ForEach(Array(gaps.suffix(4).enumerated()), id: \.element.start) { i, gap in
-                        if i > 0 { Divider() }
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("\(gap.start.hm) – \(gap.end.hm)").font(.subheadline.weight(.semibold))
-                                Spacer()
-                                Text(minutesLabel(Int(gap.duration / 60), .long)).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    if let guess = model.pieces(for: gap).first?.guess {
-                                        Button("\(guess.title)?") { model.logStretch(guess.title, gap, category: guess.category) }
-                                            .buttonStyle(.borderedProminent)
-                                    }
-                                    Button("Choose") { filling = gap }
-                                    Button("In Pieces") { splitting = gap }
-                                    Button("Not Sure") { withAnimation { model.leaveUnlabelled(gap) } }
-                                }
-                                .buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 8)).font(.caption.weight(.medium))
-                            }
-                        }
-                    }
-                }
-            }
-            .sheet(item: Binding(get: { splitting.map(GapWindow.init) }, set: { splitting = $0?.interval })) { w in
-                GapPiecesSheet(gap: w.interval)
-            }
-            .sheet(item: Binding(get: { filling.map(GapWindow.init) }, set: { filling = $0?.interval })) { w in
-                GapActivityPicker(window: w.interval)
-            }
-        }
-    }
-}
-
 struct GapWindow: Identifiable {
     let interval: DateInterval
     var id: Date { interval.start }
@@ -258,7 +203,7 @@ struct GapPiecesSheet: View {
                     Text("Minutes after a name set its length; the last one takes what's left.")
                 }
                 ForEach(Array(pieces.enumerated()), id: \.element.id) { i, p in
-                    Section("\(p.start.hm) – \(p.end.hm) · \(minutesLabel(p.minutes, .long))") {
+                    Section("\(p.start.hm) – \(p.end.hm) · \(minutesLabel(p.minutes))") {
                         TextField("What was it?", text: Binding(get: { pieces[i].title ?? "" }, set: { new in
                             pieces[i].title = new.isEmpty ? nil : new
                             pieces[i].unlabelled = false
@@ -298,91 +243,30 @@ struct GapPiecesSheet: View {
     }
 }
 
-/// In the evening: Close the Day. What's still open, how the day felt, one optional line; then it's closed.
+/// In the evening: confirm today in the deck (v2.1 §2.5), which lights the streak.
 struct CloseDayCard: View {
     @Environment(AppModel.self) private var model
     let now: Date
 
     var body: some View {
         if model.canCloseDay(now: now) {
-            let closing = model.closing(now: now)
             Card {
-                CardHeader(title: "Close the Day", symbol: "checkmark.circle", color: .indigo,
+                let drafts = model.deckCards(now: now).count
+                CardHeader(title: "Confirm Today", symbol: "checkmark.circle", color: .indigo,
                            detail: model.streak > 0 ? "\(model.streak) in a row" : nil)
-                Text(closing.gaps.isEmpty ? "Nothing is open. Close it when you're done."
-                     : "\(closing.gaps.count) gap\(closing.gaps.count == 1 ? "" : "s") still open (\(minutesLabel(closing.tally.open, .long))). Label them above, or close and leave them unlabelled.")
+                Text(drafts == 0 ? "Nothing to confirm. Confirm it when you're done."
+                     : "\(drafts) draft\(drafts == 1 ? "" : "s") to swipe through, about a minute. What you skip becomes its guess.")
                     .font(.subheadline).fixedSize(horizontal: false, vertical: true)
                 if let brief = model.tomorrowBrief(now: now) {
                     Text("Tomorrow: \(brief.workLine)").font(.footnote).foregroundStyle(.secondary)
                 }
-                Button("Close the Day") { model.showCloseDay = true }.buttonStyle(.borderedProminent)
+                Button("Confirm Today") { model.showCloseDay = true }.buttonStyle(.borderedProminent)
             }
         } else if model.closedToday {
             Card(padding: 14) {
                 Label("Day closed · \(model.streak) in a row" + (model.state.ledger.freezes > 0 ? " · \(model.state.ledger.freezes) freeze\(model.state.ledger.freezes == 1 ? "" : "s")" : ""),
                       systemImage: "checkmark.circle.fill")
                     .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-struct CloseDaySheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var mood: Int?
-    @State private var energy: Int?
-    @State private var note = ""
-
-    var body: some View {
-        let now = Date()
-        let closing = model.closing(now: now)
-        let standing = model.standing(now: now)
-        NavigationStack {
-            Form {
-                Section("Today") {
-                    LabeledContent("Tracked", value: minutesLabel(closing.tally.tracked, .long))
-                    if closing.tally.unlabelled > 0 { LabeledContent("Unlabelled", value: minutesLabel(closing.tally.unlabelled, .long)) }
-                    if closing.tally.open > 0 {
-                        LabeledContent("Still Open", value: minutesLabel(closing.tally.open, .long))
-                        Text("Closing leaves these unlabelled. They're never counted as free time.").font(.footnote).foregroundStyle(.secondary)
-                    }
-                    LabeledContent("Budget", value: standing.share == 0 ? "None" : "\(minutesLabel(standing.done, .long)) of \(minutesLabel(standing.share, .long))")
-                    if !standing.isMet { Text(standing.line).font(.footnote).foregroundStyle(.secondary) }
-                }
-                Section("How Was It?") {
-                    scale("Mood", $mood)
-                    scale("Energy", $energy)
-                }
-                Section {
-                    TextField("Optional", text: $note, axis: .vertical).lineLimit(1...4)
-                } header: {
-                    Text("What Got in the Way?")
-                } footer: {
-                    Text("The weekly review reads this.")
-                }
-            }
-            .navigationTitle("Close the Day")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Not Yet") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Close") { model.closeDay(mood: mood, energy: energy, note: note); dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func scale(_ title: String, _ value: Binding<Int?>) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            ForEach(1...5, id: \.self) { n in
-                Button("\(n)") { value.wrappedValue = value.wrappedValue == n ? nil : n }
-                    .buttonStyle(.bordered).buttonBorderShape(.circle)
-                    .tint(value.wrappedValue == n ? Theme.focus : .secondary)
-                    .accessibilityLabel("\(title) \(n) of 5")
             }
         }
     }

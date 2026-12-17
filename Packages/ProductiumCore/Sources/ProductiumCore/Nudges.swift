@@ -99,6 +99,8 @@ public enum NudgeKind: String, Codable, CaseIterable, Sendable {
     case weeklyReview
     /// v2.0 §5.9: at wind-down, "Close the day".
     case closeDay
+    /// v2.1 §11.1: once a day, "What are you doing right now?"
+    case realityCheck
 
     /// v1.2 A8: the notification category each kind uses. Only these have actions; the text-input ones say so.
     public var category: NotificationCategory? {
@@ -111,6 +113,8 @@ public enum NudgeKind: String, Codable, CaseIterable, Sendable {
         case .sleepConfirm: return .sleepConfirm
         case .question: return .question
         case .sessionEnd: return .sessionEnd
+        case .morning: return .morning
+        case .realityCheck: return .realityCheck
         default: return nil
         }
     }
@@ -126,6 +130,10 @@ public enum NotificationCategory: String, CaseIterable, Sendable {
     case start = "BLOCK_START", lead = "LEAD_UP", checkIn = "CHECK_IN", deadline = "DEADLINE", scroll = "SCROLL"
     case untracked = "UNTRACKED", sleepConfirm = "SLEEP_CONFIRM", question = "QUESTION"
     case sessionEnd = "SESSION_END"
+    /// v2.1 §9: the morning's mood quadrants.
+    case morning = "MORNING"
+    /// v2.1 §11.1: the reality check's three answers (registered with each day's).
+    case realityCheck = "REALITY_CHECK"
 
     public var takesText: Bool {
         switch self {
@@ -291,14 +299,17 @@ public enum NudgePlanner {
         return Array(dedupe(kept).sorted { $0.at < $1.at }.prefix(input.limit))
     }
 
-    /// Morning, at wake, silent: today's budget and the first item. Nothing when nothing is asked.
+    /// Morning, at wake, silent: today's budget and the first item, and (v2.1 §9) how you feel, one tap on its
+    /// buttons: the day's first tap. On a day with nothing asked, just the mood.
     static func morning(_ w: WakePlan, input: NudgeInput) -> PlannedNudge? {
-        guard let day = input.plan.budget(on: w.wake, calendar: input.calendar), day.left > 0, let first = day.queue.first else { return nil }
         let key = Int(input.calendar.startOfDay(for: w.wake).timeIntervalSince1970)
-        let more = day.queue.count - 1
-        var brief = PlannedNudge(id: "plan.morning.\(key)", kind: .morning, at: w.wake, title: "Today: \(minutesLabel(day.left, .long))",
-                                 body: "First: \(first.title) (\(minutesLabel(first.minutes, .long)))" + (more > 0 ? ", then \(more) more." : "."),
-                                 itemId: first.itemId, deeplink: "productium://today")
+        let day = input.plan.budget(on: w.wake, calendar: input.calendar).flatMap { $0.left > 0 && !$0.queue.isEmpty ? $0 : nil }
+        let title = day.map { "Today: \(minutesLabel($0.left))" } ?? "Good morning"
+        let body = day.map { d in
+            "First: \(d.queue[0].title) (\(minutesLabel(d.queue[0].minutes)))" + (d.queue.count > 1 ? ", then \(d.queue.count - 1) more." : ".")
+        }.map { $0 + " How are you feeling?" } ?? "How are you feeling?"
+        var brief = PlannedNudge(id: "plan.morning.\(key)", kind: .morning, at: w.wake, title: title, body: body,
+                                 itemId: day?.queue[0].itemId, deeplink: "productium://today")
         brief.silent = true
         return brief
     }
@@ -309,17 +320,22 @@ public enum NudgePlanner {
         let now = input.now, cal = input.calendar
         guard let today = input.plan.budget(on: now, calendar: cal), today.left > 0, let top = today.queue.first else { return nil }
         if let sent = input.freeNowAt, cal.isDate(sent, inSameDayAs: now), sent <= now { return nil }
-        let dayEnd = Days.dayInterval(now, cal).end
-        let ahead = input.plan.blocks.filter { $0.isStudy && $0.itemId != nil && !($0.sourceId?.hasPrefix("entry:") ?? false)
-            && $0.end > now && $0.start < dayEnd }.sorted { $0.start < $1.start }
+        let ahead = queueForecast(input.plan, now: now, calendar: cal)
         guard let window = ahead.first else { return nil }
         if window.start <= now, input.running != nil { return nil }
         let block = ahead.first { $0.itemId == top.itemId } ?? window
         let session = min(top.minutes, max(block.minutes, 5))
         return PlannedNudge(id: "plan.free.\(DayKeys.key(now, cal))", kind: .start, at: max(window.start, now.addingTimeInterval(60)),
                             title: "Free now: \(top.title)",
-                            body: "\(minutesLabel(session, .long)) of today's \(minutesLabel(today.left, .long)).",
+                            body: "\(minutesLabel(session)) of today's \(minutesLabel(today.left)).",
                             blockId: block.id, itemId: top.itemId, deeplink: "productium://now")
+    }
+
+    /// Today's queue as the plan forecasts it into free time, in order; the first is where the next free window is.
+    static func queueForecast(_ plan: Plan, now: Date, calendar cal: Calendar) -> [PlannedBlock] {
+        let dayEnd = Days.dayInterval(now, cal).end
+        return plan.blocks.filter { $0.isStudy && $0.itemId != nil && !($0.sourceId?.hasPrefix("entry:") ?? false)
+            && $0.end > now && $0.start < dayEnd }.sorted { $0.start < $1.start }
     }
 
     /// Close the Day, at wind-down (before bed when no wind-down is planned).
@@ -329,12 +345,12 @@ public enum NudgePlanner {
         let fallback = plan.blocks.filter { $0.kind == .sleep && $0.start > now && $0.start < end }.map { $0.start.addingTimeInterval(-30 * 60) }
         return (starts.isEmpty ? fallback : starts).prefix(1).map { at in
             let day = plan.budget(on: at.addingTimeInterval(-3 * 3600), calendar: cal)
-            let body = day.map { $0.share == 0 ? "Label what's still open and close today."
-                : $0.isMet ? "Today's budget is met. Label what's still open and close today."
-                : "Label what's still open and close today. What's left of the budget is already spread over the days ahead." }
-                ?? "Label what's still open and close today."
+            let body = day.map { $0.share == 0 ? "Swipe through today's drafts, about a minute."
+                : $0.isMet ? "Today's queue is done. Swipe through today's drafts, about a minute."
+                : "Swipe through today's drafts, about a minute. What's left of the queue is already spread over the days ahead." }
+                ?? "Swipe through today's drafts, about a minute."
             return PlannedNudge(id: "plan.close.\(DayKeys.key(at.addingTimeInterval(-3 * 3600), cal))", kind: .closeDay, at: at,
-                                title: "Close the day", body: body, deeplink: "productium://close")
+                                title: "Confirm today", body: body, deeplink: "productium://close")
         }
     }
 
@@ -449,6 +465,7 @@ public enum NudgePlanner {
         case .daylight: return 10
         case .weeklyReview: return 10
         case .closeDay: return 3
+        case .realityCheck: return 8
         }
     }
 

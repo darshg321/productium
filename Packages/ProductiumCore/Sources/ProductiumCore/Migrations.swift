@@ -39,7 +39,35 @@ public enum Migrations {
         Step(from: 17, run: step17),
         Step(from: 18, run: step18),
         Step(from: 19, run: step19),
+        Step(from: 20, run: step20),
+        Step(from: 21, run: step21),
+        Step(from: 22, run: step22),
+        Step(from: 23, run: step23),
     ]
+
+    /// v2.1 §2, §11.1 (schema 21 → 22): reality checks start empty, and entries from before have no sensor confidence
+    /// (none is a draft, so the deck starts with what's sensed from now on).
+    static func step21(_ state: inout AppState, _: Date) {}
+
+    /// v2.1 §6.3–6.4, §11.3–11.4 (schema 23 → 24): sleep nights, quest bonuses (`XPBonus.key`), terms and commitments
+    /// start empty.
+    static func step23(_ state: inout AppState, _: Date) {}
+
+    /// v2.1 §4.3 (schema 22 → 23): tasks carry their details. Open ones without any are asked once, on the Board's
+    /// Details panel; task records learn per unit from now on.
+    static func step22(_ state: inout AppState, _: Date) {
+        for i in state.items.indices where state.items[i].isOpen && TaskDetailEstimates.asks(state.items[i]) {
+            state.items[i].needsDetails = true
+        }
+    }
+
+    /// v2.1 §6.1 (schema 20 → 21): the streak counts lit days. Every closed day, and every day with the minimum of
+    /// work, is lit; at most two freezes are held.
+    static func step20(_ state: inout AppState, _: Date) {
+        state.ledger.lit.formUnion(state.ledger.closed)
+        Streaks.lightFromWork(&state.ledger)
+        state.ledger.freezes = min(state.ledger.freezes, Streaks.maxFreezes)
+    }
 
     /// v2.0 §4–§5.6 (schema 19 → 20): what the plan removes is dropped on decode (`retired`); levels, closed days and
     /// findings start empty. A daily time target becomes a weekly one, so each goal has one number (a skill's weekly

@@ -285,6 +285,13 @@ final class MigrationTests: XCTestCase {
         XCTAssertEqual(s.quickStarts.buttons.count, count, "no second Food button")
     }
 
+    func testClosedDaysAndWorkDaysLightTheStreak() throws {
+        let data = Data(#"{"schema":20,"ledger":{"closed":["2026-11-10"],"freezes":3,"days":{"2026-11-11":{"mark":1,"work":20,"goals":{}},"2026-11-12":{"mark":1,"work":10,"goals":{}}}}}"#.utf8)
+        let s = try decoder().decode(AppState.self, from: data)
+        XCTAssertEqual(s.ledger.lit, ["2026-11-10", "2026-11-11"], "10 minutes is under the minimum")
+        XCTAssertEqual(s.ledger.freezes, Streaks.maxFreezes)
+    }
+
     func testDecodedStateIsStable() throws {
         let once = try decoder().decode(AppState.self, from: try Self.fixture())
         let twice = try decoder().decode(AppState.self, from: try encoder().encode(once))

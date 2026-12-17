@@ -4,7 +4,16 @@ Views only render and call `AppModel`; logic is in core.
 
 ## v2.0 screens (plan_v2.0.md §5.11)
 
-- Today (`today_view.swift`, `today_budget.swift`): the running row, the Box, one alert at most (the runaway
+- v2.1 §4.1: five tabs, Today · Schedule · Board (`WhiteboardView(inTab:)`, its web view kept alive) · Tasks · Review;
+  on iOS 26 the running session (or the streak and Start Next) is the tab bar accessory, with Pause and Stop; a tap
+  opens `RunningSheet` with the full `RunningCard`, which Today shows itself only before iOS 26. Mood sits under the
+  streak header from 4 am to noon, at the bottom after. Today's and Tasks' Whiteboard
+  buttons are gone. §4.3: a task's Details section (`task_details_section.swift`) and Today's one mention of tasks
+  starting soon without details (`DetailsMention`). §11.2: hold the Box's mic to talk (`VoiceButton`, `VoiceInput`:
+  on-device speech, audio never kept); the Voice widget and control open `productium://voice` listening.
+- Today (`today_view.swift`, `today_budget.swift`): v2.1 §6 the streak and today's XP (`TodayHeader`,
+  `today_header.swift`; a tap opens `StreakSheet`: daily goal, commitment, freezes, days off), the running row, the
+  Box, one alert at most (the runaway
   question, a setup problem or a deadline's decision, an approval, a question), `BudgetCard` (the one ring with the
   queue: the top item large with Start, then "When You're Ahead"), `GapStrip` (gaps to label: a guess, Choose, In
   Pieces, Not Sure), `CloseDayCard` in the evening (`CloseDaySheet`), then Start / Switch To. `SessionFeelCard`
@@ -22,8 +31,8 @@ Views only render and call `AppModel`; logic is in core.
 ## 11. UI structure (iOS design language, no custom chrome)
 
 Four tabs (`RootView`): Today · Schedule · Tasks · Review; Settings is behind Review's gear. Day titles say Today,
-Tomorrow or Yesterday, else the date; clock and duration text come from core (`TimeText`: "9:05"; `minutesLabel(m, .long)`:
-"1 hr 30 min").
+Tomorrow or Yesterday, else the date; clock and duration text come from core (`TimeText`: "9:05"; `minutesLabel(m)`:
+"1 hr 30 min", the one duration format on screen since v2.1).
 - **Today** (`today_view.swift`, cards in `today_cards.swift` and `today_next.swift`), top to bottom: the date line
   with what Claude is doing in the background (`AppModel.aiWorking`), the running entry (or a paused session) as one
   row, the Box (compose field and thread: receipts, Approve / Decline, Undo, charts), the alert card (`AlertCard`, one
@@ -36,7 +45,8 @@ Tomorrow or Yesterday, else the date; clock and duration text come from core (`T
   (`NextCard`, `"upnext"`: one recommended task with its reason, how to do the session under it (`NextAction.how`: the
   planner's instruction, else the first step), and up to two alternates; Not Now hides one for the day; a footnote
   with the rest of today's fixed points, `DayAnchors`: "Chem 13:10 · free from 19:40 · bed 22:30"), Start / Switch To
-  (`StartList`, `"grid"`), mood (`MoodButtons`: a tap re-plans and a toast says what changed, `MoodReplan`), and Catch Up (`CatchUpCard`, `"gaps"`: untracked stretches and "Did these happen?"). Toolbar:
+  (`StartList`, `"grid"`), mood (`MoodButtons`, v2.1 §9: four quadrants, energy × pleasantness, then an optional word;
+  at most about three a day; a tap re-plans and a toast says what it changed, `MoodReplan.effect`), and Catch Up (`CatchUpCard`, `"gaps"`: untracked stretches and "Did these happen?"). Toolbar:
   Whiteboard (full screen) and Group. Tap the running timer to change when it started (`StartTimeSheet`); long press a
   start button for "5 · 10 · 15 · 30 min ago · Pick a Time".
 - **Schedule** (`schedule_view.swift`, the grid in `day_grid.swift`): week strip + the day on an hour grid: Planned
@@ -96,3 +106,5 @@ Tomorrow or Yesterday, else the date; clock and duration text come from core (`T
   metadata. The snapshot uses a member-authenticated endpoint, expires at the member's local midnight, and is deleted
   on leave; writes are rate-limited to one every 30 s per member. The server keeps each member's last post of each day
   for `Board.HISTORY_DAYS` (`GET …/activity?at=<epoch>`), and the Group view swipes back through them.
+- Friend quest (`FriendQuests.teams`, groups of 2–4): two members share one quest every week, three share one as a
+  team, four pair up each of the three ways in turn; the target is `FriendQuests.perMember` per teammate.

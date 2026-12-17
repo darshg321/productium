@@ -87,7 +87,7 @@ public enum PatternFinder {
             let day = DateFormatter.local("EEEE", cal).standaloneWeekdaySymbols[wd - 1]
             out.append(Pattern(id: "after|\(key)", kind: .after,
                                text: "You lose about \(minutesLabel(avg)) after \(names[key]!.lowercased()) on \(day)s (scrolling, \(hits.count) of the last \(last.count))",
-                               evidence: hits.map { "\(DateFormatter.local("MMM d", cal).string(from: $0.0)): \($0.1)m" }, strength: Double(avg * hits.count)))
+                               evidence: hits.map { "\(DateFormatter.local("MMM d", cal).string(from: $0.0)): \(minutesLabel($0.1))" }, strength: Double(avg * hits.count)))
         }
         return out
     }

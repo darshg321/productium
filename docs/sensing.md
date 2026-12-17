@@ -2,6 +2,35 @@
 
 What the phone notices.
 
+## v2.1: autopilot (plan_v2.1.md §2, §5, §11.1)
+
+- The confidence ladder (`autopilot.swift`): what you said and fixed time are final; a sensed entry carries
+  `Entry.confidence`; at `Autopilot.strong` or more it's logged, under it it's a draft (`Autopilot.isDraft`; app
+  sessions are `Autopilot.appConfidence`), unless a rule you set covers its title. Inferences in the ask band that only
+  add time are logged as drafts; the rest wait in `InferenceState.pending` for the deck. Nothing is asked by
+  notification or on Today.
+- The evening deck (`EveningDeck.cards`, App `deck_actions.swift`, `CloseDaySheet` in `evening_deck.swift`): weak
+  sensed time, waiting inferences and gaps (with `GapPieces.candidates`: usual here, usual at this hour, often), oldest
+  first. Correct (swipe right) confirms (and learns the title's category), Fix relabels (a rule when only the category changed), Not
+  Sure leaves it unlabelled. Gaps under `Autopilot.betweenMinutes` between two things aren't cards. Confirm Today
+  turns what's left into guesses and closes the day; after midnight yesterday's are guessed too (`guessGaps`,
+  sensor entries noted "guessed").
+- The reality check (`reality_check.swift`, App `check_actions.swift`): one random waking minute a day
+  (`RealityChecks.time`), sent with autopilot's guess and two likely answers (`PromptKind.realityCheck`); the answer
+  is compared with what the log had for that minute (`RealityChecks.autopilot`) and Review shows the accuracy per
+  source. A different answer is logged from that minute.
+- The laptop (`scripts/desk/productium_desk.py`, a systemd user service on pop-os, X11): every 5 minutes the windows in
+  front (sampled every 5 s with idle time from the X screensaver extension), Firefox history (copies of every profile's
+  `places.sqlite` under `~/.config/mozilla/firefox`), your rules (config `rules`), then Claude for the rest (text,
+  `claude_key` in its config; a screenshot only when the text is ambiguous, kept 7 days in `~/.cache/productium-desk`).
+  Agreeing polls merge into one stretch; each goes to the server as a card (desk server routes, server.md) and the
+  phone applies them on refresh (`AppModel.syncDesk`, `DeskCards.apply`: `sensor` entries noted "laptop · <focus>",
+  logged at `Autopilot.strong`, else drafts). Drifting or passive laptop time inside a work session earns no XP
+  (`DeskCards.drift`). A desktop notification after 10 min of drift in a work session. Asleep (the phone's day):
+  no polls. `productium-desk status | pause 30m|1h|tomorrow | resume | test`.
+- Triggers (`phone_triggers.swift`, `PhoneTriggerIntent`): charger at night and Sleep Focus start Sleep, home or
+  school Wi-Fi ends the trip. Each automation's last run is kept; one quiet for 3 days is a setup problem on Today.
+
 ## v2.0: one commute, phone time as an overlay (plan_v2.0.md §5.1)
 
 - The trip to and from school is one activity, "Commute" (`Commute` in `school_commute.swift`), whoever recorded it:

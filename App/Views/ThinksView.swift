@@ -57,7 +57,7 @@ struct ThinksView: View {
                 let apps = Set(log.sessions.map(\.app)).sorted()
                 if apps.isEmpty { Text("Nothing counted yet.").foregroundStyle(.secondary) }
                 ForEach(apps, id: \.self) { a in
-                    LabeledContent(a, value: "usually \(minutesLabel(log.typicalMinutes(a), .long)) a session")
+                    LabeledContent(a, value: "usually \(minutesLabel(log.typicalMinutes(a))) a session")
                 }
                 ForEach(log.calibrationNotes, id: \.self) { Text($0).font(.footnote).foregroundStyle(.secondary) }
             }

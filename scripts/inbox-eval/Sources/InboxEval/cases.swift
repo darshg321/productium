@@ -463,8 +463,13 @@ enum V12 {
         return ops
     }
 
+    /// EVAL_AI=deepseek asks DeepSeek (`DeepSeekAI`) instead of Claude, as the app does on that provider.
+    static func evalRequest(_ req: AIRequest) -> AIRequest {
+        ProcessInfo.processInfo.environment["EVAL_AI"] == "deepseek" ? DeepSeekAI.request(req) : req
+    }
+
     /// Sends a request to the claude-server (CS_URL, CS_KEY), like the v1.1 harness.
-    static func send(_ req: AIRequest) async throws -> AIResponse {
+    static func send(_ req: AIRequest, claude: Bool = false) async throws -> AIResponse {
         let env = ProcessInfo.processInfo.environment
         guard let base = env["CS_URL"].flatMap(URL.init(string:)), let key = env["CS_KEY"] else {
             throw NSError(domain: "eval", code: 1, userInfo: [NSLocalizedDescriptionKey: "set CS_URL and CS_KEY (run.sh does)"])
@@ -474,8 +479,13 @@ enum V12 {
         r.setValue(key, forHTTPHeaderField: "x-api-key")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.timeoutInterval = 300
-        r.httpBody = try JSONEncoder().encode(req)
-        let (d, resp) = try await URLSession.shared.data(for: r)
+        r.httpBody = try JSONEncoder().encode(claude ? req : evalRequest(req))
+        var (d, resp) = try await URLSession.shared.data(for: r)
+        // The key's requests per minute: wait the window out instead of failing the case.
+        for _ in 0..<4 where (resp as? HTTPURLResponse)?.statusCode == 429 && String(decoding: d, as: UTF8.self).contains("requests/minute") {
+            try await Task.sleep(nanoseconds: 20_000_000_000)
+            (d, resp) = try await URLSession.shared.data(for: r)
+        }
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             throw NSError(domain: "eval", code: status, userInfo: [NSLocalizedDescriptionKey: String(data: d, encoding: .utf8) ?? "HTTP \(status)"])
@@ -485,7 +495,7 @@ enum V12 {
 
     /// Runs every case (or the ones whose id contains `only`): with reference answers, with no ops, or on the model.
     static func run(reference: Bool, nothing: Bool = false, only: String? = nil, verbose: Bool = false) async -> Bool {
-        var passed = 0, total = 0, tokensOut = 0
+        var passed = 0, total = 0, tokensOut = 0, escalated = 0
         for c in cases where only.map({ c.id.contains($0) }) ?? true {
             total += 1
             var s = BoxState()
@@ -496,7 +506,7 @@ enum V12 {
             var lastReceipt: BoxReceipt?
             for (i, text) in c.turns.enumerated() {
                 let at = c.now.addingTimeInterval(Double(i) * 90)
-                let ops: [BoxOp]
+                var ops: [BoxOp]
                 var result: BoxResult?, response: AIResponse?, context = "", content: JSONValue = .null
                 if nothing {
                     ops = []
@@ -513,7 +523,12 @@ enum V12 {
                     let (req, userContent) = BoxTurn.request(convo, context: context, text: text, canRevise: lastReceipt != nil, now: at)
                     content = userContent
                     do {
-                        let res = try await send(req)
+                        var res = try await send(req)
+                        // One more try when the answer can't be read, as `ClaudeClient.send` does.
+                        if BoxResult.read(res, timeZone: World.cal.timeZone) == nil {
+                            tokensOut += res.tokens.output
+                            res = try await send(req.retry(after: res))
+                        }
                         guard let r = BoxResult.read(res, timeZone: World.cal.timeZone) else {
                             problems.append("turn \(i + 1): unreadable answer: \(res.text.prefix(300))")
                             break
@@ -537,9 +552,25 @@ enum V12 {
                     }
                 }
                 if c.revisionTurns.contains(i), !revise { problems.append("Expected to revise the previous turn") }
-                allOps += ops
                 s.planned = PlanEntries.from(World.plan(s, now: at), items: s.items, now: at)
-                let r = BoxApplier.apply(BoxSideOps.split(ops).box, to: &s, now: at, calendar: World.cal)
+                var r = BoxApplier.apply(BoxSideOps.split(ops).box, to: &s, now: at, calendar: World.cal)
+                // As the app does (`BoxRouting.shouldEscalate`): every op failed, so nothing changed and the message
+                // is read once more with what went wrong.
+                if let first = result, BoxRouting.shouldEscalate(route: AIFeature.box.route, asked: first.ops.count, receipt: r,
+                                                                unreadable: first.unreadable.count) {
+                    let (again, againContent) = BoxTurn.request(convo, context: context, text: text + "\n" + BoxRouting.retryNote(r),
+                                                                model: AIModel.opus, effort: "medium", canRevise: false, now: at)
+                    // On DeepSeek the app asks Claude here (`send(viaClaude:)`).
+                    if let res = try? await send(again, claude: true), let second = BoxResult.read(res, timeZone: World.cal.timeZone) {
+                        tokensOut += res.tokens.output
+                        problems.removeAll { $0.hasPrefix("turn \(i + 1): unreadable ops") }
+                        (result, response, content, ops) = (second, res, againContent, second.ops)
+                        r = BoxApplier.apply(BoxSideOps.split(ops).box, to: &s, now: at, calendar: World.cal)
+                        transcript.append("   turn \(i + 1) escalated after: \(first.ops.count) ops changed nothing")
+                        escalated += 1
+                    }
+                }
+                allOps += ops
                 lastReceipt = r.lines.isEmpty ? nil : r
                 if let result { lastReply = result.reply }
                 if let result, let response {
@@ -556,7 +587,7 @@ enum V12 {
             if !fails.isEmpty || verbose { transcript.forEach { print($0) } }
             if fails.isEmpty { passed += 1 }
         }
-        print("\(passed)/\(total) passed" + (tokensOut > 0 ? ", \(tokensOut) output tokens" : ""))
+        print("\(passed)/\(total) passed" + (tokensOut > 0 ? ", \(tokensOut) output tokens" : "") + (escalated > 0 ? ", \(escalated) turns escalated" : ""))
         return nothing ? passed == 0 : passed == total
     }
 }

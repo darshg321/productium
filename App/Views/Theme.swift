@@ -276,6 +276,28 @@ struct ProgressRing: View {
     }
 }
 
+/// A row that stacks at the accessibility text sizes (HIG: Dynamic Type), so a title is never squeezed to a letter a line
+/// beside its detail. A `Spacer` inside keeps only its minimum length once stacked.
+struct AdaptiveStack<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var size
+    let alignment: VerticalAlignment
+    let spacing: CGFloat?
+    @ViewBuilder var content: Content
+
+    init(alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
+        self.alignment = alignment
+        self.spacing = spacing
+        self.content = content()
+    }
+
+    var body: some View {
+        let layout = size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+            : AnyLayout(HStackLayout(alignment: alignment, spacing: spacing))
+        layout { content }
+    }
+}
+
 struct CardHeader: View {
     let title: String
     let symbol: String
@@ -283,7 +305,7 @@ struct CardHeader: View {
     var detail: String?
 
     var body: some View {
-        HStack(spacing: 6) {
+        AdaptiveStack(spacing: 6) {
             Label(title, systemImage: symbol)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(color)
@@ -384,6 +406,19 @@ struct RoundControl: View {
     }
 }
 
+/// A sheet's close button: the system's round ✕ on iOS 26 (a long text button pushed the title off centre), "Close" before.
+struct CloseButton: View {
+    let action: () -> Void
+    init(action: @escaping () -> Void) { self.action = action }
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            Button(role: .close, action: action) { Label("Close", systemImage: "xmark") }
+        } else {
+            Button("Close", action: action)
+        }
+    }
+}
+
 struct Notice: View {
     let text: String
     var undo: (() -> Void)?
@@ -442,8 +477,10 @@ struct RewardBanner: View {
     let moment: LevelMoment
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "trophy.fill")
+            Image(systemName: moment.flame ? "flame.fill" : "trophy.fill")
                 .font(.title2)
+                .foregroundStyle(moment.flame ? Color.orange : Color.primary)
+                .symbolEffect(.bounce, value: moment.at)
             VStack(alignment: .leading, spacing: 2) {
                 Text(moment.title).font(.headline)
                 if let d = moment.detail { Text(d).font(.subheadline).foregroundStyle(.secondary) }
@@ -477,39 +514,3 @@ extension Date {
     }
 }
 
-struct UsageToolbar: ViewModifier {
-    @Environment(AppModel.self) private var model
-    @State private var showUsage = false
-
-    func body(content: Content) -> some View {
-        content
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showUsage = true } label: { TokenMeter() }
-                        .accessibilityLabel("AI usage today: \(model.usageLabel)\(model.paysInDollars ? "" : " output tokens")")
-                }
-            }
-            .sheet(isPresented: $showUsage) { UsageView() }
-    }
-}
-
-extension View {
-    func usageMeter() -> some View { modifier(UsageToolbar()) }
-}
-
-struct TokenMeter: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let f = model.usageFraction
-        HStack(spacing: 5) {
-            ProgressRing(fraction: f, color: Theme.meter(f), lineWidth: 3)
-                .frame(width: 16, height: 16)
-            Text(model.usageLabel)
-                .font(.footnote.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.primary)
-        }
-        .padding(.horizontal, 2)
-        .animation(.easeOut(duration: 0.3), value: f)
-    }
-}

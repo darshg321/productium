@@ -1,17 +1,28 @@
 import Foundation
 import Security
+import os
 import ProductiumCore
 
 enum Keychain {
+    /// Dev builds on the unsigned CI simulator have no Keychain (errSecMissingEntitlement): their values live in memory
+    /// for the run instead. Release builds never use this.
+    nonisolated(unsafe) private static var memory: [String: String] = [:]
+    private static let lock = NSLock()
+    private static let log = Logger(subsystem: "app.productium", category: "keychain")
+
     static func set(_ value: String?, for key: String) {
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key,
                                    kSecAttrService as String: "productium"]
         SecItemDelete(base as CFDictionary)
+        lock.withLock { memory[key] = nil }
         guard let value, let data = value.data(using: .utf8) else { return }
         var add = base
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(add as CFDictionary, nil)
+        let status = SecItemAdd(add as CFDictionary, nil)
+        guard status != errSecSuccess else { return }
+        log.error("add \(key, privacy: .public) failed: \(status, privacy: .public)")
+        if status == errSecMissingEntitlement, AppInfo.isDev { lock.withLock { memory[key] = value } }
     }
 
     static func get(_ key: String) -> String? {
@@ -19,7 +30,9 @@ enum Keychain {
                                 kSecAttrService as String: "productium", kSecReturnData as String: true,
                                 kSecMatchLimit as String: kSecMatchLimitOne]
         var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else {
+            return AppInfo.isDev ? lock.withLock { memory[key] } : nil
+        }
         return String(data: d, encoding: .utf8)
     }
 }
@@ -112,17 +125,27 @@ struct SubscriptionStatus: Codable, Equatable {
     }
 }
 
-/// Where Claude runs: the Productium server (claude-server) or Hack Club AI (v1.7.4).
+/// Where the AI runs: Claude on the Productium server (claude-server), Hack Club AI (v1.7.4), or DeepSeek through the
+/// Productium server's Vercel AI Gateway (v2.1, `DeepSeekAI`).
 enum AIProvider: String, CaseIterable {
-    case server, hackClub
-    var title: String { self == .server ? "Productium Server" : "Hack Club AI" }
+    case server, hackClub, deepseek
+    var title: String {
+        switch self {
+        case .server: return "Productium Server"
+        case .hackClub: return "Hack Club AI"
+        case .deepseek: return "DeepSeek (Vercel)"
+        }
+    }
 }
 
 final class ClaudeClient {
     static let shared = ClaudeClient()
     /// v1.6.1: every app uses the Productium server on the Pi (Caddy in front of claude-server and productium-server,
     /// `server/`); there's no other address to pick.
-    static let defaultURL = URL(string: ProductiumServer.url)!
+    static var defaultURL: URL { testServer ?? URL(string: ProductiumServer.url)! }
+    /// Dev builds' test runner only (`server http://127.0.0.1:PORT`: a server on the Mac running the simulator, so the
+    /// CI run can open the Board); kept in memory, never stored.
+    nonisolated(unsafe) static var testServer: URL?
 
     var onUsage: (@MainActor (AIFeature, String, TokenCount, UUID) -> Void)?
     var onCall: (@MainActor (AICall) -> Void)?
@@ -147,8 +170,16 @@ final class ClaudeClient {
         set { Keychain.set(newValue, for: "hackclub.key") }
     }
 
-    /// Hack Club AI is counted in dollars: true once today's spend is over the limit (set by the app).
+    /// Hack Club AI and DeepSeek are counted in dollars: true once today's spend is over the limit (set by the app).
     var overBudget: (@MainActor () -> Bool)?
+
+    /// DeepSeek, unless this call is the fallback or today's DeepSeek spend is past `DeepSeekAI.dailyDollars` (then
+    /// Claude on the same server takes it).
+    private func onDeepSeek(_ viaClaude: Bool) async -> Bool {
+        guard provider == .deepseek, !viaClaude else { return false }
+        guard let check = overBudget else { return true }
+        return !(await MainActor.run(body: { check() }))
+    }
 
     var isConfigured: Bool { provider == .hackClub ? !(hackClubKey ?? "").isEmpty : serverConfigured }
 
@@ -164,7 +195,9 @@ final class ClaudeClient {
         return ServerHTTP.request(base.appendingPathComponent(path), auth: .apiKey(key))
     }
 
-    func complete(_ req: AIRequest, feature: AIFeature, attempt: Int = 1) async throws -> AIResponse {
+    /// v2.1: a DeepSeek call that fails or can't be read is sent once more to Claude (`viaClaude`), so the student
+    /// never sees DeepSeek's errors.
+    func complete(_ req: AIRequest, feature: AIFeature, attempt: Int = 1, viaClaude: Bool = false) async throws -> AIResponse {
         var call = AICall(request: req, feature: feature, at: Date(), attempt: attempt)
         let started = Date()
         func log(status: Int?, body: String, error: String?, model: String? = nil, tokens: TokenCount? = nil) async {
@@ -178,6 +211,7 @@ final class ClaudeClient {
             if let cb = onCall { await MainActor.run { cb(c) } }
         }
         let hackClub = provider == .hackClub
+        let deepSeek = await onDeepSeek(viaClaude)
         var r: URLRequest
         if hackClub {
             guard let key = hackClubKey, !key.isEmpty else { throw AIError.notConfigured }
@@ -188,7 +222,7 @@ final class ClaudeClient {
         } else {
             r = try request("v1/messages")
             if let ttl = req.cacheTTL { r.setValue(String(ttl), forHTTPHeaderField: "x-cache-ttl") }
-            r.httpBody = try JSONEncoder().encode(req)
+            r.httpBody = try JSONEncoder().encode(deepSeek ? DeepSeekAI.request(req) : req)
         }
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -206,6 +240,7 @@ final class ClaudeClient {
             data = d
         } catch {
             await log(status: nil, body: "", error: error.localizedDescription)
+            if deepSeek { return try await complete(req, feature: feature, attempt: attempt, viaClaude: true) }
             throw error
         }
         let body = String(data: data, encoding: .utf8) ?? "(\(data.count) bytes, not text)"
@@ -215,6 +250,7 @@ final class ClaudeClient {
             let msg = (try? JSONDecoder().decode(Err.self, from: data))?.error?.message
                 ?? (try? JSONDecoder().decode(Plain.self, from: data))?.error ?? body
             await log(status: code, body: body, error: "HTTP \(code): \(msg.prefix(300))")
+            if deepSeek, code != 401 { return try await complete(req, feature: feature, attempt: attempt, viaClaude: true) }
             if !hackClub {
                 let now = Date()
                 if let reset = SubscriptionReset.fromMessage(msg, now: now, timeZone: .current) {
@@ -230,6 +266,7 @@ final class ClaudeClient {
             : (try? JSONDecoder().decode(AIResponse.self, from: data))
         guard let res = parsed else {
             await log(status: code, body: body, error: hackClub ? "Not a Hack Club AI reply" : "Not a claude-server reply")
+            if deepSeek { return try await complete(req, feature: feature, attempt: attempt, viaClaude: true) }
             throw AIError.server(200, String(body.prefix(200)))
         }
         let tokens = res.tokens, model = res.model ?? req.model
@@ -243,7 +280,7 @@ final class ClaudeClient {
     /// stream can't give (Hack Club AI, an error status, a cut stream) goes through `complete`, which knows the errors.
     func stream(_ req: AIRequest, feature: AIFeature, onReply: @escaping @MainActor (String) -> Void) async throws -> AIResponse {
         guard provider != .hackClub else { return try await complete(req, feature: feature) }
-        var streamed = req
+        var streamed = await onDeepSeek(false) ? DeepSeekAI.request(req) : req
         streamed.stream = true
         var call = AICall(request: req, feature: feature, at: Date(), attempt: 1)
         let started = Date()
@@ -282,18 +319,24 @@ final class ClaudeClient {
         return res
     }
 
-    func send<T>(_ req: AIRequest, feature: AIFeature, onReply: (@MainActor (String) -> Void)? = nil,
+    func send<T>(_ req: AIRequest, feature: AIFeature, onReply: (@MainActor (String) -> Void)? = nil, viaClaude: Bool = false,
                  read: (AIResponse) -> T?) async throws -> (value: T, response: AIResponse, tokens: TokenCount) {
         let first: AIResponse
-        if let onReply {
+        if viaClaude {
+            first = try await complete(req, feature: feature, viaClaude: true)
+        } else if let onReply {
             first = try await stream(req, feature: feature, onReply: onReply)
         } else {
             first = try await complete(req, feature: feature)
         }
         if let v = read(first) { return (v, first, first.tokens) }
-        let second = try await complete(req.retry(after: first), feature: feature, attempt: 2)
-        guard let v = read(second) else { throw AIError.unusable(second.text.isEmpty ? first.text : second.text) }
-        return (v, second, first.tokens + second.tokens)
+        let second = try await complete(req.retry(after: first), feature: feature, attempt: 2, viaClaude: viaClaude)
+        if let v = read(second) { return (v, second, first.tokens + second.tokens) }
+        if provider == .deepseek, let third = try? await complete(req.retry(after: second), feature: feature, attempt: 3, viaClaude: true),
+           let v = read(third) {
+            return (v, third, first.tokens + second.tokens + third.tokens)
+        }
+        throw AIError.unusable(second.text.isEmpty ? first.text : second.text)
     }
 
     func structured<T: Decodable>(feature: AIFeature, system: String, user: String, schema: JSONValue, as type: T.Type,

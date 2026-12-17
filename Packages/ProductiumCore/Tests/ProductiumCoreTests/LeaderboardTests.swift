@@ -23,6 +23,13 @@ final class LeaderboardTests: XCTestCase {
         XCTAssertEqual(ProductiumServer.current("https://other.example"), "https://other.example")
     }
 
+    func testDevBuildsUsePreview() {
+        XCTAssertEqual(ProductiumServer.server(forBundle: "com.darshg321.productium.dev"), ProductiumServer.previewHost)
+        XCTAssertEqual(ProductiumServer.server(forBundle: "com.darshg321.productium.dev.573BBB2JRN.widgets"), ProductiumServer.previewHost)
+        XCTAssertEqual(ProductiumServer.server(forBundle: "com.darshg321.productium.573BBB2JRN"), ProductiumServer.productionHost)
+        XCTAssertEqual(ProductiumServer.server(forBundle: nil), ProductiumServer.productionHost)
+    }
+
     func testYourRowIsOnlyYourName() throws {
         let post = BoardPost(name: String(repeating: "n", count: 60))
         XCTAssertEqual(post.name.count, 40)
@@ -79,17 +86,17 @@ final class LeaderboardTests: XCTestCase {
         XCTAssertEqual(Levels.award(.pick, on: Fx.mon(16), goalId: nil, ledger: &ledger, calendar: cal)?.line, "+10 bonus · a group pick")
     }
 
-    func testTheSharedStreakCountsDaysBothClosed() {
+    func testTheSharedStreakCountsDaysBothLit() {
         func keys(_ back: [Int]) -> Set<DayKey> { Set(back.map { DayKeys.key(Fx.mon(12, plusDays: -$0), cal) }) }
         XCTAssertEqual(Streaks.shared(keys([1, 2, 3, 4]), keys([1, 2, 4]), today: Fx.mon(12), calendar: cal), 2)
         XCTAssertEqual(Streaks.shared(keys([0, 1]), keys([0, 1, 2]), today: Fx.mon(22), calendar: cal), 2)
         var state = AppState()
-        state.ledger.closed = keys([1, 2])
+        state.ledger.lit = keys([1, 2])
         let progress = GroupProgress.make(state: state, now: Fx.mon(12), calendar: cal)
         XCTAssertEqual(progress.closed.count, 2)
         XCTAssertEqual(progress.streak, 2)
-        XCTAssertEqual(progress.budgetLine, "No budget today", "a tracking-only partner")
-        XCTAssertEqual(progress.levelLine, "Level 0 · 0 m")
+        XCTAssertEqual(progress.budgetLine, "No queue today", "a tracking-only partner")
+        XCTAssertEqual(progress.levelLine, "Level 0 · 0 min")
         XCTAssertFalse(progress.closedToday(Fx.mon(12), calendar: cal))
     }
 }

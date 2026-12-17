@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the box eval against the claude-server. Key: ../../.claude-server.key (git-ignored), URL: CS_URL or the preview
 # server (CS_URL=https://productium.darsh.app for production). Swift comes from PATH (AGENTS.md has the toolchain).
+# EVAL_AI=deepseek runs the evals on DeepSeek (Vercel AI Gateway through the same server) instead of Claude.
 set -euo pipefail
 cd "$(dirname "$0")"
 command -v swift >/dev/null || { echo "swift isn't on PATH (see AGENTS.md)" >&2; exit 1; }

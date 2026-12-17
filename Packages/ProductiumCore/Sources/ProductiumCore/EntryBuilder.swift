@@ -138,8 +138,9 @@ public enum EntryBuilder {
             let id = Entry.sensorId("scroll|\(s.id.uuidString)")
             guard r.end.timeIntervalSince(s.openedAt) >= TimeLog.mistapSeconds, let cat = category(s) else { drop(id); continue }
             let estimated = (r.merged.last ?? s).endSource?.observed == false
-            let e = Entry(id: id, title: s.app, start: s.openedAt, end: r.end, category: cat,
+            var e = Entry(id: id, title: s.app, start: s.openedAt, end: r.end, category: cat,
                           note: estimated ? "estimated end" : nil, source: .sensor, createdAt: r.end)
+            e.confidence = Autopilot.appConfidence
             if let j = entries.firstIndex(where: { $0.id == id }) {
                 guard entries[j].source != .you else { out.append(id); continue }
                 var x = e

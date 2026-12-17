@@ -162,6 +162,9 @@ public struct WorkItem: Codable, Identifiable, Hashable, Sendable {
     public var dailyMinutes: Int?
     /// v2.0: the goal its hours count toward (a step uses its parent's).
     public var goalId: UUID?
+    /// v2.1 §4.3: what it is, answered after it was added; `needsDetails` until then.
+    public var details: TaskDetails?
+    public var needsDetails: Bool?
 
     /// Has a deadline: leveled into the days before it, and part of each day's budget.
     public var isRequired: Bool { undated != true }
@@ -324,6 +327,10 @@ public struct Preferences: Codable, Hashable, Sendable {
     public var colors: [String: String]
     /// v1.3 E: what each kind of prompt does (`.wake` set to Alarm is the morning alarm; it also needs the permission).
     public var prompts: PromptSettings
+    /// v2.1 §11.4: school terms, typed in once: each is a season.
+    public var terms: [Term]?
+    /// v2.1 §11.3: the group sees your sleep streak (off unless you turn it on).
+    public var shareSleep: Bool?
 
     public init(sleepNeedMinutes: Int = 540, sleepFloorMinutes: Int = 420,
                 schoolDayWake: TimeOfDay = TimeOfDay(6, 45), freeDayWake: TimeOfDay = TimeOfDay(8, 30),
@@ -360,12 +367,14 @@ public struct Preferences: Codable, Hashable, Sendable {
         nudges = c.lenient(.nudges, d.nudges)
         colors = c.lenient(.colors, d.colors)
         prompts = c.lenient(.prompts, d.prompts)
+        terms = c.lenient(.terms, d.terms)
+        shareSleep = c.lenient(.shareSleep, d.shareSleep)
     }
 
     enum CodingKeys: String, CodingKey {
         case sleepNeedMinutes, sleepFloorMinutes, schoolDayWake, freeDayWake, windDownMinutes
         case schoolDays, autoWake, nudges, colors, prompts, assumeRoutines, schoolLeaveWindow
-        case planSleep, dailyWorkTarget
+        case planSleep, dailyWorkTarget, terms, shareSleep
     }
 }
 
@@ -554,14 +563,20 @@ public struct DayBudget: Codable, Hashable, Sendable {
     public var queue: [QueueItem]
     /// The share by task (today's: as the day began). What the day is judged against, in minutes.
     public var asks: [UUID: Int]
+    /// Today: required minutes moved to later days because the day took free time it had (§13 Q5). Not stored: the
+    /// next replan works it out again.
+    public var moved = 0
 
-    public init(day: Date, share: Int, done: Int = 0, cap: Int, queue: [QueueItem], asks: [UUID: Int] = [:]) {
+    enum CodingKeys: String, CodingKey { case day, share, done, cap, queue, asks }
+
+    public init(day: Date, share: Int, done: Int = 0, cap: Int, queue: [QueueItem], asks: [UUID: Int] = [:], moved: Int = 0) {
         self.day = day
         self.share = share
         self.done = done
         self.cap = cap
         self.queue = queue
         self.asks = asks
+        self.moved = moved
     }
 
     /// The budget: always the share less what's done.

@@ -48,14 +48,14 @@ struct RunningCard: View {
                         .foregroundStyle(color)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(entry.title).font(.headline).lineLimit(2)
+                        Text(entry.title).font(.headline).lineLimit(3)
                         if let goal = model.goalLine(for: entry) {
-                            Text(goal).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                            Text(goal).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                         }
                     }
                     Spacer(minLength: 0)
                 }
-                HStack(alignment: .center, spacing: 10) {
+                AdaptiveStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(timerInterval: entry.start...Date.distantFuture, countsDown: false)
                             .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
@@ -67,13 +67,15 @@ struct RunningCard: View {
                         .accessibilityHint("Changes when this started")
                     }
                     Spacer(minLength: 0)
-                    if let t = entry.taskId, model.state.items.contains(where: { $0.id == t && $0.isOpen }) {
-                        RoundControl("Done", "checkmark", .green) { model.complete(t) }
+                    HStack(spacing: 10) {
+                        if let t = entry.taskId, model.state.items.contains(where: { $0.id == t && $0.isOpen }) {
+                            RoundControl("Done", "checkmark", .green) { model.complete(t) }
+                        }
+                        RoundControl("Pause", "pause.fill", .orange) { model.pauseRunning(source: "home") }
+                        RoundControl("Stop", "stop.fill", .red) { model.stopRunning(source: "home") }
                     }
-                    RoundControl("Pause", "pause.fill", .orange) { model.pauseRunning(source: "home") }
-                    RoundControl("Stop", "stop.fill", .red) { model.stopRunning(source: "home") }
                 }
-        }
+            }
         }
         .sheet(isPresented: $movingStart) {
             StartTimeSheet(title: "\(entry.title) Started", initial: entry.start) { model.moveRunningStart(to: $0) }
@@ -150,9 +152,11 @@ struct StartList: View {
             HStack(spacing: 14) {
                 IconTile(symbol: b.symbol ?? Theme.symbol(category: b.category, tree: tree),
                          color: Theme.color(category: b.category, tree: tree), size: 30)
-                Text(b.title).foregroundStyle(.primary).lineLimit(1)
-                Spacer(minLength: 8)
-                if usual { Text("Usual now").font(.subheadline).foregroundStyle(.secondary) }
+                AdaptiveStack(spacing: 2) {
+                    Text(b.title).foregroundStyle(.primary).lineLimit(2)
+                    Spacer(minLength: 8)
+                    if usual { Text("Usual now").font(.subheadline).foregroundStyle(.secondary) }
+                }
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 50)
@@ -273,26 +277,52 @@ struct ButtonEditor: View {
 
 // MARK: - Mood buttons
 
+/// v2.1 §9: the check-in on two axes, energy × pleasantness, in one tap; a word is one tap more. About three a day
+/// at most: none logged in the last 4 hours, fewer than three today.
 struct MoodButtons: View {
     @Environment(AppModel.self) private var model
     let now: Date
-    static let faces: [(Int, String)] = [(1, "😞"), (2, "🙁"), (3, "😐"), (4, "🙂"), (5, "😄")]
+    @State private var picked: MoodQuadrant?
 
     var body: some View {
-        // Logged in the last 2 hours: nothing to ask (Review shows it).
-        if model.todayMood.map({ now.timeIntervalSince($0.at) >= 2 * 3600 }) ?? true {
+        let today = model.state.moods.filter { model.cal.isDate($0.at, inSameDayAs: now) }
+        if let q = picked {
             Card {
-                HStack {
-                    Text("How are you feeling?").font(.subheadline.weight(.semibold))
-                    Spacer(minLength: 4)
-                    ForEach(Self.faces, id: \.0) { m, face in
-                        Button(face) { withAnimation { model.logMood(m, energy: nil, note: model.running?.title) } }
-                            .font(.title2).buttonStyle(TilePress())
-                            .accessibilityLabel("Mood \(m) of 5")
+                Text("\(q.emoji) \(q.title). In a word?").font(.subheadline.weight(.semibold))
+                HStack(spacing: 6) {
+                    ForEach(q.words, id: \.self) { w in
+                        Button(w) { withAnimation { model.setMoodWord(w); picked = nil } }
+                            .buttonStyle(.bordered).font(.caption.weight(.medium))
                     }
+                    Spacer(minLength: 0)
+                    Button { withAnimation { picked = nil } } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless).foregroundStyle(.secondary).accessibilityLabel("Skip")
+                }
+            }
+        } else if today.count < 3, today.map(\.at).max().map({ now.timeIntervalSince($0) >= 4 * 3600 }) ?? true {
+            Card {
+                Text("How are you feeling?").font(.subheadline.weight(.semibold))
+                Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                    GridRow { cell(.stressed); cell(.excited) }
+                    GridRow { cell(.drained); cell(.calm) }
                 }
             }
         }
+    }
+
+    private func cell(_ q: MoodQuadrant) -> some View {
+        Button {
+            withAnimation { model.logMood(q); picked = q }
+        } label: {
+            VStack(spacing: 2) {
+                Text(q.emoji).font(.title2)
+                Text(q.title).font(.caption.weight(.medium))
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 8)
+            .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(TilePress())
+        .accessibilityLabel("Feeling \(q.title)")
     }
 }
 
@@ -334,45 +364,6 @@ struct ProgressAskCard: View {
 }
 
 // MARK: - One question at a time
-
-struct QuestionCard: View {
-    @Environment(AppModel.self) private var model
-    let question: Inference
-    @State private var other = ""
-    @State private var typing = false
-    private var isTyping: Bool { typing || model.questionReplyID == question.id }
-
-    var body: some View {
-        Card {
-            CardHeader(title: question.questionText(now: Date(), calendar: model.cal) ?? "", symbol: "questionmark.bubble.fill", color: .purple)
-            ForEach(question.evidence, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
-            HStack {
-                ForEach(question.answers.filter { $0.plainKey != "somethingelse" }, id: \.self) { a in
-                    Button(a) { withAnimation { model.resolveQuestion(question, a) } }.buttonStyle(.bordered)
-                }
-                Button("Something Else") {
-                    typing = !isTyping
-                    model.questionReplyID = nil
-                }.buttonStyle(.borderless)
-            }
-            .font(.subheadline)
-            if isTyping {
-                HStack {
-                    TextField("What happened?", text: $other).textFieldStyle(.roundedBorder)
-                    Button("Send") {
-                        let t = other
-                        other = ""
-                        typing = false
-                        model.resolveQuestion(question, "Something else")
-                        Task { await model.submit(t, source: .app, context: question.questionText(now: Date(), calendar: model.cal)) }
-                    }
-                    .disabled(other.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            Button("Not now") { model.dismissQuestion(question) }.font(.caption).buttonStyle(.borderless).foregroundStyle(.secondary)
-        }
-    }
-}
 
 // MARK: - Catch Up's two parts: what were you doing, and assumed time to confirm
 

@@ -199,10 +199,15 @@ public struct FeatureDollars: Hashable, Sendable {
     public var requests: Int
 }
 
+extension UsageRecord {
+    /// What the call cost on Hack Club AI or DeepSeek; nil on the Claude server.
+    public var dollars: Double? { HackClubAI.dollars(model: model, tokens: tokens) ?? DeepSeekAI.dollars(model: model, tokens: tokens) }
+}
+
 extension UsageLedger {
-    /// Dollars spent through Hack Club AI on `day`.
+    /// Dollars spent through Hack Club AI or DeepSeek on `day`.
     public func dollars(on day: Date, calendar: Calendar) -> Double {
-        records(on: day, calendar: calendar).reduce(0) { $0 + (HackClubAI.dollars(model: $1.model, tokens: $1.tokens) ?? 0) }
+        records(on: day, calendar: calendar).reduce(0) { $0 + ($1.dollars ?? 0) }
     }
 
     public func dailyDollars(lastDays n: Int, now: Date, calendar: Calendar) -> [DailyDollars] {
@@ -216,7 +221,7 @@ extension UsageLedger {
         let todays = records(on: day, calendar: calendar)
         return AIFeature.allCases.compactMap { f in
             let rs = todays.filter { $0.feature == f }
-            return rs.isEmpty ? nil : FeatureDollars(feature: f, dollars: rs.reduce(0) { $0 + (HackClubAI.dollars(model: $1.model, tokens: $1.tokens) ?? 0) },
+            return rs.isEmpty ? nil : FeatureDollars(feature: f, dollars: rs.reduce(0) { $0 + ($1.dollars ?? 0) },
                                                      requests: rs.count)
         }
         .sorted { $0.dollars > $1.dollars }

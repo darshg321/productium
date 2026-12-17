@@ -99,6 +99,19 @@ def test_task_approval_round_trip(client):
     assert client.post("/v1/wb/ops", headers=web, json=attach).json()["status"] == "pending"
 
 
+def test_handwriting_goes_as_its_picture(client):
+    web = browser(client)
+    stroke = {"id": "stroke", "type": "freedraw", "version": 1, "versionNonce": 5, "points": [[0, 0], [4, 2]]}
+    client.post("/v1/wb/scene", headers=web, json={"op": "push-00000001", "elements": [stroke]})
+    op = {"id": "op-inkink01", "kind": "create_task", "elementIds": ["stroke"], "versions": {"stroke": [1, 5]}}
+    assert client.post("/v1/wb/ops", headers=web, json=op).status_code == 409, "ink alone has nothing to read"
+    assert client.post("/v1/wb/ops", headers=web, json={**op, "inkFileIds": ["ink-00000001"]}).status_code == 409, "not uploaded"
+    assert client.post("/v1/wb/ops", headers=web, json={**op, "inkFileIds": ["../x"]}).status_code == 400
+    client.put("/v1/wb/files/ink-00000001", headers={**web, "content-type": "image/png"}, content=b"\x89PNG ink")
+    sent = client.post("/v1/wb/ops", headers=web, json={**op, "inkFileIds": ["ink-00000001"]}).json()
+    assert sent["status"] == "pending" and sent["fileIds"] == ["ink-00000001"] and "inkFileIds" not in sent
+
+
 def test_each_device_keeps_its_own_view(client):
     web = browser(client)
     assert client.get("/v1/wb/view/web-abcdefgh", headers=web).json() == {"view": None}

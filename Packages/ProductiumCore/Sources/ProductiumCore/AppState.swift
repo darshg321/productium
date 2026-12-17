@@ -69,7 +69,7 @@ public struct Feedback: Codable, Hashable, Identifiable, Sendable {
 
 public struct AppState: Codable, Sendable {
     /// 8 = v1.6, the first of the new line (`Migrations`); older stored data is refused with `BeforeBaseline`.
-    public static let schema = 20
+    public static let schema = 24
     public var schema = AppState.schema
     public var onboarded = false
     /// v1.2 Part 0: everything timed (classes, events, sessions, sleep, the log, the plan's blocks).
@@ -155,6 +155,10 @@ public struct AppState: Codable, Sendable {
     public var runaway: RunawayStop?
     /// v2.0 §5.6: closed days, the streak's freezes, bonuses and each day's hours (what levels are made of).
     public var ledger = DayLedger()
+    /// v2.1 §11.1: the daily reality checks, what autopilot had and what you said.
+    public var checks: [RealityCheck] = []
+    /// v2.1 §6.4: what you told the group you'd do.
+    public var commitments: [GroupCommitment] = []
 
     public var dumpState: DumpState {
         get {
@@ -260,6 +264,8 @@ public struct AppState: Codable, Sendable {
         paused = v(.paused, d.paused)
         runaway = v(.runaway, d.runaway)
         ledger = v(.ledger, d.ledger)
+        checks = list(.checks, d.checks)
+        commitments = list(.commitments, d.commitments)
         if stored < AppState.schema { Migrations.upgrade(&self, from: stored) }
     }
 
@@ -272,6 +278,7 @@ public struct AppState: Codable, Sendable {
 
     public mutating func prune(now: Date) {
         snoozed = snoozed.filter { $0.value > now.addingTimeInterval(-3600) }
+        checks = Array(checks.suffix(RealityChecks.kept))
         motion.removeAll { $0.end < now.addingTimeInterval(-14 * 86400) }
         prompts.prune(now: now)
         trace.prune(now: now)

@@ -213,7 +213,7 @@ final class BeliefTests: XCTestCase {
         b["study.schoolDayCapacity"] = x
         XCTAssertEqual(b["study.schoolDayCapacity"]?.confidence, .confirmed)
         x.value = 60; b["study.schoolDayCapacity"] = x
-        XCTAssertEqual(b["study.schoolDayCapacity"]?.disagreement, "You said 2 h, it's been 1 h lately")
+        XCTAssertEqual(b["study.schoolDayCapacity"]?.disagreement, "You said 2 hr, it's been 1 hr lately")
         b.reset("study.schoolDayCapacity")
         XCTAssertEqual(b["study.schoolDayCapacity"]?.confidence, .assumed)
         XCTAssertEqual(Beliefs.routines(Routine.defaults).first?.group, "routines")

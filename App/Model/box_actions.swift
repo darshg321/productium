@@ -26,6 +26,7 @@ extension AppModel {
         b.goals = state.goals
         b.places = state.placeBook
         b.categoryRules = state.categoryRules
+        b.terms = state.prefs.terms ?? []
         if let v = state.visits.last, v.departure == nil { b.here = v }
         return b
     }
@@ -46,6 +47,7 @@ extension AppModel {
         state.categories = b.categories
         state.categoryRules = b.categoryRules
         state.dayRules = b.dayRules
+        if b.terms != (state.prefs.terms ?? []) { state.prefs.terms = b.terms }
         if state.quickStarts != b.quickStarts { state.quickStarts = b.quickStarts }
     }
 
@@ -133,13 +135,15 @@ extension AppModel {
             let itemsBefore = state.items
             let beforeIds = Set(itemsBefore.map(\.id))
             var (applied, ops) = applyTurnOps(result, revised: revised, item: item, images: images, now: now)
-            // Sonnet's ops all failed or couldn't be read: nothing changed, so Opus reads the message once more.
+            // Sonnet's ops all failed or couldn't be read: nothing changed, so Opus reads the message once more
+            // (on DeepSeek too: Claude is the stronger second reader).
             if BoxRouting.shouldEscalate(route: route, asked: result.ops.count, receipt: applied, unreadable: result.unreadable.count) {
                 route = BoxRouting.route(text: text, images: images.count, retry: true)
                 boxStream = nil
                 let again = BoxTurn.request(state.conversation, context: context, text: text + "\n" + BoxRouting.retryNote(applied),
                                             images: images, model: route.model, effort: route.effort, canRevise: false, now: now)
-                if let second = try? await ClaudeClient.shared.send(again.0, feature: .box, read: { BoxResult.read($0, timeZone: tz) }) {
+                if let second = try? await ClaudeClient.shared.send(again.0, feature: .box, viaClaude: aiProvider == .deepseek,
+                                                                    read: { BoxResult.read($0, timeZone: tz) }) {
                     (req, content) = again
                     (result, res) = (second.value, second.response)
                     tokens = tokens + second.tokens

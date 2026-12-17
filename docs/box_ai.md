@@ -27,6 +27,9 @@ noun, `BoxSideOps.swift` (settings, screens), `refs.swift` (`Ref`); App `box_act
 `AIResponse` (`ai_response.swift`): the tool's input, else JSON repaired from the text (`StructuredRepair`,
 `LooseJSON`); `ModelText` cleans text the user sees.
 
+- Files (v2.1 §13 Q4: there's no school account or LMS link): the Inbox's file button takes a PDF, image or text
+  file. PDF pages go as images (`DumpBox.pdfPages` at most, so tables keep their layout), text goes into the box. A
+  school calendar or syllabus becomes `term add` per term (seasons) and `task add` per assignment.
 - `AppModel.submit` saves each message (including screenshots) to the outbox before sending it to Claude. Offline
   messages can be retried from the Inbox and retry on launch and refresh; duplicate failed sends reuse the item.
   Subscription limits defer sending until reset. Start buttons still work offline. `BoxReceipt.honest` reports failed
@@ -111,5 +114,20 @@ noun, `BoxSideOps.swift` (settings, screens), `refs.swift` (`Ref`); App `box_act
   $1 is spent in a day everything waits (`AppModel.aiAllowed`, `ClaudeClient.overBudget` → `AIError.overBudget`; Hack
   Club's own cap is $3, 402). Backups, the leaderboard and server usage still use the Productium server
   (`serverConfigured`).
+- DeepSeek (v2.1): the third choice under Provider (`AIProvider.deepseek`). claude-server serves Vercel AI Gateway's
+  Token Pass models next to Claude, so it's the same `/v1/messages`, API key and streaming; `DeepSeekAI.request` sends
+  every feature as `deepseek` with thinking on (`thinkingTokens` of room on top of max_tokens; thinking blocks are
+  dropped by `AIResponse`) and adds `DeepSeekAI.boxNotes` to the box's prompt (Claude's prompt is untouched). Its
+  constrained decoding writes only required keys, so tool and output schemas are rewritten: an all-optional object
+  (`fields`, a query's `range` / `filter`) becomes a free object whose description lists its keys, and other optional
+  keys become required and nullable; `AIResponse.candidates` drops the nulls.
+- DeepSeek never fails the student on its own: a call that errors or can't be read goes once more to Claude on the same
+  server (`ClaudeClient.complete(viaClaude:)`, `send`'s third try), and a box turn whose ops all failed is read again
+  by Claude Opus (`BoxRouting.shouldEscalate`, `send(viaClaude:)`). Spend is counted in dollars at list prices
+  (`DeepSeekAI.dollars`, about $0.001 a box turn, $0.003 for the weekly review); past `DeepSeekAI.dailyDollars` ($3)
+  in a day, calls go to Claude under its token budget. claude-server enforces the same $3 per key per UTC day
+  (`CLAUDE_SERVER_TOKEN_PASS_USD_DAILY`), and its token limits count Claude output only.
+- Evals on DeepSeek: `EVAL_AI=deepseek ./run.sh …`. The box evals retry like the app (an unreadable answer once,
+  and `BoxRouting.shouldEscalate` with its retry note, on Claude) and count escalated turns.
 - Everything user-facing the model returns is validated by code; never trust model numbers over data (e.g.
   scrolling minutes).

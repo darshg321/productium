@@ -37,3 +37,51 @@ html, body, #root { margin: 0; height: 100%; font: 15px -apple-system, BlinkMacS
   body { background: #121212; color: #e5e7eb; }
   .pair p { color: #9ca3af; }
 }
+
+/* v2.1 §4.2–4.3: the Today panel and the Details form. */
+.today { --island: #fff; --text: #1b1b1f; --hover: #f1f0ff; --primary: #6965db; --muted: #6b6b76;
+  position: absolute; top: 64px; right: 12px; bottom: 120px; width: min(320px, 80vw); overflow-y: auto; z-index: 4;
+  background: var(--island); color: var(--text); border-radius: 12px; padding: 12px 14px; box-shadow: 0 4px 24px rgba(0,0,0,.16);
+  font: 14px/1.4 system-ui, -apple-system, sans-serif; }
+.today.dark { --island: #232329; --text: #e3e3e8; --hover: #2e2d39; --primary: #a8a5ff; --muted: #a0a0ab; }
+.today header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.today header button { background: none; border: 0; color: var(--text); font-size: 20px; cursor: pointer; }
+.today h4 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+.today .muted { color: var(--muted); }
+.today .row { display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 8px 6px; border: 0; border-radius: 8px;
+  background: none; color: var(--text); text-align: left; font: inherit; }
+.today button.row { cursor: pointer; }
+.today button.row:hover { background: var(--hover); }
+.today .row span { color: var(--muted); white-space: nowrap; }
+.details h3 { margin: 6px 0 10px; font-size: 15px; }
+.details .kinds, .details .scale { display: flex; flex-wrap: wrap; gap: 6px; }
+.details .kinds button, .details .scale button, .details .actions button { padding: 8px 10px; min-height: 44px; border-radius: 8px;
+  border: 1px solid var(--hover); background: none; color: var(--text); font: inherit; cursor: pointer; }
+.details button.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.details .field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+.details .field span { color: var(--muted); font-size: 13px; }
+.details input[type=text], .details input[type=number] { padding: 10px; border-radius: 8px; border: 1px solid var(--hover);
+  background: none; color: var(--text); font: 16px system-ui, sans-serif; }
+.details .check { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
+.details .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.details .error { color: #db6965; }
+
+/* v2.1 §13 Q2: the tablet notebook's ink bar; no text selection or callouts from a long Pencil press. */
+.board.tablet { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.ink { --island: #fff; --text: #1b1b1f; --hover: #f1f0ff; --primary: #6965db;
+  position: absolute; right: 12px; top: 50%; transform: translateY(-50%); z-index: 5; display: flex; flex-direction: column;
+  align-items: center; gap: 4px; padding: 6px; background: var(--island); color: var(--text); border-radius: 14px;
+  box-shadow: 0 0 .93px rgba(0, 0, 0, .17), 0 0 3.13px rgba(0, 0, 0, .08), 0 7px 14px rgba(0, 0, 0, .05);
+  font: 12px/1 system-ui, -apple-system, sans-serif; }
+.ink.dark { --island: #232329; --text: #e3e3e8; --hover: #2e2d39; --primary: #a8a5ff; }
+.ink button { width: 56px; min-height: 44px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--text);
+  font: inherit; cursor: pointer; touch-action: manipulation; }
+.ink button.on { background: var(--hover); color: var(--primary); font-weight: 600; }
+.ink hr { width: 70%; margin: 2px 0; border: 0; border-top: 1px solid var(--hover); }
+.ink .dot { width: 30px; min-height: 30px; height: 30px; margin: 3px 0; border-radius: 50%; border: 3px solid var(--island);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .15); }
+.ink .dot.on { box-shadow: 0 0 0 2px var(--primary); }
+.ink .width span { display: block; margin: auto; border-radius: 50%; background: currentColor; }
+.ink.beside { right: calc(min(320px, 80vw) + 24px); }
+.lasso { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; overflow: visible; }
+.lasso path { fill: rgba(105, 101, 219, .06); stroke: #6965db; stroke-width: 1.5; stroke-dasharray: 6 4; stroke-linejoin: round; }

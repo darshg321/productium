@@ -1,10 +1,13 @@
 import SwiftUI
 import PhotosUI
+import PDFKit
+import UniformTypeIdentifiers
 import ProductiumCore
 
 struct DumpBox: View {
     @Environment(AppModel.self) private var model
     @State private var picks: [PhotosPickerItem] = []
+    @State private var importing = false
     @FocusState private var focused: Bool
     /// Typing stays in the view: writing each keystroke to `model.state` re-rendered every screen reading the state.
     /// The draft is saved once typing pauses, on send, and when the box goes away.
@@ -58,6 +61,9 @@ struct DumpBox: View {
                     Image(systemName: "photo.on.rectangle").font(.title3)
                 }
                 .accessibilityLabel("Add screenshots")
+                Button { importing = true } label: { Image(systemName: "doc.badge.plus").font(.title3) }
+                    .accessibilityLabel("Add a PDF or file")
+                VoiceButton()
                 Spacer()
                 if model.busy.contains(.dump) {
                     ProgressView()
@@ -99,6 +105,9 @@ struct DumpBox: View {
         }
         .animation(.easeOut(duration: 0.2), value: model.state.conversation.turns.count)
         .onChange(of: picks) { _, items in Task { await load(items) } }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image, .plainText], allowsMultipleSelection: true) { r in
+            if case .success(let urls) = r { importFiles(urls) }
+        }
         .onAppear {
             if !loaded { text = model.draftText; loaded = true }
         }
@@ -160,16 +169,51 @@ struct DumpBox: View {
     private func load(_ items: [PhotosPickerItem]) async {
         var out: [Data] = []
         for item in items {
-            guard let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data) else { continue }
-            let scale = min(1, 1280 / max(img.size.width, img.size.height))
-            let size = CGSize(width: img.size.width * scale, height: img.size.height * scale)
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1
-            let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
-            if let jpg = small.jpegData(compressionQuality: 0.75) { out.append(jpg) }
+            guard let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data),
+                  let jpg = Self.jpeg(img, side: 1280) else { continue }
+            out.append(jpg)
         }
         model.addDraftImages(out)
         picks = []
+    }
+
+    /// The most PDF pages one message takes.
+    static let pdfPages = 10
+
+    /// §13 Q4: a school calendar, syllabus or handout as a file. PDF pages go as images (tables keep their layout),
+    /// text files into the box.
+    private func importFiles(_ urls: [URL]) {
+        var out: [Data] = [], texts: [String] = []
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let type = UTType(filenameExtension: url.pathExtension)
+            if type?.conforms(to: .pdf) == true, let doc = PDFDocument(url: url) {
+                for i in 0..<max(0, min(doc.pageCount, Self.pdfPages - out.count)) {
+                    guard let page = doc.page(at: i) else { continue }
+                    let box = page.bounds(for: .mediaBox)
+                    let scale = 1568 / max(box.width, box.height, 1)
+                    let img = page.thumbnail(of: CGSize(width: box.width * scale, height: box.height * scale), for: .mediaBox)
+                    if let jpg = img.jpegData(compressionQuality: 0.75) { out.append(jpg) }
+                }
+            } else if type?.conforms(to: .image) == true, let data = try? Data(contentsOf: url), let img = UIImage(data: data),
+                      let jpg = Self.jpeg(img, side: 1568) {
+                out.append(jpg)
+            } else if let t = try? String(contentsOf: url, encoding: .utf8), !t.isEmpty {
+                texts.append(String(t.prefix(8000)))
+            }
+        }
+        if !out.isEmpty { model.addDraftImages(out) }
+        if !texts.isEmpty { text = ([text] + texts).filter { !$0.isEmpty }.joined(separator: "\n\n") }
+    }
+
+    static func jpeg(_ img: UIImage, side: CGFloat) -> Data? {
+        let scale = min(1, side / max(img.size.width, img.size.height, 1))
+        let size = CGSize(width: img.size.width * scale, height: img.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+            .jpegData(compressionQuality: 0.75)
     }
 }
 
@@ -292,5 +336,51 @@ struct ApprovalRow: View {
             }
             .font(.subheadline)
         }
+    }
+}
+
+/// v2.1 §11.2: hold to talk; what you said is one Box turn, like typing it.
+struct VoiceButton: View {
+    @Environment(AppModel.self) private var model
+    @State private var voice = VoiceInput.shared
+    @State private var held = false
+
+    var body: some View {
+        Image(systemName: voice.listening ? "waveform.circle.fill" : "mic.circle")
+            .font(.title2)
+            .foregroundStyle(voice.listening ? Color.red : Color.accentColor)
+            .symbolEffect(.variableColor.iterative, isActive: voice.listening)
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard !held else { return }
+                    held = true
+                    if !voice.listening { Task { await voice.start() } }
+                }
+                .onEnded { _ in
+                    held = false
+                    Task { await send() }
+                })
+            .accessibilityLabel(voice.listening ? "Stop and send" : "Hold to talk")
+            .accessibilityAddTraits(.isButton)
+            .overlay(alignment: .bottomLeading) {
+                if voice.listening && !voice.transcript.isEmpty {
+                    Text(voice.transcript).font(.caption).lineLimit(2).padding(8)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .frame(width: 260, alignment: .leading).offset(y: -44).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .onChange(of: model.voiceRequested) { _, asked in
+                guard asked else { return }
+                model.voiceRequested = false
+                Task { await voice.start() }
+            }
+            .onChange(of: voice.problem) { _, p in if let p { model.toast = p } }
+    }
+
+    private func send() async {
+        let said = await voice.stop()
+        guard !said.isEmpty else { return }
+        model.log(.box, "voice", ["characters": "\(said.count)"])
+        _ = await model.submit(said, source: .app)
     }
 }

@@ -27,8 +27,9 @@ struct ClaudeSettings: View {
             }
 
             Section {
-                LabeledContent("Inbox and Whiteboard", value: AIFeature.box.route.title)
-                LabeledContent("In the background", value: AIFeature.refine.route(hackClub: model.aiProvider == .hackClub).title)
+                LabeledContent("Inbox and Board", value: model.aiProvider == .deepseek ? DeepSeekAI.title : AIFeature.box.route.title)
+                LabeledContent("In the background", value: model.aiProvider == .deepseek ? DeepSeekAI.title
+                               : AIFeature.refine.route(hackClub: model.aiProvider == .hackClub).title)
             } header: { Text("Model") } footer: {
                 Text("What you type is read at low effort, so it answers quickly. The background model only runs after your task is already saved: a second look at a task's steps and the weekly review. If it's unavailable, what you saved stays as it is.")
             }
@@ -39,23 +40,6 @@ struct ClaudeSettings: View {
         .navigationTitle("Claude")
         .navigationBarTitleDisplayMode(.inline)
         .usageRefresh()
-    }
-}
-
-struct UsageView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List { UsageSections() }
-                .listStyle(.insetGrouped)
-                .navigationTitle("AI Usage")
-                .navigationBarTitleDisplayMode(.inline)
-                .usageRefresh()
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-        .presentationDetents([.medium, .large])
     }
 }
 
@@ -90,14 +74,14 @@ struct UsageMeterSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     BigValue(value: dollars ? dollarsLabel(model.dollarsToday) : tokensLabel(today.counted),
                              unit: dollars ? "spent today" : "output tokens today")
-                    Text(dollars ? "of a \(dollarsLabel(HackClubAI.dailyDollars)) daily limit" : "of a \(tokensLabel(ledger.dailyBudget)) daily budget")
+                    Text(dollars ? "of a \(dollarsLabel(model.dailyDollarLimit)) daily limit" : "of a \(tokensLabel(ledger.dailyBudget)) daily budget")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             .padding(.vertical, 6)
             if dollars {
                 usageChart(ledger.dailyDollars(lastDays: 7, now: now, calendar: cal).map { (day: $0.day, value: $0.dollars) },
-                           limit: HackClubAI.dailyDollars, unit: "Dollars")
+                           limit: model.dailyDollarLimit, unit: "Dollars")
             } else {
                 usageChart(week.map { (day: $0.day, value: Double($0.tokens)) }, limit: Double(max(1, ledger.dailyBudget)), unit: "Tokens")
             }
@@ -174,9 +158,11 @@ struct UsageBudgetSection: View {
         @Bindable var m = model
         if model.paysInDollars {
             Section {
-                LabeledContent("Daily limit", value: dollarsLabel(HackClubAI.dailyDollars))
+                LabeledContent("Daily limit", value: dollarsLabel(model.dailyDollarLimit))
             } header: { Text("Budget") } footer: {
-                Text("Once today's \(dollarsLabel(HackClubAI.dailyDollars)) is spent, everything that uses AI, the box included, waits until tomorrow.")
+                Text(model.aiProvider == .deepseek
+                     ? "Once today's \(dollarsLabel(model.dailyDollarLimit)) is spent, the rest of the day runs on Claude."
+                     : "Once today's \(dollarsLabel(model.dailyDollarLimit)) is spent, everything that uses AI, the box included, waits until tomorrow.")
             }
         } else {
             Section {
@@ -188,7 +174,7 @@ struct UsageBudgetSection: View {
                 Text("The box always works. Project steps and the weekly note wait until tomorrow once the budget is spent.")
             }
 
-            SubscriptionSection()
+            if model.aiProvider == .server { SubscriptionSection() }
         }
     }
 }
@@ -244,7 +230,7 @@ struct RecentRequestsSection: View {
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 1) {
-                            if let cost = HackClubAI.dollars(model: r.model, tokens: r.tokens) {
+                            if let cost = r.dollars {
                                 Text(dollarsLabel(cost)).font(.subheadline.monospacedDigit())
                                 Text("\(tokensLabel(r.tokens.counted)) out").font(.caption2).foregroundStyle(.secondary)
                             } else {
@@ -295,7 +281,7 @@ struct ProviderSection: View {
     var body: some View {
         @Bindable var m = model
         Section {
-            Picker("Claude runs on", selection: $m.aiProvider) {
+            Picker("AI runs on", selection: $m.aiProvider) {
                 ForEach(AIProvider.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             if model.aiProvider == .hackClub {
@@ -308,9 +294,14 @@ struct ProviderSection: View {
                 Link("Hack Club AI docs", destination: HackClubAI.docsURL)
             }
         } header: { Text("Provider") } footer: {
-            Text(model.aiProvider == .hackClub
-                 ? "The same model at the same effort, through ai.hackclub.com. Usage is counted in dollars, up to \(dollarsLabel(HackClubAI.dailyDollars)) a day. Backups and the leaderboard still use the Productium server."
-                 : "Claude runs through the Productium server, counted in tokens.")
+            switch model.aiProvider {
+            case .hackClub:
+                Text("The same model at the same effort, through ai.hackclub.com. Usage is counted in dollars, up to \(dollarsLabel(HackClubAI.dailyDollars)) a day. Backups and the leaderboard still use the Productium server.")
+            case .deepseek:
+                Text("DeepSeek does everything Claude does here, through the Productium server's Vercel AI Gateway, with the same API key. Counted in dollars, up to \(dollarsLabel(DeepSeekAI.dailyDollars)) a day; if DeepSeek fails or the day's limit is spent, Claude answers instead.")
+            case .server:
+                Text("Claude runs through the Productium server, counted in tokens.")
+            }
         }
     }
 }

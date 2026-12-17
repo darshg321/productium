@@ -26,6 +26,12 @@ struct ScreenTimeSettings: View {
                 ForEach(AppKind.allCases, id: \.self) { k in
                     LabeledContent(k.title, value: heard(k, log))
                 }
+                let triggers = model.automationsHeard
+                ForEach(PhoneTrigger.allCases, id: \.self) { t in
+                    LabeledContent(t.title, value: triggers[t.title].map { at in
+                        (Date().timeIntervalSince(at) >= PhoneTriggers.silentAfter ? "⚠ " : "✓ ") + "\(at.relativeDay) \(at.hm)"
+                    } ?? "Not set up")
+                }
             } header: { Text("Working?") } footer: {
                 Text("Open one of the apps for a few seconds, then come back: its kind shows when it opened and closed.")
             }
@@ -36,8 +42,8 @@ struct ScreenTimeSettings: View {
                     if log.measuresClosing || !model.appMinutesToday().isEmpty {
                         let apps = model.appMinutesToday()
                         let scrolling = apps.filter { model.appKind($0.app) == CategoryTree.scrolling }.reduce(0) { $0 + $1.minutes }
-                        LabeledContent("Scrolling", value: minutesLabel(scrolling, .long))
-                        LabeledContent("All apps", value: minutesLabel(apps.reduce(0) { $0 + $1.minutes }, .long))
+                        LabeledContent("Scrolling", value: minutesLabel(scrolling))
+                        LabeledContent("All apps", value: minutesLabel(apps.reduce(0) { $0 + $1.minutes }))
                     }
                 } header: { Text("Today") } footer: {
                     Text("“App is closed” can miss going Home or locking the phone, so a session with no clear end counts as your usual length (marked estimated), never the whole evening.")

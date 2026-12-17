@@ -193,7 +193,7 @@ public enum Knobs {
         return ClockText.timeOfDay(String(v[r]).replacingOccurrences(of: " ", with: ""))
     }
 
-    static func durationText(_ m: Int) -> String { m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) min" }
+    static func durationText(_ m: Int) -> String { minutesLabel(m) }
 
     public static func set(_ rawKey: String, _ value: String, by writer: Writer, in s: inout DumpState, now: Date,
                            calendar cal: Calendar) -> KnobResult {

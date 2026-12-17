@@ -2,6 +2,71 @@
 
 How it got here, by version. Current behaviour is in the other docs; this is only the record.
 
+## v2.1 (autopilot and a game worth playing: `plan_v2.1.md`, in progress)
+
+**Phase 1, front and centre (schema 21)**
+- The streak counts lit days: 15 minutes of work, a queue item done or the day confirmed lights one, with a flame
+  animation; repair within two days, two freezes, planned days off, a gold flame, a commitment (7 → 14 → 30 → 100).
+- A daily goal in XP (Casual · Regular · Serious · Intense) leads Today with the streak (`TodayHeader`); a stopped
+  work session pops its XP; the Live Activity fills today's XP toward the goal.
+- The Live Activity shows only when useful (a work session, paused, a class ending into free time, leaving, bedtime,
+  Free Now); leave and bedtime are pushed when no activity is up, so there are five notifications a day by default.
+  Untracked, assumed and question prompts are quiet by default.
+- Mood: four quadrants and a word; the morning notification asks it; a low-energy day asks three quarters of the goal
+  and puts light items first, and the toast says so.
+- Widgets: Streak, Today and Mood, through an App Group (to be confirmed with Impactor and SideStore).
+
+**Phase 2, autopilot on the phone (schema 22)**
+- Sensors draft, you confirm: weak sensed time and gaps (with what you usually do) are drafts, confirmed in the evening
+  deck (swipe right / fix / not sure), which replaces Close the Day's form; skipped ones become guesses at midnight.
+  Today shows "N drafts to confirm" in place of the gap strip, Catch Up and the question card; nothing is asked by
+  notification.
+- A daily reality check measures autopilot (Review: right N of M, per source).
+- Phone Trigger: charger at night and Sleep Focus start Sleep; home or school Wi-Fi ends the trip; a quiet automation
+  shows on Today.
+
+**Phase 3, autopilot on the laptop**
+- `productium-desk` (scripts/desk): windows, idle time, Firefox history, rules, then Claude (a screenshot only when the
+  text is ambiguous) label each 5 minutes; stretches reach the phone through the server as sensor time or drafts.
+  Only tracked results leave the laptop. Drifting inside a work session earns no XP and gets a desktop notification.
+
+**Phase 4, voice and the Board (schema 23)**
+- Five tabs with the Board in the middle; the iPad can install it (manifest, icon, offline service worker), the Pencil
+  draws while fingers pan, and another device pairs from the page.
+- Details after a task is added: 2–4 questions by kind on the Board's Today panel or the task screen; the estimate is
+  redone from your own minutes per page or question; Today mentions tasks starting soon without details.
+- Hold the mic to say what happened and what's due; the Voice widget and control open the app listening.
+
+**Phase 5, the game wider (schema 24)**
+- Three daily quests on Today; studying now with Join and a bonus for studying together; the weekly friend quest with
+  prewritten nudges; commitments the group sees, kept or missed; each member's week, season and (if shared) sleep.
+- Sleep is part of the game: tonight's target in the deck, the sleep streak, the Sleep skill, a bonus per night.
+- Seasons by school term: season XP and level, badges, the recap card, exam season; the week as a shareable image.
+
+**Phase 6, the iOS pass (the Rest split was dropped)**
+- Today in the order header → running → one alert → queue → drafts → the Box → quests; the floating tab bar shrinks
+  on scroll (iOS 26); "queue" on screen where it said "budget"; Close the Day's nudge points at the deck.
+- `scripts/test/screens.txt` walks every screen in light, dark and the largest text size (`appearance`, `textsize`
+  test commands) for review; onboarding in four screens and the List/Form restyle wait for that review.
+- After the first screenshot run: rows stack at the accessibility text sizes (`AdaptiveStack`); the week strip, hour
+  labels, chart axes and the queue ring stop growing where their geometry is fixed; Schedule opens at the current hour
+  (its scroll targets all sat at midnight); the queue is titled Queue and doesn't offer Start for what's running; a
+  goal's name and progress are kept apart; the Board's empty state has an Add Key action; no "sleep streak 0".
+- Darsh's review: one duration format everywhere ("25 min", "2 hr 30 min"; the planner goldens changed only in that);
+  on iOS 26 Today drops the running card for the tab bar accessory (now with Pause, and a tap for the full controls);
+  mood comes first on Today in the morning.
+- Setup in four screens (`OnboardingView`, setup version 6): your week (timetable photo, the server key inline, restore),
+  sleep, the group, then widgets + autopilot with the laptop's pairing code last; people already set up see the last
+  screen once. Goals come from the two-week suggestion, activities keep their defaults, scrolling apps are in Settings →
+  Screen Time, and Keep It Installed is a one-time Today card (`KeepInstalledCard`). Test command `setup N`, with
+  `scroll setupend` for the bottom of a screen; `textsize` reaches setup too. The group screen's button says Skip
+  until you're in one.
+- The Board on the phone (it flashed white, then went black and ignored touches in v2.0): the bundle's names carry a
+  content hash (the old `app.js` was served immutable, so a web view kept its first copy for a year); the page has an
+  error boundary and reports errors and `ready` to the app; a web process that dies is rebuilt once, then the Board
+  says so instead of staying black. CI opens the real Board: `ui-test.yml` `local_server` runs a copy of the server
+  with a throwaway key (`scripts/test/fake_upstream.py`) and `scripts/test/board.txt` waits on the page (`board N`).
+
 ## v1.9 (cleanup: `plan_v1.9.md`)
 
 No new features: bugs a full read of the code found, dead code removed, one implementation per job, files split by

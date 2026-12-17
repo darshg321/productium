@@ -37,6 +37,8 @@ public enum SetupProblems {
         public var healthWanted = false
         /// Health reads have worked but found nothing measured in the last 3 days.
         public var healthEmpty = false
+        /// v2.1 §5: when each Shortcuts automation was last heard ("Scrolling", "Charger Connected").
+        public var automationsHeard: [String: Date] = [:]
         public var now: Date
         public init(now: Date) { self.now = now }
     }
@@ -78,6 +80,13 @@ public enum SetupProblems {
                                     message: "Nothing came from Health for 3 days. In Health, tap your picture → Apps → Productium and turn everything on.",
                                     fix: .health, fixTitle: "Open Health"))
         }
+        for (name, heard) in x.automationsHeard.sorted(by: { $0.key < $1.key })
+            where x.now.timeIntervalSince(heard) >= PhoneTriggers.silentAfter {
+            let days = Int(x.now.timeIntervalSince(heard) / 86400)
+            out.append(SetupProblem(id: "silent.\(name)", title: "\(name) Automation Is Quiet",
+                                    message: "It hasn't run in \(days) days. Check it's still on in Shortcuts → Automation.",
+                                    fix: .shortcutsGuide, fixTitle: "Open the Guide"))
+        }
         return out
     }
 
@@ -106,8 +115,8 @@ public enum Recovery {
         switch status(serverConnected: serverConnected, serverAt: serverAt, now: now) {
         case .current: return nil
         case .notConnected: return "Add your Productium API key so a sealed copy is kept on the server."
-        case .never: return "No copy has reached the Productium server yet. Try Back Up Now."
-        case .stale: return "The last server copy is more than 3 days old. Try Back Up Now."
+        case .never: return "No copy has reached the Productium server yet. Open Backup and tap Back Up Now."
+        case .stale: return "The last server copy is more than 3 days old. Open Backup and tap Back Up Now."
         }
     }
 }

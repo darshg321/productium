@@ -3,6 +3,25 @@
 `server/` (Python, FastAPI) behind Caddy on the Pi. Its route list is the docstring at the top of
 `server/productium_server/app.py`; its port and body limits are `server/productium_server/defaults.py` (the one place).
 
+## v2.1: the laptop (plan_v2.1.md §3)
+
+`desk.py`: `POST /v1/desk/cards` (a Whiteboard session, so the laptop pairs with the same one-use code and never holds
+the API key) stores the laptop's tracked stretches, cleaned to id, times, activity, category, focus, confidence and a
+task id (`clean_card`: anything else, a screenshot, a title or a URL, is dropped); a stretch sent again replaces its
+card. `GET /v1/desk/cards?after=` (the phone) returns them with a cursor; cards are kept 14 days. `PUT /v1/desk/day`
+(the phone only) posts today's context (`DeskDay`), `GET` (the laptop, the Board) reads it. Caddy routes `/v1/desk/*` here.
+`POST /v1/desk/details` (the Board's Details panel, `clean_details`) queues task details; the phone pulls them
+(`GET ?after=`) and applies them (`TaskDetailEstimates.apply`). A signed-in browser can make a pairing code too
+("Add Another Device"). The Board is an installable web app: `server/web/public` (manifest, icons, `sw.js`: the page
+network first, assets cache first, the API never) is served at `/whiteboard/<name>`; the page has a Today panel
+(queue, streak, details). Every asset name carries a content hash
+(`build.mjs` writes the bundle's names into `index.html` and `sw.js`), because `/whiteboard/assets/*` is served immutable
+for a year and the app's web view has no service worker to refresh it. The page tells the app `ready` once loaded,
+`error:<message>` for an error and `crash:<message>` when one took it down (it then shows the message and Reload).
+
+v2.1 §6.4: the live day's `progress` may also carry `working`, `weekMinutes`, `sleepStreak` (only when shared),
+`seasonXP`, `lastSeasonXP` and up to five `commitments` (`clean_progress`; a v2.0 phone's day still lands).
+
 ## v2.0: the group (plan_v2.0.md §5.10)
 
 `POST /v1/g/:group/m/:member/nudge` (`{to, text}`, a line of up to 140 characters, `NUDGES_PER_DAY` per sender) and
@@ -50,11 +69,22 @@ as `/etc/caddy/<site>.caddy`, imported from `/etc/caddy/Caddyfile`:
   text tool, locked, so a tap writes a note; a + button opens a note sheet whose text lands in view below what's
   already there (never on top of another element); the menu keeps only Search, Theme and (in a browser) Disconnect; touch targets are
   44 px and the page honours the safe area and doesn't zoom on focus. Search (find text and jump to it) is Excalidraw's
-  own, in the menu. Desktop and tablets are unchanged.
+  own, in the menu. Desktop is unchanged.
+- Whiteboard on tablets (any touch screen that isn't a phone; iPadOS doesn't report the Pencil as a fine pointer): the
+  desktop Board (Excalidraw's toolbar and menu, the Today panel, Refine / Create Task / Attach, status) plus a notebook
+  like GoodNotes. Pen mode is on (the Pencil writes, fingers scroll and zoom), the page opens on the pen on paper
+  (`PAPER`, this device only), and an ink bar on the right (left of the Today panel when it's open) picks Pen, Marker,
+  Eraser or Lasso, the colour and the pen's width (kept in `localStorage`). Pen gestures (`src/ink.js`): a scribble over
+  ink erases what it covers; holding the pen still at the end of a stroke (`HOLD_MS`) turns it into a straight line,
+  rectangle, ellipse, triangle or a few straight segments; the lasso selects what a loop mostly encloses, and the pen on
+  a selection still moves it. One Undo puts the ink back. A long Pencil press doesn't select text or open a callout. Handwriting and
+  drawings in a selection sent to Tasks go as one PNG of them: the page uploads it as a file first and names it in the
+  op's `inkFileIds`, which the server adds to the op's `fileIds` once the file is there.
 - anything else → the install page (`/var/www/productium`, re-signed by `/opt/productium-ota`) on production, a 404
   on preview.
 - preview: `preview.productium.darsh.app` → its own copy on `defaults.PORT` + 1 (`install.sh preview`), deployed from
-  `dev`.
+  `dev`. Productium Dev talks to it (`ProductiumServer.server(forBundle:)`), so a dev build and its server come from
+  the same branch; its groups and backups stay on preview, and the keys are the same claude-server ones.
 
 Every route reads its body through one `read_body(request, limit)` (413 past the limit, checked while it streams;
 `Refused` errors become JSON) and authenticates through one dependency per kind of caller: `member_key` (a group

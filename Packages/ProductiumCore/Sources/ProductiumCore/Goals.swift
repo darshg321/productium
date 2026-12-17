@@ -86,7 +86,7 @@ public struct GoalProgress: Hashable, Sendable {
     /// 0…1 toward the target (at most: how much of the allowance is used).
     public var fraction: Double
 
-    /// "Study 1h 10 of 2h", "Scrolling 40m of 1h max", "2 of 3 tasks", "No untracked gaps over 15 min".
+    /// "Study · 1h 10m of 2h", "Scrolling · 40m of 1h max", "2 of 3 tasks", "No untracked gaps over 15 min".
     public var line: String {
         let g = goal
         switch g.measure {
@@ -94,8 +94,8 @@ public struct GoalProgress: Hashable, Sendable {
         case .tasksDone: return "\(value) of \(g.target) tasks"
         default:
             let name = g.title
-            return g.direction == .atLeast ? "\(name) \(minutesLabel(value)) of \(minutesLabel(g.target))"
-                                           : "\(name) \(minutesLabel(value)) of \(minutesLabel(g.target)) max"
+            return g.direction == .atLeast ? "\(name) · \(minutesLabel(value)) of \(minutesLabel(g.target))"
+                                           : "\(name) · \(minutesLabel(value)) of \(minutesLabel(g.target)) max"
         }
     }
 }

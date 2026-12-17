@@ -15,7 +15,13 @@ struct SettingsView: View {
                         IconTile(symbol: "bubble.left.and.bubble.right.fill", color: .teal, size: 56)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Claude").font(.title3.weight(.semibold))
-                            Text(claudeStatus).font(.subheadline).foregroundStyle(.secondary)
+                            // The whole line if it fits on one, else just the state before " · " ("Connected"): the
+                            // host name broke into hyphenated pieces at the largest sizes, and cutting it read as "pro…ctium".
+                            ViewThatFits(in: .horizontal) {
+                                Text(claudeStatus).lineLimit(1)
+                                Text(claudeStatus.components(separatedBy: " · ")[0]).fixedSize(horizontal: false, vertical: true)
+                            }
+                            .font(.subheadline).foregroundStyle(.secondary)
                             Text("\(model.usageLabel)\(model.paysInDollars ? "" : " tokens") used today")
                                 .font(.subheadline).foregroundStyle(Theme.meter(model.usageFraction))
                         }
@@ -30,7 +36,7 @@ struct SettingsView: View {
             }
 
             Section {
-                row("Sleep", "bed.double.fill", Theme.sleep, minutesLabel(p.sleepNeedMinutes, .long)) { SleepSettings() }
+                row("Sleep", "bed.double.fill", Theme.sleep, minutesLabel(p.sleepNeedMinutes)) { SleepSettings() }
                 row("Screen Time", "hourglass", Theme.screen, nil) { ScreenTimeSettings() }
                 row("Notifications", "bell.badge.fill", .red, model.state.integrations.notifications ? p.nudges.level.title : "Off") { NotificationsSettings() }
             }
@@ -56,12 +62,13 @@ struct SettingsView: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Settings")
-        .usageMeter()
+        // No usage ring in the toolbar: an unlabelled "0" beside the Claude row that already says "0 tokens used today".
     }
 
     private var claudeStatus: String {
         guard ClaudeClient.shared.isConfigured else { return "Not connected" }
         if model.aiProvider == .hackClub { return model.serverOnline == false ? "Offline. Check the internet connection." : "Hack Club AI" }
+        if model.aiProvider == .deepseek, model.serverOnline == true { return "\(DeepSeekAI.title) · \(ClaudeClient.shared.baseURL?.host ?? "")" }
         switch model.serverOnline {
         case true?: return "Connected · \(ClaudeClient.shared.baseURL?.host ?? "")"
         case false?: return "Offline. Check the internet connection."

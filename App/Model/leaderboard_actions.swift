@@ -127,6 +127,7 @@ extension AppModel {
         let now = Date()
         groupBoards[g.id] = board
         groupQuests[g.id] = GroupQuest.make(board, now: now, calendar: cal)
+        noteGame(board, for: g)
         let me = board.members.first { $0.id == g.memberId }
         guard let pick = me.flatMap({ GroupQuest.today($0, now: now, calendar: cal) }) else { return }
         let before = state.leaderboard.picks

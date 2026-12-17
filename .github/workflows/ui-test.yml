@@ -15,6 +15,10 @@ on:
       tz:
         description: The app's time zone
         default: America/Toronto
+      local_server:
+        description: Run a copy of the server on this Mac (the Board's page and API) and give the app its throwaway key
+        type: boolean
+        default: false
 
 jobs:
   simulator:
@@ -45,6 +49,21 @@ jobs:
             -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "BUILD SUCCEEDED" build.log
+      - name: Start a local server (the Board's page and API; a stand-in claude-server)
+        if: inputs.local_server
+        run: |
+          python3 -m venv /tmp/srv && /tmp/srv/bin/pip install -q -r server/requirements.txt
+          (cd server/web && npm ci --no-audit --no-fund --loglevel=error && node build.mjs)
+          nohup python3 scripts/test/fake_upstream.py 8799 > /tmp/upstream.log 2>&1 &
+          (cd server && PRODUCTIUM_SERVER_DATA=$(mktemp -d) PRODUCTIUM_SERVER_UPSTREAM=http://127.0.0.1:8799 \
+            PRODUCTIUM_SERVER_PORT=8798 nohup /tmp/srv/bin/python -m productium_server > /tmp/server.log 2>&1 &)
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8798/whiteboard && break; sleep 1; done
+          curl -sSf -o /dev/null http://127.0.0.1:8798/whiteboard
+          # Left idle while the app installs, the server's first answers took 11-22 s (past the app's 20 s timeout):
+          # a session now (key check included) warms it, and a ping every 2 s keeps both servers awake for the run.
+          curl -sSf -o /dev/null -w 'first session %{time_total}s\n' -X POST http://127.0.0.1:8798/v1/wb/session \
+            -H 'x-api-key: cs_ci-local-board' -H 'content-type: application/json' -d '{"label":"warm-up"}'
+          nohup sh -c 'while sleep 2; do curl -s -o /dev/null http://127.0.0.1:8798/health; curl -s -o /dev/null http://127.0.0.1:8799/v1/usage; done' >/dev/null 2>&1 &
       - name: Install and run the script
         env:
           INPUT_COMMANDS: ${{ inputs.commands }}
@@ -55,6 +74,7 @@ jobs:
           xcrun simctl install "$udid" build/Build/Products/Debug-iphonesimulator/Productium.app
           data=$(xcrun simctl get_app_container "$udid" "$APP_ID" data)
           mkdir -p "$data/Documents/test"
+          if [ "${{ inputs.local_server }}" = true ]; then printf 'cs_ci-local-board' > "$data/Documents/test/server-key.txt"; fi
           if [ -n "$INPUT_COMMANDS" ]; then printf '%s\n' "$INPUT_COMMANDS" > "$data/Documents/test/commands.txt"
           else cp "$INPUT_FILE" "$data/Documents/test/commands.txt"; fi
           echo "--- commands"; cat "$data/Documents/test/commands.txt"
@@ -78,6 +98,11 @@ jobs:
           grep "stop reason" out/lldb.txt 2>/dev/null | grep -qv SIGSTOP && { echo "--- crash (lldb)"; grep -v SIGSTOP out/lldb.txt | grep -A40 "stop reason" | head -60; }
           xcrun simctl io "$udid" screenshot out/system-final.png || true
           xcrun simctl spawn "$udid" log show --last 30m --style compact --predicate 'process == "Productium"' > out/app.log 2>/dev/null || true
+          # The Board's page runs in WebKit's own processes: a crash or a memory kill shows here, not in app.log.
+          xcrun simctl spawn "$udid" log show --last 30m --style compact \
+            --predicate 'process BEGINSWITH "com.apple.WebKit" OR (process == "Productium" AND subsystem == "com.apple.WebKit")' > out/webkit.log 2>/dev/null || true
+          cp /tmp/server.log out/server.log 2>/dev/null || true
+          [ "${{ inputs.local_server }}" = true ] && curl -s -o /dev/null -w 'server after the run: %{http_code} in %{time_total}s\n' http://127.0.0.1:8798/health || true
           sleep 8   # crash reports are written a few seconds after the crash
           find ~/Library/Logs/DiagnosticReports -name '*.ips' -newer build.log 2>/dev/null | while read -r f; do
             grep -q 'Productium' "$f" && cp "$f" out/

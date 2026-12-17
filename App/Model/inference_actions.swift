@@ -34,8 +34,9 @@ extension AppModel {
                             workouts: workouts, nights: state.health.suffix(3))
     }
 
-    /// N: run the detectors; sure ones log themselves (as sensor time you can fix), fairly sure ones become the one
-    /// question, guesses are left as hints.
+    /// N: run the detectors; sure ones log themselves (as sensor time you can fix). v2.1 §2.1: fairly sure ones that only
+    /// add time are logged as drafts (their confidence under `Autopilot.strong`), the rest wait in the evening deck;
+    /// nothing is asked. Guesses are left as hints.
     func runInferences(forceSensors: Bool = false) async {
         let now = Date()
         let sig = await signals(now: now, forceSensors: forceSensors)
@@ -48,9 +49,9 @@ extension AppModel {
         let found = InferenceEngine.run(input)
         for i in found where i.band == .auto && trusted { applyInference(i, answer: nil) }
         let asks = found.filter { $0.band == .ask || ($0.band == .auto && !trusted && $0.question != nil) }
-        let today = asks.filter { $0.isToday(now, cal) }
-        let older = asks.filter { !$0.isToday(now, cal) }
-        let pending = [InferenceAnswers.next(today), InferenceAnswers.next(older)].compactMap { $0 }
+        for i in asks where Autopilot.draftable(i) { applyInference(i, answer: nil) }
+        let pending = asks.filter { !Autopilot.draftable($0) && $0.question != nil }
+            .sorted { ($0.kind == .contradiction ? 0 : 1, $0.interval.start) < ($1.kind == .contradiction ? 0 : 1, $1.interval.start) }
         let previous = Set(state.inference.pending.map(\.id))
         state.inference.pending = pending
         for q in pending where !previous.contains(q.id) {
@@ -76,13 +77,6 @@ extension AppModel {
         commit(.save, log: LogLine(.sensor, "inference_applied", ["kind": i.kind.rawValue, "answer": answer ?? "auto"]))
     }
 
-    /// The question waiting now, as a notification (N7).
-    func questionNudges(now: Date) -> [PlannedNudge] {
-        guard let q = state.inference.pending.first, q.isToday(now, cal), let text = q.question else { return [] }
-        let plan = q.kind == .contradiction
-        return [PlannedNudge(id: "track.\(plan ? "qplan" : "qyes").\(q.id)", kind: .question, at: now.addingTimeInterval(60), title: text,
-                             body: q.evidence.joined(separator: " · "), window: q.interval)]
-    }
 
     /// An answer from the card or the notification. "Something else" goes to the box as text.
     func answerQuestion(_ action: NotificationAction, id: String, text: String) {

@@ -42,6 +42,7 @@ struct GroupView: View {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 12) {
                                 quest(g)
+                                if d == day, model.cal.isDateInToday(d) { GroupGameCard(group: g, board: board?.groupId == g.id ? board?.value : nil) }
                                 members(g, on: d)
                             }
                             .padding(.horizontal, 16)
@@ -58,7 +59,7 @@ struct GroupView: View {
                 .tabViewStyle(.page(indexDisplayMode: .never))
             } else {
                 ScrollView {
-                    TitledCard("Groups") {
+                    Card {
                         Text("See each other's schedules, planned and actual, and pick one task a day for each other. Finished picks fill the group's weekly quest.")
                         Button("Start or Join a Group") { adding = true }.buttonStyle(.borderedProminent)
                     }
@@ -217,10 +218,19 @@ private struct GroupMemberCard: View {
                     RingArc(progress: p.share == 0 ? 0 : min(1, Double(p.done) / Double(p.share)), color: RingStyle.work, lineWidth: 6)
                         .frame(width: 56, height: 56)
                     VStack(spacing: 3) {
-                        stat("Budget", p.budgetLine, RingStyle.work)
+                        stat("Queue", p.budgetLine, RingStyle.work)
                         stat("Level", p.levelLine, .primary)
                         stat("Closed", p.closedToday(Date(), calendar: model.cal) ? "Today" : "\(p.streak) in a row", .primary)
-                        if !isYou { stat("Both Closed", "\(model.sharedStreak(with: member)) in a row", .green) }
+                        if !isYou { stat("Both Lit", "\(model.sharedStreak(with: member)) in a row", .green) }
+                    }
+                }
+                // v2.1 §6.4: the weekly recap: this week's hours, sleep streak, season against last, commitments.
+                VStack(spacing: 3) {
+                    if let w = p.weekMinutes { stat("This Week", Levels.hours(w), .primary) }
+                    if let s = p.sleepStreak, s > 0 { stat("Sleep", "\(s) nights on target", .indigo) }
+                    if let s = p.seasonXP { stat("Season", "\(s) XP" + (p.lastSeasonXP.map { " · last \($0)" } ?? ""), .purple) }
+                    ForEach(p.commitments ?? [], id: \.text) { c in
+                        stat(c.kept == true ? "Kept" : c.kept == false ? "Missed" : "Committed", c.text, c.kept == true ? .green : .secondary)
                     }
                 }
                 if live, let current = activity.current {

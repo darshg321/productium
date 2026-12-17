@@ -3,15 +3,15 @@ import Charts
 import UniformTypeIdentifiers
 import ProductiumCore
 
-// Today is "now", top to bottom (v2.0 §5.11): what's running or paused, the Box, one alert at most, the budget ring
-// with its queue and "When you're ahead", the gaps to label, Close the Day in the evening, then Start / Switch To.
-// How the day and week went is Review.
+// Today is "now", top to bottom (v2.1 §10.2): the streak and today's XP, mood in the morning, what's paused (what's
+// running is in the tab bar's accessory on iOS 26, a card before it), one alert at most,
+// the queue (with "When you're ahead"), today's drafts, the Box, the quests, Confirm Today in the evening, then Start /
+// Switch To and mood. How the day and week went is Review.
 
 struct TodayView: View {
     @Environment(AppModel.self) private var model
     @Binding var showGroup: Bool
     @State private var now = Date()
-    @State private var showingWhiteboard = false
     /// The cards below the box recompute the day's log; they refresh every 30 s, but not while you type.
     private let tick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
@@ -19,6 +19,8 @@ struct TodayView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
+                    // §9, Darsh: mood is the morning's first tap; later it waits at the bottom.
+                    let morning = (4..<12).contains(model.cal.component(.hour, from: now))
                     VStack(alignment: .leading, spacing: 22) {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
@@ -38,8 +40,13 @@ struct TodayView: View {
                             }
                             .padding(.horizontal, 4)
                             .animation(.default, value: model.aiWorking)
-                            if let r = model.running { RunningCard(entry: r) } else if let p = model.state.paused { PausedCard(paused: p, now: now) }
-                            DumpBox()
+                            .id("top")
+                            TodayHeader(now: now)
+                            if morning { MoodButtons(now: now) }
+                            // On iOS 26 what's running lives in the tab bar's accessory (tap it for the full controls).
+                            if let r = model.running {
+                                if #available(iOS 26.0, *) {} else { RunningCard(entry: r) }
+                            } else if let p = model.state.paused { PausedCard(paused: p, now: now) }
                             // One alert at most: the most pressing thing waiting on you.
                             if let stop = model.state.runaway {
                                 RunawayCard(stop: stop)
@@ -47,9 +54,8 @@ struct TodayView: View {
                                 AlertCard(now: now)
                             } else if let a = model.approvals.first(where: { $0.turnId == nil }) {
                                 Card { ApprovalRow(approval: a) }
-                            } else if let q = model.state.inference.pending.first {
-                                QuestionCard(question: q)
                             }
+                            CheckCard()
                         }
                         if let feel = model.feelToAsk {
                             SessionFeelCard(entry: feel)
@@ -57,11 +63,14 @@ struct TodayView: View {
                             ProgressAskCard(item: ask.item)
                         }
                         BudgetCard(now: now).id("upnext")
-                        GapStrip(now: now).id("gaps")
+                        DraftsCard(now: now).id("gaps")
+                        DetailsMention(now: now)
+                        DumpBox().id("box")
+                        QuestsCard()
+                        KeepInstalledCard()
                         CloseDayCard(now: now).id("tomorrow")
                         StartList(now: now).id("grid")
-                        MoodButtons(now: now)
-                        CatchUpCard(now: now)
+                        if !morning { MoodButtons(now: now) }
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 32)
@@ -80,12 +89,10 @@ struct TodayView: View {
             .navigationTitle("Today")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("Whiteboard", systemImage: "rectangle.dashed") { showingWhiteboard = true }
                     Button("Group", systemImage: "person.2") { showGroup = true }
                 }
             }
-            .fullScreenCover(isPresented: $showingWhiteboard) { WhiteboardView() }
-            .sheet(isPresented: Bindable(model).showCloseDay) { CloseDaySheet() }
+            .sheet(isPresented: Bindable(model).showCloseDay) { CloseDaySheet().modifier(TestTextSize(size: model.testTextSize)) }
         }
     }
 }

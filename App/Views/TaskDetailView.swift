@@ -43,16 +43,16 @@ struct TaskDetailView: View {
                         LabeledContent("Extended From", value: from.dayAndDate)
                     }
                     extensionRows(item)
-                    LabeledContent("Estimated Work", value: minutesLabel(total, .long))
+                    LabeledContent("Estimated Work", value: minutesLabel(total))
                     if let start = item.notBefore {
                         LabeledContent("Not Before", value: "\(start.dayAndDate), \(start.hm)")
                     }
                     if let bounds = item.estimateBounds {
-                        LabeledContent("Estimate Range", value: "\(minutesLabel(bounds.lower, .long))–\(minutesLabel(bounds.upper, .long))")
+                        LabeledContent("Estimate Range", value: "\(minutesLabel(bounds.lower))–\(minutesLabel(bounds.upper))")
                     }
                     let todayMinutes = model.state.studyMinutesLeftToday(for: ids, now: Date(), calendar: model.cal)
                     if todayMinutes > 0 {
-                        LabeledContent("Scheduled Today", value: minutesLabel(todayMinutes, .long))
+                        LabeledContent("Scheduled Today", value: minutesLabel(todayMinutes))
                     }
                     let goals = Levels.skillGoals(model.state.goals)
                     if !goals.isEmpty {
@@ -68,21 +68,23 @@ struct TaskDetailView: View {
                     let logged = TaskProgress.logged(item.id, entries: model.state.entries, now: Date())
                     let left = TaskProgress.remaining(item, entries: model.state.entries, now: Date())
                     if logged > 0 {
-                        LabeledContent("Logged So Far", value: minutesLabel(logged, .long))
-                        if item.isOpen { LabeledContent("About Left", value: minutesLabel(left, .long)) }
+                        LabeledContent("Logged So Far", value: minutesLabel(logged))
+                        if item.isOpen { LabeledContent("About Left", value: minutesLabel(left)) }
                     }
                     if let original = item.originalEstimate, original != item.estimateMinutes {
-                        LabeledContent("First Estimate", value: minutesLabel(original, .long))
+                        LabeledContent("First Estimate", value: minutesLabel(original))
                     }
                     if !item.topics.isEmpty {
                         LabeledContent("Covers", value: item.topics.joined(separator: ", "))
                     }
                 } footer: {
                     if let short = model.state.plan.shortfalls[item.id], short > 0 {
-                        Label("About \(minutesLabel(short, .long)) of this doesn't fit before it's due.", systemImage: "exclamationmark.triangle.fill")
+                        Label("About \(minutesLabel(short)) of this doesn't fit before it's due.", systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(Theme.alert)
                     }
                 }
+
+                if item.isOpen && item.kind != .chore { TaskDetailsSection(item: item).id(item.details) }
 
                 if !steps.isEmpty {
                     Section("Steps") {
@@ -108,7 +110,7 @@ struct TaskDetailView: View {
                 if !planned.isEmpty {
                     Section("Planned Sessions") {
                         ForEach(planned.prefix(8)) { b in
-                            LabeledContent("\(b.start.dayAndDate), \(b.start.hm)", value: minutesLabel(b.minutes, .long))
+                            LabeledContent("\(b.start.dayAndDate), \(b.start.hm)", value: minutesLabel(b.minutes))
                         }
                     }
                 }
@@ -119,13 +121,13 @@ struct TaskDetailView: View {
                         ForEach(r.changes ?? [], id: \.stepId) { c in
                             let step = model.state.items.first { $0.id == c.stepId }
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("\(step?.title ?? "Step"): \(step.map { minutesLabel($0.estimateMinutes, .long) } ?? "?") → \(c.low)–\(c.high) min, likely \(c.minutes)")
+                                Text("\(step?.title ?? "Step"): \(step.map { minutesLabel($0.estimateMinutes) } ?? "?") → \(c.low)–\(c.high) min, likely \(c.minutes)")
                                     .font(.subheadline)
                                 Text(c.why).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         ForEach(r.newSteps ?? [], id: \.title) { n in
-                            Label("Add “\(n.title)” · \(minutesLabel(n.minutes, .long))", systemImage: "plus").font(.subheadline)
+                            Label("Add “\(n.title)” · \(minutesLabel(n.minutes))", systemImage: "plus").font(.subheadline)
                         }
                         HStack(spacing: 16) {
                             Button("Apply") { model.applyRefinement(item.id) }

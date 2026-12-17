@@ -61,6 +61,10 @@ final class ExportTests: XCTestCase {
         s.appOpens = [now]
         s.insightAt = now
         s.ledger.closed = [DayKeys.key(now, Fx.cal)]
+        s.ledger.lit = [DayKeys.key(now, Fx.cal)]
+        s.ledger.daysOff = [DayKeys.key(now.addingTimeInterval(86400), Fx.cal)]
+        s.ledger.repaired = ["2026-11-01": "2026-11-02"]
+        s.ledger.streakGoal = 14
         s.ledger.freezes = 1
         s.ledger.days[DayKeys.key(now, Fx.cal)] = DayXP(mark: 7, work: 95, goals: [UUID(): 60])
         s.ledger.reflections[DayKeys.key(now, Fx.cal)] = DayReflection(mood: 4, energy: 3, note: "Soccer ran late")

@@ -128,10 +128,10 @@ struct WhereSection: View {
                         Text("\(i + 1)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).frame(width: 20, alignment: .leading)
                         Text(r.name).lineLimit(1)
                         Spacer()
-                        Text(minutesLabel(r.minutes, .long)).monospacedDigit().foregroundStyle(.secondary)
+                        Text(minutesLabel(r.minutes)).monospacedDigit().foregroundStyle(.secondary)
                     }
                     if !r.top.isEmpty {
-                        Text(r.top.map { "\(model.state.categories.node($0.0)?.name ?? $0.0) \(minutesLabel($0.1, .long))" }.joined(separator: " · "))
+                        Text(r.top.map { "\(model.state.categories.node($0.0)?.name ?? $0.0) \(minutesLabel($0.1))" }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary).padding(.leading, 20)
                     }
                 }

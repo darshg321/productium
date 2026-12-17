@@ -35,7 +35,7 @@ struct GoalsEditor: View {
                 Text("\(Levels.hours(overall.toNext)) to Level \(overall.level + 1) · today \(Levels.hours(recent.today)) · this week \(Levels.hours(recent.week))")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if overall.bonus > 0 { Text("+\(overall.bonus) bonus XP, kept apart from hours").font(.caption).foregroundStyle(.secondary) }
-                Label(model.streak == 0 ? "Close a day to start a streak" : "\(model.streak) closed day\(model.streak == 1 ? "" : "s") in a row"
+                Label(model.streak == 0 ? "\(Streaks.litMinutes) minutes of work starts a streak" : "\(model.streak) day\(model.streak == 1 ? "" : "s") in a row"
                       + (model.state.ledger.freezes > 0 ? " · \(model.state.ledger.freezes) freeze\(model.state.ledger.freezes == 1 ? "" : "s") banked" : ""),
                       systemImage: "flame").font(.subheadline)
             }
@@ -87,7 +87,7 @@ struct GoalsEditor: View {
                 .font(.subheadline).foregroundStyle(.secondary)
             if let goal, goal.target > 0 {
                 let p = model.progress(goal)
-                Text("This \(goal.period.rawValue): \(minutesLabel(p.value, .long)) of \(minutesLabel(goal.target, .long))")
+                Text("This \(goal.period.rawValue): \(minutesLabel(p.value)) of \(minutesLabel(goal.target))")
                     .font(.caption).foregroundStyle(p.met ? Color.green : Color.secondary)
             }
         }
@@ -122,7 +122,7 @@ struct GoalForm: View {
                 Section {
                     Toggle("This Is a Limit", isOn: $isLimit)
                     if isLimit {
-                        Stepper(value: $minutes, in: 15...600, step: 15) { LabeledContent("At Most a Day", value: minutesLabel(minutes, .long)) }
+                        Stepper(value: $minutes, in: 15...600, step: 15) { LabeledContent("At Most a Day", value: minutesLabel(minutes)) }
                     } else {
                         Stepper(value: $hours, in: 0.5...40, step: 0.5) { LabeledContent("Weekly Target", value: Levels.hours(Int(hours * 60))) }
                     }

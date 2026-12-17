@@ -9,11 +9,12 @@ import ProductiumCore
 ///   scenario <fresh|today|history|evening|alerts|leaderboard>   reset   tab <today|schedule|tasks|review|group|settings>
 ///   open <productium://…>   say <text>   start <title>   start-next   stop   mood <1-5>   confirm-today   approve   decline
 ///   answer <yes|no|skipped|sick|no-school>   dismiss   scroll <card>   review   now <action>   backup
-///   refresh   replan   learn   leaderboard   server   wait <seconds>   shot <name>   dump <name>
+///   refresh   replan   learn   leaderboard   server [http://127.0.0.1:PORT]   board [seconds]   wait <seconds>
+///   shot <name>   dump <name>
 @MainActor
 final class TestHooks {
     /// The `.id`s `scroll` can reach: Today's (today_view) and Review's cards.
-    static let cards: Set<String> = ["upnext", "grid", "gaps", "tomorrow", "week", "where", "mood", "note", "progress", "time", "group"]
+    static let cards: Set<String> = ["top", "upnext", "grid", "gaps", "box", "tomorrow", "week", "where", "mood", "note", "progress", "time", "group", "setupend"]
 
     static let shared = TestHooks()
     private var started = false
@@ -41,7 +42,9 @@ final class TestHooks {
 
     private func runInbox(_ model: AppModel) async {
         running = true
-        defer { running = false }
+        // A run takes minutes: keep the screen on so Auto-Lock doesn't suspend the app halfway through.
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { running = false; UIApplication.shared.isIdleTimerDisabled = false }
         guard let text = try? String(contentsOf: inbox, encoding: .utf8) else { return }
         try? FileManager.default.removeItem(at: inbox)
         var out: [String] = []
@@ -69,13 +72,19 @@ final class TestHooks {
             m.finishSetup()
             await settle(1.2)
             return "ok"
+        case "setup":
+            // v2.1 §10.2: onboarding's screens, by number from 0, after `reset`.
+            guard let n = Int(arg) else { return "error: setup N" }
+            m.testSetupPage = n
+            await settle(0.6)
+            return "ok"
         case "reset":
             dismissSheets()
             m.loadScenario(AppState())
             await settle(1)
             return "ok"
         case "tab":
-            let tabs = ["today", "schedule", "tasks", "review", "group", "settings"]
+            let tabs = ["today", "schedule", "board", "tasks", "review", "group", "settings"]
             guard tabs.contains(arg) else { return "error: tabs are " + tabs.joined(separator: ", ") }
             dismissSheets()
             m.deepLink = "productium://\(arg)"
@@ -163,18 +172,50 @@ final class TestHooks {
             return "ok"
         case "server":
             // The key arrives as Documents/test/server-key.txt (scripts/test/connect-server.sh) and goes straight to the
-            // Keychain; it's never echoed. The address is always the Productium server.
+            // Keychain; it's never echoed. The address is the Productium server, or with an argument a server on this
+            // Mac (loopback only: the CI simulator's copy, ui-test.yml `local-server`).
+            if !arg.isEmpty {
+                guard let url = URL(string: arg), url.scheme == "http", ["127.0.0.1", "localhost"].contains(url.host ?? "")
+                else { return "error: server [http://127.0.0.1:PORT]" }
+                ClaudeClient.testServer = url
+            }
             let file = Self.dir.appendingPathComponent("server-key.txt")
             if let key = (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
                 ClaudeClient.shared.apiKey = key
             }
             try? FileManager.default.removeItem(at: file)
             guard ClaudeClient.shared.isConfigured else { return "error: no key (push server-key.txt first)" }
+            // The local copy has no claude-server behind it; the Whiteboard routes are what it's for.
+            if ClaudeClient.testServer != nil { return "ok: local server" }
             let check = await ClaudeClient.shared.verify()
             m.serverOnline = check == .ok
             return check == .ok ? "ok: connected to \(ClaudeClient.shared.baseURL?.host ?? "")" : "error: \(check) (online?)"
+        case "board":
+            // Opens the Board and waits (default 30 s) for its page to say it loaded; fails with the page's own error.
+            dismissSheets()
+            m.deepLink = "productium://board"
+            let limit = Double(arg) ?? 30
+            var waited = 0.0
+            while waited < limit, m.boardStatus != "ready", !(m.boardStatus ?? "").hasPrefix("error") {
+                await settle(0.5)
+                waited += 0.5
+            }
+            if m.boardStatus == "ready" { return "ok: ready after \(Int(waited)) s" }
+            return "error: board \(m.boardStatus ?? "never opened")\(waited >= limit ? " after \(Int(limit)) s" : "")"
         case "wait":
             await settle(Double(arg) ?? 1)
+            return "ok"
+        case "appearance":
+            // v2.1 §10.2: every screen in light and dark.
+            guard ["light", "dark"].contains(arg) else { return "error: appearance light|dark" }
+            window?.overrideUserInterfaceStyle = arg == "dark" ? .dark : .light
+            await settle(0.6)
+            return "ok"
+        case "textsize":
+            // v2.1 §10.2: and at the largest Dynamic Type.
+            guard ["default", "largest"].contains(arg) else { return "error: textsize default|largest" }
+            m.testTextSize = arg == "largest" ? .accessibility5 : nil
+            await settle(0.8)
             return "ok"
         case "shot":
             await settle(0.4)

@@ -23,6 +23,8 @@ enum LocalStore {
         /// When "Opened an App" last sent the literal "App" (its App field isn't Shortcut Input).
         static let appLiteralAt = "apps.literalAt"
         static let setupVersion = "setup.version"
+        /// v2.1 §10.2: the one-time Keep It Installed card on Today was dismissed.
+        static let keepInstalledSeen = "setup.keepInstalledSeen"
         static let serverReset = "box.serverReset"
         /// Before 1.9, per-day scrolling pause counters; cleared at launch.
         static let oldPausesPrefix = "friction.pauses."
@@ -42,5 +44,13 @@ enum LocalStore {
         static let alarmLedger = "alarms.ledger"
         static let reminderList = "reminders.listId"
         static let latestRelease = "update.latestRelease"
+        /// v2.1 §2.5: the last day whose unanswered gaps became their guess.
+        static let deckGuessed = "deck.guessed"
+        /// v2.1 §5: when each Shortcuts trigger last ran, by its title.
+        static let automationsHeard = "automations.heard"
+        /// v2.1 §3: the last laptop card pulled (`DeskCardList.cursor`).
+        static let deskCursor = "desk.cursor"
+        /// v2.1 §4.3: the last details answer pulled from the Board.
+        static let detailsCursor = "desk.detailsCursor"
     }
 }

@@ -4,7 +4,7 @@ import Foundation
 // order. Each piece gets a guess to accept or change; "Not sure" leaves it unlabelled; an unanswered piece stays a gap.
 
 public struct GapGuess: Hashable, Sendable {
-    public enum Why: String, Sendable { case usual, place }
+    public enum Why: String, Sendable { case usual, place, often }
     public var title: String
     public var category: CategoryID
     public var why: Why
@@ -136,45 +136,70 @@ public enum GapPieces {
     /// Days of history a guess reads, and how many of them must agree.
     static let historyDays = 28, agreeing = 3
 
-    /// A guess for each unanswered piece: what you usually do at that place, else at that hour (on at least three of
-    /// the last 28 days, for at least a third of the piece). Sleep, classes, tasks and unlabelled time are never guessed.
-    public static func guessed(_ pieces: [GapPiece], entries: [Entry], tree: CategoryTree, place: (DateInterval) -> UUID? = { _ in nil },
-                               calendar cal: Calendar) -> [GapPiece] {
-        guard let first = pieces.map(\.start).min() else { return pieces }
+    /// What you told about yourself in the 28 days before `first`: the history every guess reads. Sleep, classes,
+    /// tasks, plans and unlabelled time are never guessed.
+    static func history(before first: Date, entries: [Entry], tree: CategoryTree) -> [Entry] {
         let from = first.addingTimeInterval(-Double(historyDays) * 86400)
-        let past = entries.filter { e in
+        return entries.filter { e in
             guard let end = e.end, e.repeats == nil, e.source == .you, e.taskId == nil, end <= first, e.start >= from else { return false }
             return !e.saidAhead && e.category != CategoryTree.unlabelled && !tree.isUnder(e.category, CategoryTree.sleep)
                 && !tree.isUnder(e.category, CategoryTree.school)
         }
+    }
+
+    /// Activities of `es` done at the hour of `p` (for at least a third of it), with the days they were, most days first.
+    static func usual(_ es: [Entry], at p: DateInterval, calendar cal: Calendar) -> [(entry: Entry, days: Int)] {
         func clock(_ d: Date) -> Int { cal.component(.hour, from: d) * 60 + cal.component(.minute, from: d) }
-        func best(_ es: [Entry], overlapping p: GapPiece?) -> Entry? {
-            var days: [String: Set<Date>] = [:], latest: [String: Entry] = [:]
-            for e in es {
-                if let p {
-                    var s = clock(e.start), en = s + e.minutes()
-                    let ps = clock(p.start), pe = ps + p.minutes
-                    if en <= ps { s += 1440; en += 1440 }
-                    let shared = min(en, pe > ps ? pe : pe + 1440) - max(s, ps)
-                    guard shared * 3 >= min(p.minutes, e.minutes()) , shared > 0 else { continue }
-                }
-                let k = ActivityIdentity.key(e.title)
-                days[k, default: []].insert(cal.startOfDay(for: e.start))
-                if (latest[k]?.start ?? .distantPast) < e.start { latest[k] = e }
-            }
-            return days.filter { $0.value.count >= agreeing }.max { ($0.value.count, $1.key) < ($1.value.count, $0.key) }
-                .flatMap { latest[$0.key] }
+        let ps = clock(p.start), pm = Int((p.duration / 60).rounded()), pe = ps + pm
+        var days: [String: Set<Date>] = [:], latest: [String: Entry] = [:]
+        for e in es {
+            var s = clock(e.start), en = s + e.minutes()
+            if en <= ps { s += 1440; en += 1440 }
+            let shared = min(en, pe > ps ? pe : pe + 1440) - max(s, ps)
+            guard shared * 3 >= min(pm, e.minutes()), shared > 0 else { continue }
+            let k = ActivityIdentity.key(e.title)
+            days[k, default: []].insert(cal.startOfDay(for: e.start))
+            if (latest[k]?.start ?? .distantPast) < e.start { latest[k] = e }
         }
+        return days.sorted { ($0.value.count, $1.key) > ($1.value.count, $0.key) }.compactMap { k, d in latest[k].map { ($0, d.count) } }
+    }
+
+    /// A guess for each unanswered piece: what you usually do at that place, else at that hour (on at least three of
+    /// the last 28 days, for at least a third of the piece).
+    public static func guessed(_ pieces: [GapPiece], entries: [Entry], tree: CategoryTree, place: (DateInterval) -> UUID? = { _ in nil },
+                               calendar cal: Calendar) -> [GapPiece] {
+        guard let first = pieces.map(\.start).min() else { return pieces }
+        let past = history(before: first, entries: entries, tree: tree)
+        func best(_ es: [Entry], _ p: GapPiece) -> Entry? { usual(es, at: p.interval, calendar: cal).first { $0.days >= agreeing }?.entry }
         return pieces.map { p in
             guard p.title == nil, !p.unlabelled else { return p }
             var p = p
-            if let id = place(p.interval), let e = best(past.filter { $0.placeId == id }, overlapping: p) {
+            if let id = place(p.interval), let e = best(past.filter { $0.placeId == id }, p) {
                 p.guess = GapGuess(title: e.title, category: e.category, why: .place)
-            } else if let e = best(past, overlapping: p) {
+            } else if let e = best(past, p) {
                 p.guess = GapGuess(title: e.title, category: e.category, why: .usual)
             }
             return p
         }
+    }
+
+    /// v2.1 §2.5: up to three answers for a stretch, likeliest first: what you usually do there, then at that hour,
+    /// then what you've done most in the last four weeks.
+    public static func candidates(_ interval: DateInterval, entries: [Entry], tree: CategoryTree, place: UUID? = nil,
+                                  calendar cal: Calendar) -> [GapGuess] {
+        let past = history(before: interval.start, entries: entries, tree: tree)
+        var out: [GapGuess] = [], seen = Set<String>()
+        func add(_ e: Entry, _ why: GapGuess.Why) {
+            guard out.count < 3, seen.insert(ActivityIdentity.key(e.title)).inserted else { return }
+            out.append(GapGuess(title: e.title, category: e.category, why: why))
+        }
+        if let place { usual(past.filter { $0.placeId == place }, at: interval, calendar: cal).forEach { add($0.entry, .place) } }
+        usual(past, at: interval, calendar: cal).forEach { add($0.entry, .usual) }
+        let counts = Dictionary(grouping: past) { ActivityIdentity.key($0.title) }
+        for (_, es) in counts.sorted(by: { ($0.value.count, $1.key) > ($1.value.count, $0.key) }) {
+            if let e = es.max(by: { $0.start < $1.start }) { add(e, .often) }
+        }
+        return out
     }
 
     /// Answers a piece with its guess.

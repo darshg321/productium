@@ -32,9 +32,9 @@ public enum Scenario: String, CaseIterable, Sendable {
 }
 
 public enum Scenarios {
-    public static let essay = UUID(uuidString: "00000000-0000-0000-0000-0000000000E1")!
-    public static let math = UUID(uuidString: "00000000-0000-0000-0000-0000000000A1")!
-    public static let reading = UUID(uuidString: "00000000-0000-0000-0000-0000000000B1")!
+    public static let essay = UUID(uuidString: "E1000000-0000-4000-8000-0000000000E1")!
+    public static let math = UUID(uuidString: "A1000000-0000-4000-8000-0000000000A1")!
+    public static let reading = UUID(uuidString: "B1000000-0000-4000-8000-0000000000B1")!
     public static let you = "scenario-you-0001"
 
     public static func make(_ s: Scenario, now: Date, calendar cal: Calendar) -> AppState {

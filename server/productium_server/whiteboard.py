@@ -226,6 +226,7 @@ class Whiteboard:
                 return {**json.loads(row[0]), "status": row[1], "result": json.loads(row[2]) if row[2] else None}
             elements = []
             versions = op.pop("versions", {})
+            ink = op.pop("inkFileIds", [])
             for eid in op["elementIds"]:
                 found = self.db.execute("SELECT body FROM elements WHERE owner = ? AND id = ?", (owner, eid)).fetchone()
                 if not found:
@@ -236,8 +237,8 @@ class Whiteboard:
                     return None
                 elements.append(element)
             text = "\n".join(e.get("text", "") for e in elements if e.get("type") == "text" and isinstance(e.get("text"), str))
-            files = list(dict.fromkeys(e["fileId"] for e in elements if e.get("type") == "image"
-                                       and isinstance(e.get("fileId"), str) and FILE_ID.fullmatch(e["fileId"])))[:20]
+            files = list(dict.fromkeys([e["fileId"] for e in elements if e.get("type") == "image"
+                                        and isinstance(e.get("fileId"), str) and FILE_ID.fullmatch(e["fileId"])] + ink))[:20]
             if any(not self.db.execute("SELECT 1 FROM files WHERE owner = ? AND id = ?", (owner, f)).fetchone() for f in files):
                 return None
             if not text.strip() and not files:
@@ -301,4 +302,10 @@ def clean_op(o) -> dict | None:
     if o["kind"] == "attach":
         target = {k: o[k] for k in ("taskId", "taskName") if isinstance(o.get(k), str) and 0 < len(o[k]) <= 200}
         out.update(target)
+    # v2.1 §13 Q2: handwriting in the selection, drawn as a picture by the page and uploaded first.
+    ink = o.get("inkFileIds")
+    if ink is not None:
+        if not isinstance(ink, list) or len(ink) > 4 or not all(isinstance(f, str) and FILE_ID.fullmatch(f) for f in ink):
+            return None
+        out["inkFileIds"] = list(dict.fromkeys(ink))
     return out

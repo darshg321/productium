@@ -28,6 +28,9 @@ public struct TaskRecord: Codable, Hashable, Identifiable, Sendable {
     public var why: String?
     /// The hour most of its time was logged in (nil: none logged).
     public var hour: Int?
+    /// v2.1 §4.3: its details' kind and how many units, so estimates learn per unit.
+    public var detailKind: TaskDetails.Kind? = nil
+    public var units: Int? = nil
 
     public var key: String { CategoryRules.key(title) }
 }
@@ -48,11 +51,14 @@ public struct TaskHistory: Codable, Hashable, Sendable {
         for e in mine { byHour[cal.component(.hour, from: e.start), default: 0] += e.minutes(now: now) }
         let outcome: TaskRecord.Outcome = t.isDone ? .done : (actual >= 5 ? .partly : .dropped)
         let lead = max(0, cal.dateComponents([.day], from: cal.startOfDay(for: t.createdAt), to: cal.startOfDay(for: t.due)).day ?? 0)
-        return TaskRecord(id: t.id, title: t.title, kind: t.kind, category: t.category, subject: t.subject, topics: t.topics,
-                          estimate: t.estimateMinutes, estimateBounds: t.estimateBounds, originalEstimate: t.originalEstimate,
-                          actual: actual, putOff: t.deferralCount, leadDays: lead, createdAt: t.createdAt,
-                          due: t.due, closedAt: now, outcome: outcome, why: why,
-                          hour: byHour.max { $0.value < $1.value }?.key)
+        var r = TaskRecord(id: t.id, title: t.title, kind: t.kind, category: t.category, subject: t.subject, topics: t.topics,
+                           estimate: t.estimateMinutes, estimateBounds: t.estimateBounds, originalEstimate: t.originalEstimate,
+                           actual: actual, putOff: t.deferralCount, leadDays: lead, createdAt: t.createdAt,
+                           due: t.due, closedAt: now, outcome: outcome, why: why,
+                           hour: byHour.max { $0.value < $1.value }?.key)
+        r.detailKind = t.details?.kind
+        r.units = t.details?.units
+        return r
     }
 
     public mutating func add(_ r: TaskRecord) {
@@ -119,8 +125,8 @@ public struct TaskHistory: Codable, Hashable, Sendable {
         let actual = recent.reduce(0) { $0 + $1.actual } / recent.count
         let estimate = recent.reduce(0) { $0 + ($1.originalEstimate ?? $1.estimate) } / recent.count
         var line = actual >= 5
-            ? "The last \(r.of) \(noun) got about \(minutesLabel(actual, .long)) each, against \(minutesLabel(estimate, .long)) estimated"
-            : "The last \(r.of) \(noun) got little time before they were due (\(minutesLabel(estimate, .long)) estimated each)"
+            ? "The last \(r.of) \(noun) got about \(minutesLabel(actual)) each, against \(minutesLabel(estimate)) estimated"
+            : "The last \(r.of) \(noun) got little time before they were due (\(minutesLabel(estimate)) estimated each)"
         if let h = r.lateHour { line += "; most of it after \(h % 12 == 0 ? 12 : h % 12) pm" }
         else if r.usualPutOff >= 2 { line += "; they usually moved \(Int(r.usualPutOff.rounded())) times before starting" }
         return line

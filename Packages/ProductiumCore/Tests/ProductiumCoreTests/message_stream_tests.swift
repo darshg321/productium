@@ -28,6 +28,20 @@ final class MessageStreamTests: XCTestCase {
         XCTAssertEqual(result.ops.count, 1)
     }
 
+    func testBlankTextAndThinkingBeforeTheToolCall() {
+        var s = MessageStream()
+        let lines = [
+            #"data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
+            #"data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"They mean the task."}}"#,
+            #"data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}"#,
+            #"data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"\n\n"}}"#,
+            #"data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"c1","name":"apply","input":{}}}"#,
+            #"data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"reply\":\"Done: Day"}}"#,
+        ]
+        for l in lines { s.feed(l) }
+        XCTAssertEqual(s.reply, "Done: Day")
+    }
+
     func testPlainTextAndErrors() {
         var s = MessageStream()
         s.feed(#"data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#)

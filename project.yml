@@ -1,6 +1,6 @@
 # XcodeGen spec → Productium.xcodeproj  (generated on the macOS CI runner; no Mac needed locally)
-# Free Apple ID build: the app (HealthKit its only capability) plus one widget extension (Live Activity, controls; no
-# capabilities, so a second free App ID).
+# Free Apple ID build: the app (HealthKit and an App Group) plus one widget extension (Live Activity, controls, the
+# v2.1 widgets; the App Group only, a second free App ID). The signer names the group group.<app id>.<team id>.
 # APP_ID / APP_NAME / APP_SCHEME / APP_ICON come from CI: release builds are com.<you>.productium "Productium";
 # dev builds are com.<you>.productium.dev "Productium Dev" with their own icon and URL scheme, so both install side
 # by side with separate data. Set BUNDLE_PREFIX (e.g. com.yourname) as an env var.
@@ -16,7 +16,7 @@ settings:
   base:
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.0"
+    MARKETING_VERSION: "2.1"
     CURRENT_PROJECT_VERSION: "1"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1"
@@ -51,6 +51,7 @@ targets:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
         com.apple.developer.healthkit.background-delivery: true
+        com.apple.security.application-groups: ["group.${APP_ID}"]
     info:
       path: App/Info.plist
       properties:
@@ -62,6 +63,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIRequiresFullScreen: true
         UIFileSharingEnabled: true
+        # Plain http to this device or the local network only: the CI simulator's local server (`server <url>`).
+        NSAppTransportSecurity: {NSAllowsLocalNetworking: true}
         LSSupportsOpeningDocumentsInPlace: true
         NSSupportsLiveActivities: true
         UIBackgroundModes: [fetch, location]
@@ -72,6 +75,8 @@ targets:
         NSLocationWhenInUseUsageDescription: Productium notes where each part of your day happened, so it can fill in your day and show where your time goes.
         NSLocationAlwaysAndWhenInUseUsageDescription: Productium keeps a location history on this phone (in your backups, never sent anywhere) so each entry knows where it happened, places name themselves, and it can notice when your day differs from the plan. You can forget it in Settings → Privacy.
         NSMotionUsageDescription: Productium notices walks and rides to log your commute and fill in your day.
+        NSMicrophoneUsageDescription: Hold the mic to tell Productium what's going on. The audio is transcribed on your phone and never kept.
+        NSSpeechRecognitionUsageDescription: What you say to the mic is turned into text for the Box. The audio is never kept.
         NSAlarmKitUsageDescription: Productium sets your wake-up alarm based on when your first class starts and your usual commute.
         NSUserActivityTypes: [TellProductiumIntent, LogMoodIntent, StartFocusIntent, StartActivityIntent, StopActivityIntent, ToggleActivityIntent]
         NSRemindersFullAccessUsageDescription: Productium keeps your open tasks in a "Productium" list, so Reminders, its widgets and Siri show them, and ticking one off there finishes it here.
@@ -89,10 +94,15 @@ targets:
       - Shared/now_activity_attributes.swift
       - Shared/now_activity_intents.swift
       - Shared/AppInfo.swift
+      - Shared/widget_snapshot.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${APP_ID}.widgets
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET_EXTENSION
+    entitlements:
+      path: Widgets/ProductiumWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: ["group.${APP_ID}"]
     info:
       path: Widgets/Info.plist
       properties:

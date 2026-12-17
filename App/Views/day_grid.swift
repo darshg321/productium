@@ -58,11 +58,12 @@ struct DayGrid<Blocks: View>: View {
                         HStack(spacing: 6) {
                             Text(Calendar.current.component(.hour, from: date) == 12 ? "Noon" : date.formatted(.dateTime.hour()))
                                 .font(.caption2).foregroundStyle(.secondary).frame(width: gutter - 10, alignment: .trailing)
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                             Rectangle().fill(Color(.separator)).frame(height: 0.5)
                         }
                         .frame(height: 12)
                         .padding(.top, max(0, layout.y(date) - 6))
-                        .id(hour)
                     }
                     blocks(layout)
                     if now >= span.start && now < span.end {
@@ -76,6 +77,16 @@ struct DayGrid<Blocks: View>: View {
                 }
             }
             .frame(height: CGFloat(span.duration / 3600) * hourHeight)
+            // Scroll targets, one per hour at its place on the grid. Outside the GeometryReader: inside it every id
+            // resolved to the grid's top, so Schedule always opened at midnight.
+            .background(alignment: .top) {
+                VStack(spacing: 0) {
+                    ForEach(0..<max(1, Int(span.duration / 3600)), id: \.self) { hour in
+                        Color.clear.frame(height: hourHeight).id(hour)
+                    }
+                }
+                .accessibilityHidden(true)
+            }
         }
     }
 }

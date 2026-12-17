@@ -142,7 +142,7 @@ struct TaskEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             Label(s.line, systemImage: "clock.arrow.circlepath").font(.subheadline).foregroundStyle(.secondary)
             if let m = s.minutes, !usedSuggestion {
-                Button("Use \(minutesLabel(m, .long))") {
+                Button("Use \(minutesLabel(m))") {
                     likely = String(m)
                     usedSuggestion = true
                 }
@@ -235,6 +235,7 @@ struct TaskEditor: View {
         }
         if let current, let item, current != item { error = "This task changed while you were editing. Reopen it to review the latest version."; return }
         var task = current ?? WorkItem(title: name, kind: kind, due: due, estimateMinutes: minutes)
+        if current == nil, TaskDetailEstimates.asks(task) { task.needsDetails = true }
         task.title = String(name.prefix(120))
         task.kind = kind
         task.due = due

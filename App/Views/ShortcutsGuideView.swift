@@ -316,18 +316,17 @@ struct Recipe: Identifiable {
     ]
 
     static let routine: [Recipe] = [
-        Recipe(id: "wifi", title: "Home and Leaving by Wi-Fi", trigger: "When your home Wi-Fi joins or drops",
+        Recipe(id: "wifi", title: "Arriving by Wi-Fi", trigger: "When your home or school Wi-Fi joins",
                symbol: "wifi", color: .blue,
-               why: "Checks you in as home or left home without Location. Useful if Places is off.",
+               why: "Joining the network ends the trip there, so the commute is logged to the minute without Location.",
                parts: [
-                Part(title: "Getting home", steps: start("Tap **Wi-Fi**, then **Choose** and pick your home network. Choose **Joins** (When Joining).") + [
+                Part(title: "Home", steps: start("Tap **Wi-Fi**, then **Choose** and pick your home network. Choose **Joins** (When Joining).") + [
                     runNow, blank,
-                    "Add **Check in** (Productium). Tap **Where / what** and choose **Home**. Tap **Done**.",
+                    "Add **Phone Trigger** (Productium) and set **What happened** to **Home Wi-Fi Joined**. Tap **Done**.",
                 ]),
-                Part(title: "Leaving", steps: [
-                    "Make another Wi-Fi automation for the same network, choosing **Leaves** (When Leaving).",
-                    "Add **Check in** with **Left home**.",
-                ], note: "If your Wi-Fi drops now and then at home, skip the leaving one: it would log a trip that didn't happen."),
+                Part(title: "School", steps: [
+                    "Make another Wi-Fi automation for the school network, and choose **School Wi-Fi Joined**.",
+                ]),
                ]),
         Recipe(id: "wake", title: "Log When You Wake Up", trigger: "When your alarm stops",
                symbol: "alarm.fill", color: .orange,
@@ -335,18 +334,21 @@ struct Recipe: Identifiable {
                parts: [
                 Part(title: "Steps", steps: start("Tap **Alarm**, choose **Is Stopped**, and pick **Wake-Up** (or Any).") + [
                     runNow, blank,
-                    "Add **Check in** with **Woke up**. Tap **Done**.",
+                    "Add **Alarm Stopped** (Productium). Tap **Done**.",
                 ], note: "Uses the Clock app's alarms. If you use Productium's wake-up alarm instead, use **Sleep** → **Waking Up** as the trigger."),
                ]),
-        Recipe(id: "bed", title: "Log Going to Bed", trigger: "When you plug in at night",
+        Recipe(id: "bed", title: "Going to Bed", trigger: "When you plug in at night, or Sleep Focus turns on",
                symbol: "bed.double.fill", color: .indigo,
-               why: "Plugging in at night is a good sign you're done for the day.",
+               why: "Plugging in at night or Sleep Focus starting is a good sign you're done for the day: Sleep starts by itself. In the afternoon the charger does nothing.",
                parts: [
-                Part(title: "Steps", steps: start("Tap **Charger** and choose **Is Connected**.") + [
+                Part(title: "Charger", steps: start("Tap **Charger** and choose **Is Connected**.") + [
                     runNow, blank,
-                    "Add **Is It Screens-Off Time?** (Productium), then **If** → **If Result is true**.",
-                    "Inside the If, add **Check in** with **Going to bed**. Tap **Done**.",
-                ], note: "The If stops it logging bedtime when you charge in the afternoon."),
+                    "Add **Phone Trigger** (Productium) with **Charger Connected**. Tap **Done**.",
+                ]),
+                Part(title: "Sleep Focus", steps: start("Tap **Sleep**, then **Bedtime Begins**, or **Focus** → **Sleep** → **When Turning On**.") + [
+                    runNow, blank,
+                    "Add **Phone Trigger** with **Sleep Focus On**. Tap **Done**.",
+                ]),
                ]),
     ]
 

@@ -13,7 +13,7 @@ public struct AheadOffer: Hashable, Sendable {
 
     /// "Get ahead: Outline the presentation (35 min)" / "asic?"
     public var line: String {
-        kind == .getAhead ? "Get ahead: \(title) (\(minutesLabel(minutes, .long)))" : "\(title)?"
+        kind == .getAhead ? "Get ahead: \(title) (\(minutesLabel(minutes)))" : "\(title)?"
     }
 }
 
@@ -50,22 +50,24 @@ public enum DayStandings {
         let dayEnd = Days.dayInterval(now, cal).end
         var s = DayStanding(share: today.share, done: today.done, line: "", onPace: decisions.isEmpty)
         if let d = decisions.first {
-            s.line = "\(d.title) is \(minutesLabel(d.minutes, .long)) short, due \(FitDecisions.dayName(d.deadline, now: now, calendar: cal))"
+            s.line = "\(d.title) is \(minutesLabel(d.minutes)) short, due \(FitDecisions.dayName(d.deadline, now: now, calendar: cal))"
                 + (decisions.count > 1 ? ", and \(decisions.count - 1) more" : "")
+        } else if today.moved >= 10 {
+            s.line = "Less free time today than planned: \(minutesLabel(today.moved)) moved to the days ahead"
         } else if let worst = slipped.filter({ $0.value >= 10 && byId[$0.key]?.isOpen == true }).max(by: { ($0.value, $1.key.uuidString) < ($1.value, $0.key.uuidString) }),
                   let item = byId[worst.key] {
             let days = (plan.days ?? []).filter { ($0.asks[worst.key] ?? 0) > 0 }.count
-            s.line = "Still on pace: yesterday's \(minutesLabel(worst.value, .long)) of \(item.title) is spread over "
+            s.line = "Still on pace: yesterday's \(minutesLabel(worst.value)) of \(item.title) is spread over "
                 + (days > 1 ? "\(days) days" : "the time left")
         } else {
-            s.line = today.isMet && today.share > 0 ? "Today's budget is met" : "Still on pace"
+            s.line = today.isMet && today.share > 0 ? "Today's queue is done" : "Still on pace"
         }
         if !today.queue.isEmpty {
             s.doneBy = plan.blocks.filter { $0.isStudy && $0.end > now && $0.start < dayEnd && !($0.sourceId?.hasPrefix("entry:") ?? false) }
                 .map(\.end).max()
         }
         if let task = running?.taskId, let item = byId[task], !item.isRequired, !today.isMet {
-            s.waiting = "Waiting today: \(minutesLabel(today.left, .long)) of required work"
+            s.waiting = "Waiting today: \(minutesLabel(today.left)) of required work"
                 + (today.queue.first.map { ", \($0.title) first" } ?? "")
         }
         if today.isMet { s.offer = offer(plan: plan, input: input, energy: energy) }
@@ -89,7 +91,7 @@ public enum DayStandings {
                 guard let a = after.budget(on: d.day, calendar: cal), a.share < d.share else { return nil }
                 return (a, d.share - a.share)
             }.max { $0.1 < $1.1 }
-            let buys = drop.map { "\(DateFormatter.local("EEEE", cal).string(from: $0.0.day)) drops to \(minutesLabel($0.0.share, .long))" }
+            let buys = drop.map { "\(DateFormatter.local("EEEE", cal).string(from: $0.0.day)) drops to \(minutesLabel($0.0.share))" }
             return AheadOffer(kind: .getAhead, itemId: q.itemId, title: q.title, minutes: minutes, buys: buys)
         }
         guard let open = plan.open?.first else { return nil }

@@ -108,6 +108,7 @@ struct WeekStrip: View {
                 .accessibilityLabel("Next week")
         }
         .font(.subheadline)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(Color(.systemBackground))
         .gesture(DragGesture(minimumDistance: 30).onEnded { v in
@@ -219,7 +220,14 @@ struct DayEntryList: View {
                         zoom = min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, zoom * Double(v.magnification)))
                         pinch = 1
                     })
-                .onAppear { scrollToStart(proxy, rows: rows, span: span, now: now) }
+                // A page in the paging row appears before it's laid out, so scrolling on appear did nothing: scroll once
+                // it has settled, and again a moment later in case the row was still paging to it.
+                .task(id: span.start) {
+                    for wait in [80, 400] {
+                        try? await Task.sleep(for: .milliseconds(wait))
+                        scrollToStart(proxy, rows: rows, span: span, now: Date())
+                    }
+                }
             }
             .sheet(item: $editing) { EntrySheet(day: $0) }
             .sheet(isPresented: $sleepSettings) {
@@ -234,10 +242,13 @@ struct DayEntryList: View {
     }
 
     private func scrollToStart(_ proxy: ScrollViewProxy, rows: [DayEntry], span: DateInterval, now: Date) {
-        let cal = model.cal
+        proxy.scrollTo(startHour(rows: rows, span: span, now: now), anchor: .top)
+    }
+
+    /// An hour before now on today, else an hour before the day's first entry.
+    private func startHour(rows: [DayEntry], span: DateInterval, now: Date) -> Int {
         let anchor = span.contains(now) ? now : (rows.map(\.start).filter { $0 >= span.start }.min() ?? span.start)
-        let hour = max(0, cal.component(.hour, from: anchor) - 1)
-        DispatchQueue.main.async { proxy.scrollTo(hour, anchor: .top) }
+        return max(0, model.cal.component(.hour, from: anchor) - 1)
     }
 
     private func grid(rows: [DayEntry], actual: [LogSlice], gaps: [LogSlice], worked: Set<String>,
@@ -369,7 +380,7 @@ struct DayEntryList: View {
             HStack {
                 Text("Queue").font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(minutesLabel(today ? budget.left : budget.share, .long) + (today ? " left" : "")).monospacedDigit().foregroundStyle(.secondary)
+                Text(minutesLabel(today ? budget.left : budget.share) + (today ? " left" : "")).monospacedDigit().foregroundStyle(.secondary)
             }
             .padding(.horizontal, 14).frame(minHeight: 40)
             ForEach(budget.queue) { q in
@@ -377,7 +388,7 @@ struct DayEntryList: View {
                 HStack(spacing: 12) {
                     Text(q.title).lineLimit(1)
                     Spacer()
-                    Text(minutesLabel(q.minutes, .long)).monospacedDigit().foregroundStyle(.secondary)
+                    Text(minutesLabel(q.minutes)).monospacedDigit().foregroundStyle(.secondary)
                 }
                 .font(.subheadline).padding(.horizontal, 14).frame(minHeight: 38)
             }

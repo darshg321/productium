@@ -2,7 +2,7 @@ import Foundation
 
 // v2.0 §5.6: levels made of hours. 1 XP is one minute of tracked work, required or open, with no multipliers. Each
 // goal is a skill that levels on its own hours along a rising curve; an overall level counts all work. Bonuses are
-// small, shown apart and capped, so a level never drifts far from its hours. The streak counts closed days.
+// small, shown apart and capped, so a level never drifts far from its hours. v2.1 §6.1: the streak counts lit days.
 
 public enum SessionFeel: String, Codable, CaseIterable, Sendable {
     case easier, expected, harder
@@ -19,20 +19,29 @@ public enum SessionFeel: String, Codable, CaseIterable, Sendable {
 public struct XPBonus: Codable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable {
         case budgetMet, getAhead, pick
+        /// v2.1 §6.3–6.4: a daily quest (its id in `key`), all three of a day's, a weekly friend quest, studying together.
+        case quest, quests, friendQuest, together
 
         public var title: String {
             switch self {
-            case .budgetMet: return "budget met"
+            case .budgetMet: return "queue done"
             case .getAhead: return "got ahead"
             case .pick: return "a group pick"
+            case .quest: return "a quest"
+            case .quests: return "all three quests"
+            case .friendQuest: return "the friend quest"
+            case .together: return "studying together"
             }
         }
-        var xp: Int { 10 }
+        var xp: Int { self == .friendQuest ? 20 : 10 }
+        var isGame: Bool { [.quest, .quests, .friendQuest, .together].contains(self) }
     }
     public var day: DayKey
     public var kind: Kind
     public var xp: Int
     public var goalId: UUID?
+    /// What it was for, when one kind can be earned more than once a day (a quest's id).
+    public var key: String?
 
     /// "+10 bonus · budget met"
     public var line: String { "+\(xp) bonus · \(kind.title)" }
@@ -86,8 +95,18 @@ public struct DayReflection: Codable, Hashable, Sendable {
 public struct DayLedger: Codable, Hashable, Sendable {
     /// Days you closed (§5.1). Stored, so a later sensor rebuild can't reopen one.
     @SortedSet public var closed: Set<DayKey> = []
+    /// v2.1 §6.1: days the streak counts (`Streaks.LitBy`). Stored, so a later rebuild can't put one out.
+    @SortedSet public var lit: Set<DayKey> = []
     /// Days a freeze kept the streak over.
     @SortedSet public var frozen: Set<DayKey> = []
+    /// v2.1: a missed day, and the day within two after it that saved it with double the minimum.
+    public var repaired: [DayKey: DayKey] = [:]
+    /// v2.1: days off planned in advance; they keep the streak without counting.
+    @SortedSet public var daysOff: Set<DayKey> = []
+    /// v2.1: the streak you committed to (7, 14, 30, 100 days).
+    public var streakGoal: Int?
+    /// v2.1 §11.3: mornings after a night on target (`SleepGame`).
+    @SortedSet public var sleepLit: Set<DayKey> = []
     public var freezes = 0
     /// Work minutes toward the next freeze.
     public var freezeMinutes = 0
@@ -103,7 +122,12 @@ public struct DayLedger: Codable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         closed = c.lenient(.closed, [])
+        lit = c.lenient(.lit, [])
         frozen = c.lenient(.frozen, [])
+        repaired = c.lenient(.repaired, [:])
+        daysOff = c.lenient(.daysOff, [])
+        streakGoal = c.lenient(.streakGoal, nil)
+        sleepLit = c.lenient(.sleepLit, [])
         freezes = c.lenient(.freezes, 0)
         freezeMinutes = c.lenient(.freezeMinutes, 0)
         settledThrough = c.lenient(.settledThrough, nil)
@@ -156,8 +180,7 @@ public enum Levels {
 
     /// "41 h 20 m", "3 h", "40 m".
     public static func hours(_ minutes: Int) -> String {
-        let (h, m) = (minutes / 60, minutes % 60)
-        return h == 0 ? "\(m) m" : m == 0 ? "\(h) h" : "\(h) h \(m) m"
+        minutesLabel(minutes)
     }
 
     /// The goals that are skills: time to put in, not a limit to stay under.
@@ -198,14 +221,14 @@ public enum Levels {
         var h: UInt64 = 0xcbf29ce484222325 ^ setup
         for e in entries where e.source != .plan && (e.repeats != nil || (e.start < range.end && (e.end ?? now) > range.start)) {
             fnv(&h, e.id.uuidString.utf8)
-            fnv(&h, "\(Int(e.start.timeIntervalSince1970))|\(Int((e.end ?? (range.end > now ? now : range.end)).timeIntervalSince1970))|\(e.category)|\(e.taskId?.uuidString ?? "")|\(e.marks.count)".utf8)
+            fnv(&h, "\(Int(e.start.timeIntervalSince1970))|\(Int((e.end ?? (range.end > now ? now : range.end)).timeIntervalSince1970))|\(e.category)|\(e.taskId?.uuidString ?? "")|\(e.marks.count)|\(e.focus ?? 0)".utf8)
         }
         return h
     }
 
     static func setupMark(goals: [Goal], items: [WorkItem], tiles: QuickStarts) -> UInt64 {
         var h: UInt64 = 0xcbf29ce484222325
-        fnv(&h, "rollup 2".utf8)
+        fnv(&h, "rollup 3".utf8)
         for g in skillGoals(goals) { fnv(&h, "\(g.id)|\(g.measure)".utf8) }
         for i in items where i.goalId != nil { fnv(&h, "\(i.id)|\(i.goalId!)".utf8) }
         for t in tiles.buttons where t.goalId != nil { fnv(&h, "\(t.id)|\(t.goalId!)".utf8) }
@@ -230,6 +253,7 @@ public enum Levels {
             if ledger.days[key]?.mark != m {
                 var xp = DayXP(mark: m, work: 0, goals: [:])
                 let slices = TimeLog.past(log, in: range, now: now, calendar: cal)
+                let drift = DeskCards.drift(entries, in: range)
                 let tally = TimeLog.tally(slices)
                 xp.unlabelled = tally.unlabelled
                 xp.gaps = tally.open
@@ -238,7 +262,11 @@ public enum Levels {
                     if let group = tree.dayGroup(s.category, source: e.source) { xp.groups[group.rawValue, default: 0] += s.minutes }
                     guard !s.assumed || e.source == .calendar || e.entry.repeats != nil else { continue }
                     if TimeLog.isWork(s, tree: tree) {
-                        xp.work += s.minutes
+                        // v2.1 §6.2: drifting on the laptop inside a work session earns nothing.
+                        let lost = drift.reduce(0.0) { sum, d in
+                            sum + max(0, min(d.end, s.end).timeIntervalSince(max(d.start, s.start)))
+                        }
+                        xp.work += max(0, s.minutes - Int((lost / 60).rounded()))
                         if e.taskId.flatMap({ byId[$0] })?.isRequired == false { xp.open += s.minutes } else if e.taskId != nil { xp.required += s.minutes }
                     }
                     if let g = goal(for: e, goals: goals, items: byId, tiles: tiles, tree: tree) { xp.goals[g, default: 0] += s.minutes }
@@ -278,6 +306,26 @@ public enum Levels {
         return (ledger.days[week[0]]?.work ?? 0, week.reduce(0) { $0 + (ledger.days[$1]?.work ?? 0) })
     }
 
+    /// v2.1 §6.2: today's XP, work and bonuses, against the daily goal (`DailyGoal`).
+    public static func today(_ ledger: DayLedger, now: Date, calendar cal: Calendar) -> Int {
+        let key = DayKeys.key(now, cal)
+        return (ledger.days[key]?.work ?? 0) + ledger.bonuses.filter { $0.day == key }.reduce(0) { $0 + $1.xp }
+    }
+
+    /// v2.1 §6.2: what a stopped session earned, shown where it was earned:
+    /// "+42 XP · Chem lab report · Data Management Lv 7 · 41 h 20 m". Nil when it wasn't work.
+    public static func sessionLine(_ e: Entry, ledger: DayLedger, goals: [Goal], items: [WorkItem], tiles: QuickStarts,
+                                   tree: CategoryTree, now: Date) -> String? {
+        let end = e.end ?? now, minutes = Int(end.timeIntervalSince(e.start) / 60)
+        let work = e.taskId != nil || (tree.group(e.category) == .productive && !tree.isUnder(e.category, CategoryTree.school))
+        guard work, minutes >= 1 else { return nil }
+        let byId = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let d = DayEntry(entry: e, occurrence: nil, start: e.start, end: end, running: false, mark: nil)
+        let skill = goal(for: d, goals: goals, items: byId, tiles: tiles, tree: tree)
+            .flatMap { g in skills(ledger, goals: goals).first { $0.id == g.uuidString } } ?? overall(ledger)
+        return "+\(minutes) XP · \(e.title) · \(skill.name) Lv \(skill.level) · \(hours(skill.minutes))"
+    }
+
     /// A normal day's XP: the median of the last 14 days that had work.
     public static func normalDay(_ ledger: DayLedger) -> Int {
         ledger.days.sorted { $0.key > $1.key }.prefix(21).map(\.value.work).filter { $0 > 0 }.prefix(14).sorted().median ?? 120
@@ -285,14 +333,17 @@ public enum Levels {
 
     /// A bonus, once a day per kind, all of a day's together capped near a tenth of a normal day's XP.
     @discardableResult
-    public static func award(_ kind: XPBonus.Kind, on day: Date, goalId: UUID? = nil, ledger: inout DayLedger, calendar cal: Calendar) -> XPBonus? {
+    public static func award(_ kind: XPBonus.Kind, on day: Date, goalId: UUID? = nil, key what: String? = nil, ledger: inout DayLedger,
+                             calendar cal: Calendar) -> XPBonus? {
         let key = DayKeys.key(day, cal)
         let today = ledger.bonuses.filter { $0.day == key }
-        guard !today.contains(where: { $0.kind == kind }) else { return nil }
-        let cap = max(10, normalDay(ledger) / 10)
-        let give = min(kind.xp, cap - today.reduce(0) { $0 + $1.xp })
+        guard !today.contains(where: { $0.kind == kind && $0.key == what }) else { return nil }
+        // v2.1: quests and the group's bonuses have room beside v2.0's, still small next to a normal day.
+        let cap = max(kind.isGame ? 40 : 10, normalDay(ledger) / (kind.isGame ? 4 : 10))
+        let give = min(kind.xp, cap - today.filter { $0.kind.isGame == kind.isGame }.reduce(0) { $0 + $1.xp })
         guard give > 0 else { return nil }
-        let b = XPBonus(day: key, kind: kind, xp: give, goalId: goalId)
+        var b = XPBonus(day: key, kind: kind, xp: give, goalId: goalId)
+        b.key = what
         ledger.bonuses.append(b)
         return b
     }
@@ -307,17 +358,90 @@ public enum Levels {
     }
 }
 
-/// §5.6: the streak counts closed days. A freeze is earned per six hours of real work and spent by itself on a day
-/// left open, a day after there was still time to close it.
+/// v2.1 §6.2: the daily goal you pick, in XP (minutes of work). It is `Preferences.dailyWorkTarget`, today's ring.
+public enum DailyGoal {
+    public static let presets: [(name: String, xp: Int)] = [("Casual", 30), ("Regular", 60), ("Serious", 120), ("Intense", 180)]
+    public static let standard = 60
+
+    public static func xp(_ prefs: Preferences) -> Int { prefs.dailyWorkTarget ?? standard }
+
+    /// v2.1 §9: today's goal: low energy or a rough day (today's latest mood) asks three quarters of it.
+    public static func today(_ prefs: Preferences, moods: [MoodEntry], now: Date, calendar cal: Calendar) -> Int {
+        adjusted(xp(prefs), for: moods.filter { cal.isDate($0.at, inSameDayAs: now) }.max { $0.at < $1.at })
+    }
+
+    public static func adjusted(_ base: Int, for mood: MoodEntry?) -> Int {
+        guard let mood, (mood.energy ?? 3) <= 2 || mood.mood <= 2 else { return base }
+        return max(Streaks.litMinutes, Int((Double(base) * 0.75 / 5).rounded()) * 5)
+    }
+
+    /// "Regular · 60 XP", or "75 XP" for one set by hand.
+    public static func title(_ xp: Int) -> String {
+        presets.first { $0.xp == xp }.map { "\($0.name) · \(xp) XP" } ?? "\(xp) XP"
+    }
+}
+
+/// v2.1 §6.1: the streak counts lit days. One real thing lights a day: 15 minutes of focused work, a queue item done,
+/// or the evening deck confirmed. A missed day is saved by double the minimum within two days, else by a freeze
+/// (earned per six hours of work, two held at most); days off planned ahead keep it without counting. A day is
+/// settled once those two days are over, so neither today nor the two before it break the streak yet.
 public enum Streaks {
-    public static let freezeMinutes = 360, maxFreezes = 3
+    public static let freezeMinutes = 360, maxFreezes = 2
+    /// The focused minutes that light a day; double it repairs a missed one.
+    public static let litMinutes = 15
+    public static let repairDays = 2
+    /// The streaks you can commit to, in order.
+    public static let goals = [7, 14, 30, 100]
+
+    public enum LitBy: String, Sendable {
+        case work, queue, deck
+
+        public var title: String {
+            switch self {
+            case .work: return "\(Streaks.litMinutes) minutes of work"
+            case .queue: return "a queue item done"
+            case .deck: return "the day confirmed"
+            }
+        }
+    }
+
+    /// Lights a day. True the first time, for the animation.
+    @discardableResult
+    public static func light(_ day: Date, ledger: inout DayLedger, calendar cal: Calendar) -> Bool {
+        ledger.lit.insert(DayKeys.key(day, cal)).inserted
+    }
+
+    /// Lights every day whose work reached the minimum; returns the days lit just now.
+    @discardableResult
+    public static func lightFromWork(_ ledger: inout DayLedger) -> [DayKey] {
+        ledger.days.filter { $0.value.work >= litMinutes }.keys.sorted().filter { ledger.lit.insert($0).inserted }
+    }
+
+    /// A queue item of today's is done: a task it asks for finished today, or worked for all of today's ask.
+    public static func queueItemDone(_ budget: DayBudget?, items: [WorkItem], entries: [Entry], now: Date, calendar cal: Calendar) -> Bool {
+        guard let budget, cal.isDate(budget.day, inSameDayAs: now) else { return false }
+        return budget.asks.contains { id, ask in
+            if let item = items.first(where: { $0.id == id }), item.isDone, let at = item.doneAt, cal.isDate(at, inSameDayAs: now) { return true }
+            return ask > 0 && TaskProgress.loggedToday(id, entries: entries, now: now, calendar: cal) >= ask
+        }
+    }
+
+    static func keyDays(_ key: DayKey, _ n: Int, _ cal: Calendar) -> DayKey? {
+        DayKeys.date(key, cal).flatMap { cal.date(byAdding: .day, value: n, to: $0) }.map { DayKeys.key($0, cal) }
+    }
+
+    /// A day the streak goes over without counting it.
+    static func bridges(_ k: DayKey, _ ledger: DayLedger) -> Bool {
+        ledger.frozen.contains(k) || ledger.repaired[k] != nil || ledger.daysOff.contains(k)
+    }
 
     public static func settle(_ ledger: inout DayLedger, today: Date, calendar cal: Calendar) {
         let start = cal.startOfDay(for: today)
-        guard let last = cal.date(byAdding: .day, value: -2, to: start) else { return }
+        guard let last = cal.date(byAdding: .day, value: -(repairDays + 1), to: start) else { return }
         let first = ledger.settledThrough.flatMap { DayKeys.date($0, cal) }.flatMap { cal.date(byAdding: .day, value: 1, to: $0) }
-            ?? (ledger.closed.min() ?? ledger.days.keys.min()).flatMap { DayKeys.date($0, cal) }
+            ?? (ledger.lit.min() ?? ledger.days.keys.min()).flatMap { DayKeys.date($0, cal) }
         guard var day = first, day <= last else { return }
+        var used = Set(ledger.repaired.values)
         while day <= last {
             let key = DayKeys.key(day, cal)
             ledger.freezeMinutes += ledger.days[key]?.work ?? 0
@@ -325,36 +449,74 @@ public enum Streaks {
                 ledger.freezeMinutes -= freezeMinutes
                 ledger.freezes = min(maxFreezes, ledger.freezes + 1)
             }
-            if !ledger.closed.contains(key), ledger.freezes > 0,
-               let before = cal.date(byAdding: .day, value: -1, to: day).map({ DayKeys.key($0, cal) }),
-               ledger.closed.contains(before) || ledger.frozen.contains(before) {
-                ledger.freezes -= 1
-                ledger.frozen.insert(key)
+            let alive = keyDays(key, -1, cal).map { ledger.lit.contains($0) || bridges($0, ledger) } ?? false
+            if alive, !ledger.lit.contains(key), !bridges(key, ledger) {
+                let by = (1...repairDays).compactMap { keyDays(key, $0, cal) }
+                    .first { (ledger.days[$0]?.work ?? 0) >= 2 * litMinutes && !used.contains($0) }
+                if let by {
+                    ledger.repaired[key] = by
+                    used.insert(by)
+                } else if ledger.freezes > 0 {
+                    ledger.freezes -= 1
+                    ledger.frozen.insert(key)
+                }
             }
             ledger.settledThrough = key
             day = cal.date(byAdding: .day, value: 1, to: day) ?? last.addingTimeInterval(86400)
         }
     }
 
-    /// Closed days in a row. Today and yesterday can still be closed, so neither breaks it yet.
+    /// Lit days in a row. Days not settled yet (today and the two before) can still be lit or saved, so they don't
+    /// break it.
     public static func current(_ ledger: DayLedger, today: Date, calendar cal: Calendar) -> Int {
-        current(closed: ledger.closed, frozen: ledger.frozen, today: today, calendar: cal)
+        run(ledger, today: today, calendar: cal).count
     }
 
-    public static func current(closed: Set<DayKey>, frozen: Set<DayKey> = [], today: Date, calendar cal: Calendar) -> Int {
-        var day = cal.startOfDay(for: today), n = 0, grace = 2
+    /// The run up to today: its length and whether a freeze or a repair kept it (else it's a perfect streak).
+    public static func run(_ ledger: DayLedger, today: Date, calendar cal: Calendar) -> (count: Int, saved: Bool) {
+        var day = cal.startOfDay(for: today), n = 0, saved = false
+        let pending = cal.date(byAdding: .day, value: -repairDays, to: day) ?? day
         while n < 3660 {
             let k = DayKeys.key(day, cal)
-            if closed.contains(k) { n += 1; grace = 0 } else if frozen.contains(k) { grace = 0 } else if grace > 0 { grace -= 1 } else { break }
+            if ledger.lit.contains(k) {
+                n += 1
+            } else if bridges(k, ledger) {
+                if !ledger.daysOff.contains(k) { saved = true }
+            } else if day < pending {
+                break
+            }
+            guard let before = cal.date(byAdding: .day, value: -1, to: day) else { break }
+            day = before
+        }
+        return (n, saved)
+    }
+
+    /// A gold flame: a streak no freeze or repair had to keep.
+    public static func isPerfect(_ ledger: DayLedger, today: Date, calendar cal: Calendar) -> Bool {
+        let r = run(ledger, today: today, calendar: cal)
+        return r.count > 0 && !r.saved
+    }
+
+    public static func litToday(_ ledger: DayLedger, now: Date, calendar cal: Calendar) -> Bool {
+        ledger.lit.contains(DayKeys.key(now, cal))
+    }
+
+    /// The commitment after this one ("Commit to 14 days"), nil past the last.
+    public static func nextGoal(after goal: Int?) -> Int? {
+        guard let goal else { return goals.first }
+        return goals.first { $0 > goal }
+    }
+
+    /// §5.10, v2.1: the shared streak counts days both of you lit (today and yesterday can still be lit).
+    public static func shared(_ mine: Set<DayKey>, _ theirs: Set<DayKey>, today: Date, calendar cal: Calendar) -> Int {
+        var day = cal.startOfDay(for: today), n = 0, grace = 2
+        let both = mine.intersection(theirs)
+        while n < 3660 {
+            if both.contains(DayKeys.key(day, cal)) { n += 1; grace = 0 } else if grace > 0 { grace -= 1 } else { break }
             guard let before = cal.date(byAdding: .day, value: -1, to: day) else { break }
             day = before
         }
         return n
-    }
-
-    /// §5.10: the shared streak counts days both of you closed.
-    public static func shared(_ mine: Set<DayKey>, _ theirs: Set<DayKey>, today: Date, calendar cal: Calendar) -> Int {
-        current(closed: mine.intersection(theirs), today: today, calendar: cal)
     }
 }
 
@@ -378,7 +540,7 @@ public enum SessionFeels {
             guard next != left, next >= 5 else { return }
             let done = TaskProgress.logged(item.id, entries: entries, now: now)
             items[k].reviseEstimate(done + next, bounds: item.estimateBounds.map { EstimateBounds(lower: $0.lower, likely: done + next, upper: max($0.upper, done + next)) } ?? nil)
-            lines.append("\(item.title): \(minutesLabel(left, .long)) → \(minutesLabel(next, .long)) left")
+            lines.append("\(item.title): \(minutesLabel(left)) → \(minutesLabel(next)) left")
         }
         resize(t, left: TaskProgress.remaining(items[t], entries: entries, now: now))
         if let parent = items[t].parentId,

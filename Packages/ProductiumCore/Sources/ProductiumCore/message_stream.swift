@@ -63,6 +63,8 @@ public struct MessageStream: Sendable {
     mutating func refresh() -> Bool {
         let order = blocks.keys.sorted()
         var text = order.compactMap { blocks[$0]?["type"] == .string("text") ? blocks[$0]?["text"]?.stringValue : nil }.joined()
+        // DeepSeek writes a blank text block before its tool call.
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = "" }
         if text.isEmpty, let i = order.first(where: { partial[$0] != nil }), let json = partial[i] {
             text = Self.partialString(named: "reply", in: json) ?? ""
         }

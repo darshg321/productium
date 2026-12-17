@@ -20,6 +20,9 @@ struct ReviewView: View {
                         TimeWentCard(page: page).id("where")
                         TrendsCard(page: page).id("mood")
                         FindingsCard(page: page).id("note")
+                        AutopilotCard()
+                        SeasonCard()
+                        ShareWeekButton()
                         ProgressRow().id("progress")
                         VStack(alignment: .leading, spacing: 12) {
                             SectionHeader("Over Time")
@@ -159,5 +162,24 @@ struct WhereTimeWentCard: View {
         // Before you used Productium there's no log: those days aren't Untracked, they're not counted.
         let start = max(r.start, model.trackingStart)
         return DateInterval(start: min(start, r.end), end: r.end)
+    }
+}
+
+/// v2.1 §11.1: how often autopilot had it right when the daily check asked, this month and per source.
+struct AutopilotCard: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let since = Date().addingTimeInterval(-30 * 86400)
+        if let line = RealityChecks.line(model.state.checks, since: since) {
+            TitledCard("Autopilot") {
+                Text(line).font(.subheadline)
+                let by = RealityChecks.accuracy(model.state.checks, since: since).bySource
+                ForEach(by.keys.sorted(), id: \.self) { s in
+                    LabeledContent(RealityChecks.Source(rawValue: s)?.title.capitalized ?? s, value: "\(by[s]!.right) of \(by[s]!.total)")
+                        .font(.footnote)
+                }
+            }
+        }
     }
 }

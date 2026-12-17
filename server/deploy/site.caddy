@@ -32,7 +32,7 @@
 		max_size @MAX_WB@
 	}
 
-	@productium path /v1/g/* /v1/backup /v1/backup/* /v1/wb /v1/wb/* / /whiteboard /whiteboard/*
+	@productium path /v1/g/* /v1/backup /v1/backup/* /v1/wb /v1/wb/* /v1/desk/* / /whiteboard /whiteboard/*
 	handle @productium {
 		reverse_proxy 127.0.0.1:@PORT@
 	}

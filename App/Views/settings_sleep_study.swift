@@ -11,7 +11,7 @@ struct SleepSettings: View {
         List {
             Section {
                 Stepper(value: $m.state.prefs.sleepNeedMinutes, in: 450...600, step: 15) {
-                    LabeledContent("Sleep need", value: minutesLabel(model.state.prefs.sleepNeedMinutes, .long))
+                    LabeledContent("Sleep need", value: minutesLabel(model.state.prefs.sleepNeedMinutes))
                 }
                 Toggle("Plan Sleep", isOn: Binding(
                     get: { model.state.prefs.planSleep ?? (model.state.prefs.assumeRoutines != false) },
@@ -23,7 +23,7 @@ struct SleepSettings: View {
                 ))
                 if model.state.prefs.assumeRoutines != false {
                     Stepper(value: $m.state.prefs.windDownMinutes, in: 15...60, step: 5) {
-                        LabeledContent("Wind-down", value: minutesLabel(model.state.prefs.windDownMinutes, .long))
+                        LabeledContent("Wind-down", value: minutesLabel(model.state.prefs.windDownMinutes))
                     }
                 }
             } footer: {
@@ -105,9 +105,11 @@ struct StudySettings: View {
     var body: some View {
         List {
             Section {
-                Stepper(value: Binding(get: { model.state.prefs.dailyWorkTarget ?? 60 },
-                                       set: { model.state.prefs.dailyWorkTarget = $0 }), in: 15...480, step: 15) {
-                    LabeledContent("Daily Work Target", value: minutesLabel(model.state.prefs.dailyWorkTarget ?? 60, .long))
+                Stepper(value: Binding(get: { DailyGoal.xp(model.state.prefs) }, set: { model.setDailyGoal($0) }), in: 15...480, step: 15) {
+                    LabeledContent("Daily Goal", value: DailyGoal.title(DailyGoal.xp(model.state.prefs)))
+                }
+                NavigationLink { TermsSettings() } label: {
+                    LabeledContent("Terms", value: "\(model.state.prefs.terms?.count ?? 0)")
                 }
             } footer: {
                 Text("Sleep is only cut when you choose it for a deadline that doesn't fit, and never below 5.5 hours.")

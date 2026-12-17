@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import WidgetKit
 import ProductiumCore
 
 // v2.0: the day as a budget and a queue. Where it stands, labelling a gap in pieces, closing the day, how a session
@@ -75,6 +76,39 @@ extension AppModel {
     var closedToday: Bool { state.ledger.closed.contains(DayKeys.key(Date(), cal)) }
 
     var streak: Int { Streaks.current(state.ledger, today: Date(), calendar: cal) }
+    /// v2.1 §6.1: today's flame is lit; a gold flame when no freeze or repair kept the streak.
+    var litToday: Bool { Streaks.litToday(state.ledger, now: Date(), calendar: cal) }
+    var perfectStreak: Bool { Streaks.isPerfect(state.ledger, today: Date(), calendar: cal) }
+    /// v2.1 §6.2: today's XP and today's goal (a low-energy mood asks less).
+    var xpToday: Int { Levels.today(state.ledger, now: Date(), calendar: cal) }
+    var goalToday: Int { DailyGoal.today(state.prefs, moods: state.moods, now: Date(), calendar: cal) }
+
+    func setDailyGoal(_ xp: Int) {
+        state.prefs.dailyWorkTarget = xp
+        commit(.save, log: LogLine(.log, "daily_goal", ["xp": "\(xp)"]))
+    }
+
+    func commitToStreak(_ days: Int?) {
+        state.ledger.streakGoal = days
+        commit(.save, log: LogLine(.log, "streak_goal", ["days": days.map(String.init) ?? "none"]))
+    }
+
+    /// A day off planned ahead keeps the streak without counting.
+    func toggleDayOff(_ day: Date) {
+        let key = DayKeys.key(day, cal)
+        if state.ledger.daysOff.contains(key) { state.ledger.daysOff.remove(key) } else { state.ledger.daysOff.insert(key) }
+        commit(.save, log: LogLine(.log, "day_off", ["day": key, "on": "\(state.ledger.daysOff.contains(key))"]))
+    }
+
+    /// The flame lights the moment one real thing happens, with the animation and a haptic.
+    func streakLit(_ by: Streaks.LitBy, at now: Date) {
+        log(.log, "streak_lit", ["by": by.rawValue, "streak": "\(streak)"])
+        present(LevelMoment(title: "Streak lit · \(streak) day\(streak == 1 ? "" : "s")", detail: "Lit by \(by.title)",
+                            at: now, flame: true))
+        if let goal = state.ledger.streakGoal, streak == goal {
+            toast = "You kept your \(goal)-day commitment" + (Streaks.nextGoal(after: goal).map { ". Next: \($0) days?" } ?? ".")
+        }
+    }
 
     /// In the evening (from 8 pm, or wind-down when that's earlier), until the day is closed.
     func canCloseDay(now: Date) -> Bool {
@@ -97,6 +131,7 @@ extension AppModel {
         var closed = state.ledger.closed
         let done = CloseDay.close(now, closed: &closed, log: TimeLog.Input(entries: state.entries, book: state.dayRules), now: now, calendar: cal)
         state.ledger.closed = closed
+        if done, Streaks.light(now, ledger: &state.ledger, calendar: cal) { streakLit(.deck, at: now) }
         NotificationService.clearDelivered(prefixes: ["plan.close."])
         commit(.replan, log: LogLine(.log, "day_closed", ["closed": "\(done)", "unlabelled": "\(left)", "streak": "\(streak)"]),
                toast: done ? "Day closed · \(streak) in a row" : nil)
@@ -153,15 +188,24 @@ extension AppModel {
     /// shows once.
     func updateLevels() {
         let now = Date()
+        guessYesterday(now: now)
         Levels.refresh(&state.ledger, entries: state.entries, items: state.items, goals: state.goals, tiles: state.quickStarts,
                        tree: state.categories, book: state.dayRules, since: state.trackingSince, now: now, calendar: cal)
+        let today = DayKeys.key(now, cal)
+        if Streaks.lightFromWork(&state.ledger).contains(today) {
+            streakLit(.work, at: now)
+        } else if !litToday, Streaks.queueItemDone(state.plan.budget(on: now, calendar: cal), items: state.items, entries: state.entries,
+                                                   now: now, calendar: cal), Streaks.light(now, ledger: &state.ledger, calendar: cal) {
+            streakLit(.queue, at: now)
+        }
         Streaks.settle(&state.ledger, today: now, calendar: cal)
+        updateGame(now: now)
         for m in Levels.newMilestones(&state.ledger, goals: state.goals) {
             present(LevelMoment(title: "\(m.skill.name): \(m.hours) hours", detail: m.skill.line, at: now))
         }
         if let today = state.plan.budget(on: now, calendar: cal), today.share > 0, today.isMet {
             if let bonus = Levels.award(.budgetMet, on: now, ledger: &state.ledger, calendar: cal) {
-                present(LevelMoment(title: "Today's budget is met", detail: bonus.line, at: now))
+                present(LevelMoment(title: "Today's queue is done", detail: bonus.line, at: now))
             }
             if today.done >= today.share + 15, let bonus = Levels.award(.getAhead, on: now, ledger: &state.ledger, calendar: cal) {
                 toast = "You got ahead · \(bonus.line)"
@@ -193,9 +237,26 @@ extension AppModel {
     }
 }
 
-/// A milestone or a met budget, shown once at the top of the screen.
+/// A milestone, a met budget or a lit streak, shown once at the top of the screen.
 struct LevelMoment: Equatable {
     let title: String
     let detail: String?
     let at: Date
+    var flame = false
+}
+
+extension AppModel {
+    /// v2.1 §7: what the widgets show, written into the App Group when it changed.
+    func writeWidgetSnapshot() {
+        let now = Date()
+        let top = state.plan.budget(on: now, calendar: cal).flatMap { $0.left > 0 ? $0.queue.first : nil }
+        let r = running
+        let snapshot = WidgetSnapshot(at: now, streak: streak, litToday: litToday, perfect: perfectStreak, freezes: state.ledger.freezes,
+                                      xpToday: xpToday, xpGoal: goalToday,
+                                      top: top.map { WidgetSnapshot.Item(id: $0.itemId, title: $0.title, minutes: $0.minutes) },
+                                      running: r.map { WidgetSnapshot.Running(title: $0.title, since: $0.start,
+                                                                              isWork: $0.taskId != nil || state.categories.group($0.category) == .productive) },
+                                      mood: todayMood.map { MoodQuadrant($0).emoji })
+        if snapshot.write() { WidgetCenter.shared.reloadAllTimelines() }
+    }
 }

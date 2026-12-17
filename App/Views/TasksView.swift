@@ -8,7 +8,6 @@ struct TasksView: View {
     @State private var query = ""
     @State private var clearing: WorkItem?
     @State private var adding = false
-    @State private var showingWhiteboard = false
     @State private var reviewingWhiteboard = false
 
     var body: some View {
@@ -73,14 +72,12 @@ struct TasksView: View {
                     }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("Whiteboard", systemImage: "rectangle.dashed") { showingWhiteboard = true }
                     Button("Add Task", systemImage: "plus") { adding = true }
                 }
             }
             .sheet(item: $clearing) { ClearSheet(item: $0) }
             .sheet(isPresented: $adding) { TaskEditor() }
             .sheet(isPresented: $reviewingWhiteboard) { WhiteboardRequests() }
-            .fullScreenCover(isPresented: $showingWhiteboard) { WhiteboardView() }
             .task { await model.refreshWhiteboard() }
         }
     }
@@ -109,17 +106,17 @@ struct TaskSummaryCard: View {
         let s = TaskBoard.summary(items: model.state.items, plan: model.state.plan,
                                   factor: { _ in 1 }, now: now, calendar: model.cal, entries: model.state.entries)
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
+            AdaptiveStack(alignment: .top, spacing: 10) {
                 stat("Open", "\(s.open)", Theme.focus)
                 stat("This Week", "\(s.dueThisWeek)", .orange)
                 stat("Past Due", "\(s.pastDue)", s.pastDue > 0 ? Theme.alert : .secondary)
             }
             if s.minutesLeft > 0 {
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("\(minutesLabel(s.minutesLeft, .long)) of work left").font(.subheadline.weight(.semibold))
+                    AdaptiveStack(spacing: 2) {
+                        Text("\(minutesLabel(s.minutesLeft)) of work left").font(.subheadline.weight(.semibold))
                         Spacer()
-                        Text("\(minutesLabel(s.minutesPlanned, .long)) planned").font(.subheadline).foregroundStyle(.secondary)
+                        Text("\(minutesLabel(s.minutesPlanned)) planned").font(.subheadline).foregroundStyle(.secondary)
                     }
                     ProgressView(value: Double(s.minutesPlanned), total: Double(max(1, s.minutesLeft)))
                         .tint(s.minutesPlanned >= s.minutesLeft ? Theme.focus : .orange)
@@ -182,7 +179,7 @@ struct TaskRow: View {
                     .font(.caption)
                     if item.isOpen {
                         if let n = next {
-                            Label("\(Theme.dayTitle(n.day, calendar: model.cal)) · \(minutesLabel(n.minutes, .long))", systemImage: "list.number")
+                            Label("\(Theme.dayTitle(n.day, calendar: model.cal)) · \(minutesLabel(n.minutes))", systemImage: "list.number")
                                 .font(.caption).foregroundStyle(Theme.focus)
                         } else if left > 0 && item.due > now {
                             Label("Not planned yet", systemImage: "calendar.badge.exclamationmark")
@@ -198,7 +195,7 @@ struct TaskRow: View {
                                 .accessibilityLabel("Not enough time planned")
                         }
                         if left > 0 {
-                            Text(minutesLabel(left, .long)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(minutesLabel(left)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
                         if steps.isEmpty && logged > 0 {
                             ProgressView(value: min(1, Double(logged) / Double(max(1, logged + left))))
@@ -232,10 +229,18 @@ struct TaskRow: View {
         }
     }
 
+    /// "Due tomorrow", "Due Fri Dec 18, 8:30 AM": the time only when it isn't the end of the day, the date only past tomorrow.
+    private var dueLabel: String {
+        let cal = Calendar.current
+        let endOfDay = cal.component(.hour, from: item.due) == 23 && cal.component(.minute, from: item.due) == 59
+        let day = Theme.nearDay(item.due, calendar: cal)?.lowercased() ?? item.due.dayAndDate
+        return endOfDay ? "Due \(day)" : "Due \(day), \(item.due.hm)"
+    }
+
     private func subtitle(steps: [WorkItem]) -> String {
         var parts: [String] = []
         if item.isDone, let d = item.doneAt { parts.append("Done \(d.relativeDay)") }
-        else { parts.append("Due \(item.due.dayAndDate), \(item.due.hm)") }
+        else { parts.append(dueLabel) }
         if let s = item.subject, !s.isEmpty { parts.append(s.capitalized) }
         if !steps.isEmpty { parts.append("\(steps.filter(\.isDone).count)/\(steps.count) steps") }
         if item.isOpen, let p = item.putOffLabel { parts.append(p) }

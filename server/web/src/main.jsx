@@ -4,9 +4,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  CaptureUpdateAction, Excalidraw, MainMenu, WelcomeScreen, convertToExcalidrawElements, getCommonBounds, getVisibleSceneBounds,
-  hashElementsVersion, reconcileElements,
+  CaptureUpdateAction, Excalidraw, MainMenu, WelcomeScreen, convertToExcalidrawElements, exportToBlob, getCommonBounds,
+  getVisibleSceneBounds, hashElementsVersion, newElementWith, reconcileElements, viewportCoordsToSceneCoords,
 } from "@excalidraw/excalidraw";
+import { enclosed, isScribble, scribbled, shapeOf } from "./ink";
 import "@excalidraw/excalidraw/index.css";
 import "./style.css";
 import { createStore, del, get, keys, set, update } from "idb-keyval";
@@ -15,12 +16,58 @@ window.EXCALIDRAW_ASSET_PATH = "/whiteboard/assets/";
 const native = window.__PRODUCTIUM__ || null;
 const AUTH_KEY = "productium.whiteboard.session";
 const notifyPhone = (event) => window.webkit?.messageHandlers?.whiteboard?.postMessage(event);
+// Errors go to the app's log (`error:`), and one that takes the page down (`crash:`) to the Board's status too, so a
+// failure on the phone is never just an empty, unresponsive page.
+const errorText = (what) => String(what?.message || what || "unknown error").slice(0, 300);
+let lastError = "";
+const reportError = (what, kind = "error") => {
+  const text = errorText(what);
+  console.error("[board]", what);
+  if (kind === "error" && text === lastError) return;
+  lastError = text;
+  notifyPhone(`${kind}:${text}`);
+};
+// The first load reads unsent edits from IndexedDB. On a phone that read once never answered, so the page polled
+// forever without loading (never "ready"): give it 3 s, then load without them and say so in the app's log.
+const LOCAL_WAIT_MS = 3000;
+const local = (read) => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => { reportError("local storage didn't answer in 3 s"); resolve(undefined); }, LOCAL_WAIT_MS);
+  read.then((value) => { clearTimeout(timer); resolve(value); }, (error) => { clearTimeout(timer); reject(error); });
+});
+window.addEventListener("error", (e) => reportError(e.error || e.message));
+window.addEventListener("unhandledrejection", (e) => reportError(e.reason));
 const CLIENT_KEY = "productium.whiteboard.client";
 const THEME_KEY = "productium.whiteboard.theme";
 const POLL_MS = 5000;
 const POLL_MAX_MS = 120000;
 // Phones open on a locked text tool (a tap is a note) with a simpler menu; desktop and tablets are unchanged.
 const phone = window.matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 600;
+// v2.1 §13 Q2: a tablet is a notebook (GoodNotes): the Pencil writes, fingers scroll and zoom, an ink bar picks the pen.
+// iPadOS doesn't report the Pencil as a fine pointer, so any touch screen that isn't a phone counts.
+const tablet = !phone && navigator.maxTouchPoints > 1;
+const INK_KEY = "productium.whiteboard.ink";
+const INK = { pen: ["#1e1e1e", "#1971c2", "#e03131", "#2f9e44"], highlighter: ["#ffd43b", "#69db7c", "#74c0fc", "#f783ac"] };
+const WIDTHS = [1, 2, 4];
+const PAPER = "#fdfcf7";
+// Hold the pen this still (screen px) for this long (ms) at the end of a stroke and it becomes a line or shape.
+const HOLD_SLOP = 6;
+const HOLD_MS = 450;
+const savedInk = () => {
+  try { return { tool: "pen", pen: INK.pen[0], highlighter: INK.highlighter[0], width: 1, ...JSON.parse(localStorage.getItem(INK_KEY)) }; }
+  catch { return { tool: "pen", pen: INK.pen[0], highlighter: INK.highlighter[0], width: 1 }; }
+};
+// The tool the ink bar shows as on, from Excalidraw's own state (its toolbar can change it too). The lasso is
+// Excalidraw's selection tool with the page drawing the loop.
+const inkTool = (appState, lasso) => {
+  const type = appState.activeTool?.type;
+  if (type === "freedraw") return appState.currentItemOpacity < 100 ? "highlighter" : "pen";
+  if (type === "selection" && lasso) return "lasso";
+  return type === "eraser" ? type : null;
+};
+// In the app the board follows the phone's appearance (the web view reports the app's); a browser keeps the theme you
+// picked, else the system's.
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+const systemTheme = () => (darkQuery.matches ? "dark" : "light");
 const bytesOf = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
 const shown = (refused) => Object.values(refused).filter((r) => !r.element.isDeleted).length;
 
@@ -71,6 +118,96 @@ function Pairing({ onSession }) {
   );
 }
 
+// v2.1 §4.2–4.3: the Board as a planning screen: today's queue and streak (read-only), and the tasks waiting for
+// details, answered here in 2–4 taps; the phone re-estimates them.
+const DETAIL_FIELDS = {
+  written: [["units", "Pages", "number"], ["sources", "Sources needed", "number"], ["final", "Final copy (not a draft)", "check"]],
+  problems: [["units", "Questions", "number"], ["covers", "Which unit", "text"], ["difficulty", "How hard (1–3)", "scale3"]],
+  test: [["covers", "Units covered", "text"], ["readiness", "How ready you feel (1–5)", "scale5"]],
+  project: [["units", "Parts", "number"], ["note", "Done when…", "text"]],
+  reading: [["units", "Pages", "number"]],
+  other: [["note", "What is it?", "text"]],
+};
+const KIND_TITLES = { written: "Essay / Written", problems: "Problem Set", test: "Test / Quiz", project: "Project", reading: "Reading", other: "Other" };
+
+function DetailsForm({ task, call, onDone }) {
+  const [kind, setKind] = useState(task.detailKind || "other");
+  const [values, setValues] = useState({});
+  const [error, setError] = useState(null);
+  const field = ([key, label, type]) => {
+    const v = values[key];
+    const put = (x) => setValues({ ...values, [key]: x });
+    if (type === "check") return <label key={key} className="check"><input type="checkbox" checked={!!v} onChange={(e) => put(e.target.checked)} />{label}</label>;
+    if (type.startsWith("scale")) {
+      const n = type === "scale3" ? 3 : 5;
+      return (
+        <div key={key} className="field"><span>{label}</span>
+          <div className="scale">{Array.from({ length: n }, (_, i) => i + 1).map((i) => (
+            <button type="button" key={i} className={v === i ? "on" : ""} onClick={() => put(i)}>{i}</button>))}</div>
+        </div>
+      );
+    }
+    return (
+      <label key={key} className="field"><span>{label}</span>
+        <input type={type === "number" ? "number" : "text"} inputMode={type === "number" ? "numeric" : "text"} min="1" value={v ?? ""}
+               onChange={(e) => put(type === "number" ? (e.target.value ? parseInt(e.target.value, 10) : undefined) : e.target.value)} />
+      </label>
+    );
+  };
+  const save = async (e) => {
+    e.preventDefault();
+    const details = { kind, ...Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined && v !== "")) };
+    const r = await call("/v1/desk/details", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ taskId: task.id, details }) });
+    if (!r.ok) return setError("Couldn't save. Try again.");
+    onDone(task.id);
+  };
+  return (
+    <form className="details" onSubmit={save}>
+      <h3>{task.title}</h3>
+      <div className="kinds">{Object.keys(DETAIL_FIELDS).map((k) => (
+        <button type="button" key={k} className={k === kind ? "on" : ""} onClick={() => { setKind(k); setValues({}); }}>{KIND_TITLES[k]}</button>))}</div>
+      {DETAIL_FIELDS[kind].map(field)}
+      {error && <p className="error">{error}</p>}
+      <div className="actions"><button type="button" onClick={() => onDone(null)}>Later</button><button type="submit">Save</button></div>
+    </form>
+  );
+}
+
+function TodayPanel({ call, theme, onClose }) {
+  const [day, setDay] = useState(null);
+  const [open, setOpen] = useState(null);
+  const [answered, setAnswered] = useState([]);
+  useEffect(() => {
+    let live = true;
+    const load = async () => {
+      try { const r = await call("/v1/desk/day"); if (live && r.ok) setDay(await r.json()); } catch { /* offline: keep what's shown */ }
+    };
+    load();
+    const t = setInterval(load, 60000);
+    return () => { live = false; clearInterval(t); };
+  }, [call]);
+  const waiting = (day?.needsDetails || []).filter((t) => !answered.includes(t.id));
+  return (
+    <aside className={`today ${theme}`}>
+      <header><strong>Today</strong><button onClick={onClose} aria-label="Close">×</button></header>
+      {!day ? <p className="muted">Open Productium on your phone once today.</p> : (
+        <>
+          <p className="streak">🔥 {day.streak} day{day.streak === 1 ? "" : "s"}{day.litToday ? " · lit" : ""} · {day.xpToday}/{day.xpGoal} XP</p>
+          {open ? <DetailsForm task={open} call={call} onDone={(id) => { if (id) setAnswered([...answered, id]); setOpen(null); }} /> : (
+            <>
+              {waiting.length > 0 && <h4>Needs details</h4>}
+              {waiting.map((t) => <button key={t.id} className="row" onClick={() => setOpen(t)}>{t.title}<span>{t.minutes} min</span></button>)}
+              <h4>Queue</h4>
+              {day.queue.length === 0 ? <p className="muted">Nothing left today.</p>
+                : day.queue.map((q, i) => <div key={i} className="row">{q.title}<span>{q.minutes} min</span></div>)}
+            </>
+          )}
+        </>
+      )}
+    </aside>
+  );
+}
+
 function Board({ session, onSignedOut }) {
   const call = useMemo(() => api(session.token), [session.token]);
   const store = useMemo(() => createStore(`productium-whiteboard-${session.scope}`, "board"), [session.scope]);
@@ -82,8 +219,21 @@ function Board({ session, onSignedOut }) {
   const [kept, setKept] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [note, setNote] = useState(null);
-  const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) || "light");
-  const initialData = useMemo(() => ({ appState: { theme }, libraryItems: get("library", store).then((items) => items || []) }), [store]);
+  const [theme, setTheme] = useState(() => (native ? systemTheme() : localStorage.getItem(THEME_KEY) || systemTheme()));
+  // v2.1 §4.2: on a tablet with a Pencil, the pen draws and fingers pan (Excalidraw also turns this on at the first pen
+  // touch).
+  const penMode = tablet || (!phone && navigator.maxTouchPoints > 0 && window.matchMedia("(any-pointer: fine)").matches);
+  const [ink, setInk] = useState(savedInk);
+  const [activeInk, setActiveInk] = useState(null);
+  const boardRef = useRef(null);
+  const loopRef = useRef(null);
+  const lassoOn = useRef(false);
+  const initialData = useMemo(() => ({ appState: { theme, penMode }, libraryItems: get("library", store).then((items) => items || []) }), [store]);
+  const [panel, setPanel] = useState(false);
+  const [pairCode, setPairCode] = useState(null);
+  const addDevice = async () => {
+    try { const r = await call("/v1/wb/pair", { method: "POST" }); if (r.ok) setPairCode((await r.json()).code); } catch { setPairCode("offline"); }
+  };
   const rev = useRef(0);
   const sent = useRef(new Map());      // element id → version the server has
   const uploaded = useRef(new Set());  // file ids the server has
@@ -247,9 +397,9 @@ function Board({ session, onSignedOut }) {
     const scene = await (await call("/v1/wb/scene?since=0")).json();
     if (scene.limits) limits.current = scene.limits;
     for (const e of scene.elements) sent.current.set(e.id, e.version);
-    const refused = (await get("refused", store)) || {};
+    const refused = (await local(get("refused", store))) || {};
     const mine = new Map();
-    for (const e of [...Object.values(refused).map((r) => r.element), ...Object.values((await get("pending", store)) || {})]) {
+    for (const e of [...Object.values(refused).map((r) => r.element), ...Object.values((await local(get("pending", store))) || {})]) {
       if ((mine.get(e.id)?.version ?? -1) < e.version) mine.set(e.id, e);
     }
     const elements = reconcileElements(scene.elements, [...mine.values()], excalidraw.getAppState());
@@ -257,7 +407,7 @@ function Board({ session, onSignedOut }) {
     excalidraw.updateScene({ elements, appState: view || {}, captureUpdate: CaptureUpdateAction.NEVER });
     rev.current = scene.rev;
     await loadFiles(excalidraw, elements);
-    const pendingFiles = (await get("pendingFiles", store)) || {};
+    const pendingFiles = (await local(get("pendingFiles", store))) || {};
     if (Object.keys(pendingFiles).length) excalidraw.addFiles(Object.entries(pendingFiles).map(([id, f]) => ({ id, ...f })));
     ready.current = true;
     setLoaded(true);
@@ -306,8 +456,138 @@ function Board({ session, onSignedOut }) {
     };
   }, [excalidraw, load, flush, pull, refreshOps, fail]);
 
+  const pickInk = useCallback((next) => {
+    setInk(next);
+    localStorage.setItem(INK_KEY, JSON.stringify(next));
+    lassoOn.current = next.tool === "lasso";
+    if (next.tool === "lasso") return excalidraw.setActiveTool({ type: "selection" });
+    if (next.tool === "eraser") return excalidraw.setActiveTool({ type: "eraser" });
+    const marker = next.tool === "highlighter";
+    excalidraw.updateScene({
+      appState: { currentItemStrokeColor: marker ? next.highlighter : next.pen, currentItemStrokeWidth: marker ? 4 : next.width,
+                  currentItemOpacity: marker ? 35 : 100, currentItemRoughness: 0 },
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+    excalidraw.setActiveTool({ type: "freedraw", locked: true });
+  }, [excalidraw]);
+
   useEffect(() => {
     if (loaded && phone) excalidraw.setActiveTool({ type: "text", locked: true });
+    if (loaded && tablet) {
+      if (excalidraw.getAppState().viewBackgroundColor === "#ffffff") {
+        excalidraw.updateScene({ appState: { viewBackgroundColor: PAPER }, captureUpdate: CaptureUpdateAction.NEVER });
+      }
+      pickInk(savedInk());
+    }
+    if (loaded) notifyPhone("ready");
+  }, [loaded, excalidraw, pickInk]);
+
+  // v2.1 §13 Q2, the pen's gestures (GoodNotes): scribble over ink to erase it, hold at the end of a stroke for a line
+  // or shape, and with the lasso, draw a loop to select (the pen on a selection still moves it). Fingers are untouched.
+  useEffect(() => {
+    const board = boardRef.current;
+    if (!tablet || !loaded || !board) return;
+    let stroke = null, loop = null;
+    const isPen = (e) => (e.pointerType === "pen" || e.pointerType === "mouse") && e.button <= 0;
+    const live = () => excalidraw.getSceneElementsIncludingDeleted();
+    const onSelection = (e, appState) => {
+      const chosen = excalidraw.getSceneElements().filter((x) => appState.selectedElementIds[x.id]);
+      if (!chosen.length) return false;
+      const [x1, y1, x2, y2] = getCommonBounds(chosen);
+      const { x, y } = viewportCoordsToSceneCoords(e, appState);
+      const m = 24 / appState.zoom.value;
+      return x > x1 - m && x < x2 + m && y > y1 - m && y < y2 + m;
+    };
+    const drawLoop = () => {
+      const r = board.getBoundingClientRect();
+      loopRef.current?.setAttribute("d", loop.length ? `M${loop.map(([x, y]) => `${x - r.left},${y - r.top}`).join("L")}` : "");
+    };
+    const closeLoop = () => {
+      const appState = excalidraw.getAppState();
+      const poly = loop.map(([clientX, clientY]) => {
+        const p = viewportCoordsToSceneCoords({ clientX, clientY }, appState);
+        return [p.x, p.y];
+      });
+      loop = [];
+      drawLoop();
+      loop = null;
+      const chosen = poly.length < 3 ? [] : excalidraw.getSceneElements().filter((x) => !x.locked && !x.containerId && x.type !== "frame" && enclosed(x, poly));
+      excalidraw.updateScene({
+        appState: { selectedElementIds: Object.fromEntries(chosen.map((x) => [x.id, true])), selectedGroupIds: {} },
+        captureUpdate: CaptureUpdateAction.NEVER,
+      });
+    };
+    // After Excalidraw has finished the stroke: a held stroke becomes its shape, a scribble erases what it covers.
+    const finish = (before, held) => {
+      const all = live();
+      const made = all.find((x) => x.type === "freedraw" && !x.isDeleted && !before.has(x.id));
+      if (!made || made.points.length < 3) return;
+      const pts = made.points.map(([px, py]) => [made.x + px, made.y + py]);
+      let gone = [], added = [];
+      if (held) {
+        const shape = shapeOf(pts);
+        if (!shape) return;
+        const marker = made.opacity < 100;
+        added = convertToExcalidrawElements([{
+          ...shape, strokeColor: made.strokeColor, strokeWidth: made.strokeWidth * (marker ? 4 : 2.5), opacity: made.opacity,
+          roughness: 0, backgroundColor: "transparent",
+        }]);
+        gone = [made];
+      } else if (made.opacity === 100 && isScribble(pts)) {
+        const under = scribbled(pts, excalidraw.getSceneElements().filter((x) => x.id !== made.id && !x.locked));
+        if (!under.length) return;
+        const ids = new Set(under.map((x) => x.id));
+        gone = [made, ...all.filter((x) => !x.isDeleted && (ids.has(x.id) || ids.has(x.containerId)))];
+      } else return;
+      const ids = new Set(gone.map((x) => x.id));
+      excalidraw.updateScene({
+        elements: [...all.map((x) => (ids.has(x.id) ? newElementWith(x, { isDeleted: true }) : x)), ...added],
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
+    };
+    const down = (e) => {
+      if (!isPen(e)) return;
+      const appState = excalidraw.getAppState();
+      const tool = appState.activeTool.type;
+      if (tool === "selection" && lassoOn.current && !onSelection(e, appState)) {
+        e.stopPropagation();
+        e.preventDefault();
+        loop = [[e.clientX, e.clientY]];
+        drawLoop();
+      } else if (tool === "freedraw") {
+        stroke = { before: new Set(live().map((x) => x.id)), x: e.clientX, y: e.clientY, still: e.timeStamp };
+      }
+    };
+    const move = (e) => {
+      if (loop) {
+        e.stopPropagation();
+        loop.push([e.clientX, e.clientY]);
+        drawLoop();
+      } else if (stroke && Math.hypot(e.clientX - stroke.x, e.clientY - stroke.y) > HOLD_SLOP) {
+        Object.assign(stroke, { x: e.clientX, y: e.clientY, still: e.timeStamp });
+      }
+    };
+    const up = (e) => {
+      if (loop) {
+        e.stopPropagation();
+        closeLoop();
+      } else if (stroke) {
+        const { before, still } = stroke;
+        stroke = null;
+        const held = e.type === "pointerup" && e.timeStamp - still >= HOLD_MS;
+        setTimeout(() => { try { finish(before, held); } catch (err) { reportError(err); } }, 30);
+      }
+    };
+    board.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    return () => {
+      board.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
   }, [loaded, excalidraw]);
 
   const queue = useCallback(async (elements, files) => {
@@ -329,9 +609,19 @@ function Board({ session, onSignedOut }) {
   }, [store]);
   const changed = useRef(null);
   const seen = useRef("");
-  useEffect(() => localStorage.setItem(THEME_KEY, theme), [theme]);
+  useEffect(() => { if (!native) localStorage.setItem(THEME_KEY, theme); }, [theme]);
+  useEffect(() => {
+    if (!native || !excalidraw) return;
+    const follow = () => excalidraw.updateScene({ appState: { theme: systemTheme() }, captureUpdate: CaptureUpdateAction.NEVER });
+    darkQuery.addEventListener("change", follow);
+    return () => darkQuery.removeEventListener("change", follow);
+  }, [excalidraw]);
   const onChange = useCallback((elements, appState, files) => {
     setTheme(appState.theme);
+    if (tablet) {
+      if (appState.activeTool?.type !== "selection") lassoOn.current = false;
+      setActiveInk(inkTool(appState, lassoOn.current));
+    }
     const selected = Object.keys(appState.selectedElementIds || {}).filter((id) => appState.selectedElementIds[id]);
     // onChange fires on every Excalidraw render, so only real changes may set state or save.
     setSelection((current) => (current.length === selected.length && current.every((id, i) => id === selected[i]) ? current : selected));
@@ -351,6 +641,24 @@ function Board({ session, onSignedOut }) {
       }).catch(() => {});
     }, 700);
   }, [flush, call, client, fail, queue]);
+
+  // Handwriting and drawings in a selection go to the phone as one picture of them (§13 Q2), uploaded before the op.
+  const inkPicture = async (chosen) => {
+    const drawn = chosen.filter((e) => !["text", "image"].includes(e.type) && !e.containerId);
+    if (!drawn.length) return null;
+    const blob = await exportToBlob({
+      elements: drawn, files: excalidraw.getFiles(), mimeType: "image/png", exportPadding: 16,
+      appState: { exportBackground: true, viewBackgroundColor: "#ffffff", exportWithDarkMode: false },
+      getDimensions: (width, height) => {
+        const scale = Math.min(2, 2000 / Math.max(width, height, 1));
+        return { width: width * scale, height: height * scale, scale };
+      },
+    });
+    const id = randomId("ink");
+    const response = await call(`/v1/wb/files/${id}`, { method: "PUT", headers: { "content-type": "image/png" }, body: blob });
+    if (!response.ok) throw new Error("The handwriting couldn't be sent.");
+    return id;
+  };
 
   // Refine · Create Task · Attach: only the selection goes; the phone's planner does the rest and answers.
   const approve = async (kind) => {
@@ -372,8 +680,10 @@ function Board({ session, onSignedOut }) {
       const key = `selection:${JSON.stringify(op)}`;
       let id = await get(key, store);
       if (!id || ops.some((o) => o.id === id && o.status === "failed")) { id = randomId("op"); await set(key, id, store); }
-      const response = await call("/v1/wb/ops", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...op, id }) });
-      if (!response.ok) throw new Error("Select synced text or images, then try again.");
+      const picture = await inkPicture(chosen);
+      const body = { ...op, id, ...(picture ? { inkFileIds: [picture] } : {}) };
+      const response = await call("/v1/wb/ops", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      if (!response.ok) throw new Error("Select synced text, handwriting or images, then try again.");
       const r = await response.json();
       if (r.status !== "pending") await del(key, store);
       setOps((list) => [...list.filter((o) => o.id !== r.id), r]);
@@ -423,7 +733,7 @@ function Board({ session, onSignedOut }) {
   const recent = ops.filter((o) => o.status !== "pending").slice(-3);
 
   return (
-    <div className={phone ? "board phone" : "board"}>
+    <div ref={boardRef} className={phone ? "board phone" : tablet ? "board tablet" : "board"}>
       <Excalidraw
         excalidrawAPI={setExcalidraw}
         initialData={initialData}
@@ -431,11 +741,11 @@ function Board({ session, onSignedOut }) {
         onLibraryChange={(items) => set("library", items, store)}
         viewModeEnabled={!loaded}
         UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: { saveFileToDisk: true } } }}
-        renderTopRightUI={() => (
+        renderTopRightUI={() => (phone && ["loading", "synced"].includes(status.kind) && !dropped && !kept ? null : (
           <div className={`status ${status.kind}`} role="status" aria-live="polite">
             {label}{dropped ? ` · ${dropped}` : ""}{kept ? ` · ${kept} too big to sync (kept here)` : ""}
           </div>
-        )}
+        ))}
       >
         <MainMenu>
           {!phone && <MainMenu.DefaultItems.SaveAsImage />}
@@ -443,6 +753,8 @@ function Board({ session, onSignedOut }) {
           <MainMenu.DefaultItems.SearchMenu />
           {!phone && <MainMenu.DefaultItems.Help />}
           {!phone && <MainMenu.DefaultItems.ClearCanvas />}
+          {!phone && <MainMenu.Item onSelect={() => setPanel(true)}>Today and Details</MainMenu.Item>}
+          {!native && <MainMenu.Item onSelect={addDevice}>Add Another Device</MainMenu.Item>}
           {!native && <MainMenu.Item onSelect={disconnect}>Disconnect This Browser</MainMenu.Item>}
           <MainMenu.Separator />
           <MainMenu.DefaultItems.ToggleTheme />
@@ -466,6 +778,15 @@ function Board({ session, onSignedOut }) {
       {phone && loaded && note === null && selection.length === 0 && (
         <button className={`new-note ${theme}`} onClick={() => setNote("")} aria-label="New note">+</button>
       )}
+      {panel && <TodayPanel call={call} theme={theme} onClose={() => setPanel(false)} />}
+      {tablet && loaded && <InkBar ink={ink} active={activeInk} theme={theme} beside={panel} onPick={pickInk} />}
+      {tablet && <svg className="lasso" aria-hidden="true"><path ref={loopRef} /></svg>}
+      {pairCode && (
+        <div className={`note ${theme}`} role="dialog">
+          <p>{pairCode === "offline" ? "Couldn't get a code. Try again online." : <>On the other device, open this page and type <strong>{pairCode}</strong>. One use, expires soon.</>}</p>
+          <div className="actions"><button onClick={() => setPairCode(null)}>Done</button></div>
+        </div>
+      )}
       <div className={`dock ${theme}`}>
         {selection.length > 0 && (
           <div className="actions">
@@ -485,6 +806,33 @@ function Board({ session, onSignedOut }) {
   );
 }
 
+// The notebook's tools beside Excalidraw's own: pen, highlighter, eraser and lasso, then the pen's colours and widths
+// (or the highlighter's). It moves left of the Today panel when that's open.
+function InkBar({ ink, active, theme, beside, onPick }) {
+  const tool = active;
+  const tools = [["pen", "Pen"], ["highlighter", "Marker"], ["eraser", "Eraser"], ["lasso", "Lasso"]];
+  const colours = tool === "highlighter" ? INK.highlighter : INK.pen;
+  return (
+    <div className={`ink ${theme}${beside ? " beside" : ""}`} role="toolbar" aria-label="Ink"
+         title="Scribble over ink to erase it. Hold the pen still at the end of a stroke for a straight line or shape.">
+      {tools.map(([t, name]) => (
+        <button key={t} className={tool === t ? "on" : ""} aria-pressed={tool === t} onClick={() => onPick({ ...ink, tool: t })}>{name}</button>
+      ))}
+      {(tool === "pen" || tool === "highlighter") && <hr />}
+      {(tool === "pen" || tool === "highlighter") && colours.map((c) => (
+        <button key={c} className={`dot ${ink[tool] === c ? "on" : ""}`} style={{ background: c }} aria-label={`Colour ${c}`}
+                onClick={() => onPick({ ...ink, tool, [tool]: c })} />
+      ))}
+      {tool === "pen" && <hr />}
+      {tool === "pen" && WIDTHS.map((w) => (
+        <button key={w} className={`width ${ink.width === w ? "on" : ""}`} aria-label={`Width ${w}`} onClick={() => onPick({ ...ink, tool, width: w })}>
+          <span style={{ width: 4 + w * 3, height: 4 + w * 3 }} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function App() {
   const [session, setSession] = useState(() => {
     if (native) return native;
@@ -498,4 +846,22 @@ function App() {
   return <Board key={session.token} session={session} onSignedOut={signOut} />;
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+// A render error would otherwise unmount everything and leave a blank page that ignores touches.
+class Crash extends React.Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error) { reportError(error, "crash"); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="pair" role="alert">
+        <h1>The Board stopped</h1>
+        <p>{errorText(this.state.error)}</p>
+        <button onClick={() => location.reload()}>Reload</button>
+      </div>
+    );
+  }
+}
+
+createRoot(document.getElementById("root")).render(<Crash><App /></Crash>);
+if ("serviceWorker" in navigator && !native) navigator.serviceWorker.register("/whiteboard/sw.js", { scope: "/whiteboard" }).catch(() => {});

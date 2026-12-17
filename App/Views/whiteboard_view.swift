@@ -1,52 +1,55 @@
 import SwiftUI
 import WebKit
+import os
 import ProductiumCore
+
+private let boardLog = Logger(subsystem: "app.productium", category: "board")
 
 struct WhiteboardView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    /// v2.1 §4.1: the Board tab (no Close; the web view stays alive across tab switches).
+    var inTab = false
     @State private var session: WhiteboardClient.Session?
     @State private var error: String?
     @State private var showRequests = false
     @State private var showDevices = false
     @State private var renewed = false
+    /// Times the web view was rebuilt after its page process ended (once, then the error shows).
+    @State private var restarts = 0
 
     var body: some View {
         NavigationStack {
             Group {
                 if let client = WhiteboardClient() {
                     if let session, session.scope == client.board {
-                        WhiteboardCanvas(url: client.url, session: session) { event in
-                            if event == "review" { showRequests = true }
-                            if event == "signedOut" {
-                                // An idle session lapses (server `WB_SESSION_IDLE_DAYS`): get a new one once before showing the error.
-                                self.session = nil
-                                if renewed { error = "This session was disconnected." }
-                                else { renewed = true; Task { await connect(reset: true) } }
-                            }
-                            if event == "failed" { self.session = nil; error = "The Whiteboard page couldn't load." }
-                        }
-                        .id(session.id)
+                        WhiteboardCanvas(url: client.url, session: session) { event in handle(event) }
+                            .id("\(session.id)-\(restarts)")
                     } else if let error {
                         ContentUnavailableView {
-                            Label("Whiteboard Unavailable", systemImage: "rectangle.dashed")
+                            Label("Board Unavailable", systemImage: "rectangle.dashed")
                         } description: {
                             Text(error)
                         } actions: {
                             Button("Reconnect") { Task { await connect(reset: true) } }
                         }
                     } else {
-                        ProgressView("Opening Whiteboard…")
+                        ProgressView("Opening Board…")
                     }
                 } else {
-                    ContentUnavailableView("Connect to Productium", systemImage: "rectangle.dashed",
-                                           description: Text("Add a Productium server key in Settings to sync your Whiteboard."))
+                    ContentUnavailableView {
+                        Label("Connect to Productium", systemImage: "rectangle.dashed")
+                    } description: {
+                        Text("Add your Productium server key to sync your Board.")
+                    } actions: {
+                        NavigationLink("Add Key") { ClaudeSettings() }.buttonStyle(.borderedProminent)
+                    }
                 }
             }
-            .navigationTitle("Whiteboard")
+            .navigationTitle("Board")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                if !inTab { ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } } }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if WhiteboardClient() != nil {
                         Button("Review selections", systemImage: "list.bullet.rectangle") { showRequests = true }
@@ -60,15 +63,53 @@ struct WhiteboardView: View {
         }
     }
 
+    private func handle(_ event: String) {
+        switch event {
+        case "review": showRequests = true
+        case "loading": model.boardStatus = "loading"
+        case "ready":
+            model.boardStatus = "ready"
+            model.log(.lifecycle, "board_ready")
+        case "signedOut":
+            // An idle session lapses (server `WB_SESSION_IDLE_DAYS`): get a new one once before showing the error.
+            self.session = nil
+            if renewed { fail("This session was disconnected.") }
+            else { renewed = true; Task { await connect(reset: true) } }
+        case "failed":
+            self.session = nil
+            fail("The Board page couldn't load.")
+        case "ended":
+            // The page's web process was killed (out of memory) or crashed: a dead web view stays blank and ignores
+            // touches, so build a new one once, then say so.
+            boardLog.error("web content process ended (restarts: \(restarts, privacy: .public))")
+            model.log(.error, "board_process_ended", ["restarts": "\(restarts)"])
+            if restarts == 0 { restarts += 1; model.boardStatus = "loading" }
+            else { self.session = nil; fail("The Board stopped working. Reconnect to try again.") }
+        default:
+            // "crash:<message>" took the page down (it shows its own Reload); "error:<message>" is logged only.
+            let crashed = event.hasPrefix("crash:")
+            let message = String(event.drop(while: { $0 != ":" }).dropFirst())
+            boardLog.error("page \(crashed ? "crash" : "error", privacy: .public): \(message, privacy: .public)")
+            model.log(.error, crashed ? "board_crash" : "board_error", level: crashed ? .error : .warn, ["message": message])
+            if crashed { model.boardStatus = "error: \(message)" }
+        }
+    }
+
+    private func fail(_ message: String) {
+        error = message
+        model.boardStatus = "error: \(message)"
+    }
+
     private func connect(reset: Bool = false) async {
         error = nil
-        guard let client = WhiteboardClient() else { return }
+        guard let client = WhiteboardClient() else { model.boardStatus = "error: no server key"; return }
+        model.boardStatus = "loading"
         do {
             let session = try await client.session(reset: reset)
             guard WhiteboardClient()?.board == client.board, !Task.isCancelled else { return }
             self.session = session
         } catch {
-            if !Task.isCancelled { self.error = "Couldn't connect. Check your connection and try again." }
+            if !Task.isCancelled { fail("Couldn't connect. Check your connection and try again.") }
         }
     }
 }
@@ -92,6 +133,11 @@ private struct WhiteboardCanvas: UIViewRepresentable {
         }
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
+        // The app's own background until the page paints (no white flash in dark mode).
+        web.isOpaque = false
+        web.backgroundColor = .systemBackground
+        web.scrollView.backgroundColor = .systemBackground
+        if AppInfo.isDev { web.isInspectable = true }
         web.load(URLRequest(url: url))
         return web
     }
@@ -130,10 +176,16 @@ private struct WhiteboardCanvas: UIViewRepresentable {
             if (error as NSError).code != NSURLErrorCancelled { onEvent("failed") }
         }
 
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { onEvent("ended") }
+
+        /// A new page load (the first, a Reload from the page's error screen): not ready until the page says so.
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { onEvent("loading") }
+
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.frameInfo.isMainFrame, message.frameInfo.request.url == url,
-                  let action = message.body as? String, ["review", "signedOut"].contains(action) else { return }
-            onEvent(action)
+            guard message.frameInfo.isMainFrame, message.frameInfo.request.url == url, let action = message.body as? String,
+                  ["review", "signedOut", "ready"].contains(action) || action.hasPrefix("crash:") || action.hasPrefix("error:")
+            else { return }
+            onEvent(String(action.prefix(400)))
         }
     }
 }
@@ -161,15 +213,15 @@ struct WhiteboardRequests: View {
                     }
                 }
                 if model.whiteboardSyncing { ProgressView() }
-                else if model.whiteboardError { Text("Couldn't sync with Whiteboard. Pull down to retry.").foregroundStyle(.secondary) }
+                else if model.whiteboardError { Text("Couldn't sync with the Board. Pull down to retry.").foregroundStyle(.secondary) }
                 else if model.whiteboardPending.isEmpty { Text("No selections to review.").foregroundStyle(.secondary) }
                 if let error { Text(error).foregroundStyle(Theme.alert) }
             }
             .refreshable { await model.refreshWhiteboard() }
             .task { await model.refreshWhiteboard() }
-            .navigationTitle("Whiteboard Requests")
+            .navigationTitle("Board Requests")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } } }
             .sheet(item: $selection) { request in
                 if let board = model.whiteboardBoard, board == WhiteboardClient()?.board {
                     WhiteboardReview(request: request, board: board)
@@ -210,7 +262,7 @@ private struct WhiteboardReview: View {
                 Button("Review") { showEditor = true }
                     .disabled(request.kind == .attach && target == nil)
             }
-            .navigationTitle("Whiteboard Selection")
+            .navigationTitle("Board Selection")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .onAppear {
@@ -241,13 +293,15 @@ private struct WhiteboardDevices: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Pair a Browser") {
+                Section {
                     if WhiteboardClient() != nil { Text(ClaudeClient.defaultURL.absoluteString).textSelection(.enabled) }
                     if let code {
                         Text(code.code).font(.title.monospaced()).textSelection(.enabled)
                         Text("One use · expires after \(code.expiresIn / 60) minutes").foregroundStyle(.secondary)
                     }
                     Button("Get Pairing Code") { Task { await pair() } }
+                } header: { Text("Pair a Browser or Laptop") } footer: {
+                    Text("On the laptop, run productium-desk pair with the code: what it tracks lands in Today's drafts.")
                 }
                 Section("Connected Devices") {
                     ForEach(devices) { device in
@@ -260,7 +314,7 @@ private struct WhiteboardDevices: View {
             }
             .navigationTitle("Use on Another Device")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } } }
             .task { await refresh() }
             .refreshable { await refresh() }
         }

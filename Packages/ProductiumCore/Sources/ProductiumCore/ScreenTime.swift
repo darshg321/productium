@@ -147,7 +147,7 @@ extension ScreenDay {
 
     public var mismatch: String? {
         guard !addsUp, let total = totalMinutes else { return nil }
-        return "the apps add up to \(minutesLabel(appsTotal, .long)) but the total says \(minutesLabel(total, .long))"
+        return "the apps add up to \(minutesLabel(appsTotal)) but the total says \(minutesLabel(total))"
     }
 
     /// Two screenshots of one day: the larger figure per app wins.
@@ -183,10 +183,10 @@ public enum ScreenReceipt {
 
     public static func line(_ d: ScreenDay, label: String) -> String {
         var s = label + ":"
-        if let t = d.totalMinutes { s += " \(minutesLabel(t, .long)) total," }
+        if let t = d.totalMinutes { s += " \(minutesLabel(t)) total," }
         let scrolling = (d.apps ?? []).filter(\.distracting).sorted { $0.minutes > $1.minutes }
-        s += " scrolling \(minutesLabel(d.distractingMinutes, .long))"
-        if !scrolling.isEmpty { s += " (" + scrolling.map { "\($0.name) \(minutesLabel($0.minutes, .long))" }.joined(separator: ", ") + ")" }
+        s += " scrolling \(minutesLabel(d.distractingMinutes))"
+        if !scrolling.isEmpty { s += " (" + scrolling.map { "\($0.name) \(minutesLabel($0.minutes))" }.joined(separator: ", ") + ")" }
         if d.partial == true { s += ", list cut off" }
         var extras: [String] = []
         if let p = d.pickups { extras.append("\(p) pickups") }

@@ -122,6 +122,8 @@ public struct Entry: Codable, Hashable, Identifiable, Sendable {
     public var focus: Int?
     /// v2.0 §5.7: how the session felt against what you expected, told on stop.
     public var feel: SessionFeel?
+    /// v2.1 §2.1: how sure the sensor was. Under `Autopilot.strong` it's a draft for the evening deck.
+    public var confidence: Double?
 
     public init(id: UUID = UUID(), title: String, start: Date, end: Date?, category: CategoryID,
                 filedByYou: Bool = false, topics: [String] = [], placeId: UUID? = nil, note: String? = nil,

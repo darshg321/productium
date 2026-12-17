@@ -9,6 +9,8 @@ enum NotificationService {
 
     /// The last start buttons offered on "What are you up to?" (its actions are re-registered with them).
     private static var buttons: [String] = []
+    /// v2.1 §11.1: today's reality check answers (`AppModel.realityCheckNudge`), registered with the rest.
+    static var checkChoices: [String] = []
 
     /// Categories, with the current top start buttons as the untracked prompt's one-tap answers (A8: every question
     /// has a text field *and* one-tap answers).
@@ -46,8 +48,10 @@ enum NotificationService {
         ], intentIdentifiers: [], options: [])
         let end = cat(.sessionEnd, [a(.runPause, "Pause", "pause.fill"),
                                     a(.endTomorrow, "Finish Tomorrow", "arrow.uturn.forward"), a(.itemDone, "It's Done", "checkmark")])
+        let morning = cat(.morning, MoodQuadrant.allCases.map { a(.feel($0), "\($0.emoji) \($0.title)") })
+        let check = cat(.realityCheck, checkChoices.enumerated().map { a(.check($0.offset), $0.element) })
         UNUserNotificationCenter.current().setNotificationCategories([start, lead, checkIn, scroll, deadline, untracked, sleep,
-                                                                      question, planQ, end])
+                                                                      question, planQ, end, morning, check])
     }
 
     static func requestAuthorization() async -> Bool {

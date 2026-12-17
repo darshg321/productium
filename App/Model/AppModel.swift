@@ -29,12 +29,15 @@ final class AppModel {
     var groupBoards: [String: GroupActivityBoard] = [:]
     @ObservationIgnored var groupPostedAt: [String: (post: BoardPost, at: Date)] = [:]
     var groupQuests: [String: GroupQuest] = [:]
+    /// v2.1 §6.4: this week's friend quest per group.
+    var friendQuests: [String: FriendQuest] = [:]
     /// v1.8: tasks you said Not Now to on Today (cleared at midnight), and today's last material plan change.
     var skippedNext: (day: Date, ids: Set<UUID>) = (.distantPast, [])
     var planChanges: (at: Date, lines: [String])?
     /// Dev test runner: the card id a screen should scroll to (`scroll <card>`).
     var scrollTarget: String?
-    static let setupVersion = 5
+    // 6: v2.1's four-screen setup; people already set up see its last screen (widgets, autopilot, the laptop) once.
+    static let setupVersion = 6
     var setupDone = LocalStore.defaults.integer(forKey: LocalStore.Key.setupVersion)
     /// v1.8: setup only reopens when an update adds setup pages, not on every release.
     var needsSetup: Bool { setupDone < Self.setupVersion }
@@ -70,6 +73,14 @@ final class AppModel {
     /// v2.0 §5.5: the message just sent, shown at once, and the reply's words as they arrive.
     /// v2.0: Close the Day is open (the evening card, or its notification).
     var showCloseDay = false
+    /// v2.1 §11.2: the Voice widget or control asked to start listening (productium://voice).
+    var voiceRequested = false
+    /// The test runner's Dynamic Type (`textsize largest`); nil: the phone's own.
+    var testTextSize: DynamicTypeSize?
+    /// The test runner's onboarding page (`setup N`).
+    var testSetupPage: Int?
+    /// The Board's page: nil until it opens, then "loading", "ready" or "error: …" (the test runner's `board` waits on it).
+    var boardStatus: String?
     var boxEcho: String?
     var boxStream: String?
     @ObservationIgnored var providerMs: Int?

@@ -63,7 +63,7 @@ final class GoalTests: XCTestCase {
                                at: Fx.mon(12, plusDays: -3))
         XCTAssertEqual(p.value, 90)
         XCTAssertFalse(p.met)
-        XCTAssertEqual(p.line, "Studying 1h 30m of 2h")
+        XCTAssertEqual(p.line, "Studying · 1 hr 30 min of 2 hr")
         let week = Goal(title: "Studying", measure: .category(CategoryTree.studying), period: .week, target: 360, createdAt: Fx.mon(0))
         let w = Goals.progress(week, entries: log, tree: CategoryTree(), items: [], now: Fx.mon(12, plusDays: -1), book: DayRuleBook(), calendar: cal)
         XCTAssertEqual(w.value, 5 * 90)
