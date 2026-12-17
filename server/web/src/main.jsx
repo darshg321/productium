@@ -27,6 +27,13 @@ const reportError = (what, kind = "error") => {
   lastError = text;
   notifyPhone(`${kind}:${text}`);
 };
+// The first load reads unsent edits from IndexedDB. On a phone that read once never answered, so the page polled
+// forever without loading (never "ready"): give it 3 s, then load without them and say so in the app's log.
+const LOCAL_WAIT_MS = 3000;
+const local = (read) => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => { reportError("local storage didn't answer in 3 s"); resolve(undefined); }, LOCAL_WAIT_MS);
+  read.then((value) => { clearTimeout(timer); resolve(value); }, (error) => { clearTimeout(timer); reject(error); });
+});
 window.addEventListener("error", (e) => reportError(e.error || e.message));
 window.addEventListener("unhandledrejection", (e) => reportError(e.reason));
 const CLIENT_KEY = "productium.whiteboard.client";
@@ -390,9 +397,9 @@ function Board({ session, onSignedOut }) {
     const scene = await (await call("/v1/wb/scene?since=0")).json();
     if (scene.limits) limits.current = scene.limits;
     for (const e of scene.elements) sent.current.set(e.id, e.version);
-    const refused = (await get("refused", store)) || {};
+    const refused = (await local(get("refused", store))) || {};
     const mine = new Map();
-    for (const e of [...Object.values(refused).map((r) => r.element), ...Object.values((await get("pending", store)) || {})]) {
+    for (const e of [...Object.values(refused).map((r) => r.element), ...Object.values((await local(get("pending", store))) || {})]) {
       if ((mine.get(e.id)?.version ?? -1) < e.version) mine.set(e.id, e);
     }
     const elements = reconcileElements(scene.elements, [...mine.values()], excalidraw.getAppState());
@@ -400,7 +407,7 @@ function Board({ session, onSignedOut }) {
     excalidraw.updateScene({ elements, appState: view || {}, captureUpdate: CaptureUpdateAction.NEVER });
     rev.current = scene.rev;
     await loadFiles(excalidraw, elements);
-    const pendingFiles = (await get("pendingFiles", store)) || {};
+    const pendingFiles = (await local(get("pendingFiles", store))) || {};
     if (Object.keys(pendingFiles).length) excalidraw.addFiles(Object.entries(pendingFiles).map(([id, f]) => ({ id, ...f })));
     ready.current = true;
     setLoaded(true);
