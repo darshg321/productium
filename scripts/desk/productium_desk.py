@@ -2,7 +2,7 @@
 """productium-desk: the laptop as one of Productium's sensors (plan v2.1 §3).
 
 Every 5 minutes it works out what the last 5 minutes were from the windows in front (sampled every 5 s, with idle
-time), Firefox history since the last poll, your rules, and, for what rules can't label, Claude (text only; a
+time; idle while audio plays counts as watching the window in front), Firefox history since the last poll, your rules, and, for what rules can't label, Claude (text only; a
 screenshot only when the text is ambiguous). Polls that agree are one stretch; each stretch is sent to the Productium
 server as a card the phone applies as sensor time. Only what was tracked leaves this machine for the phone: never a
 screenshot, a window title or a URL (those go to Claude only, and screenshots stay here 7 days).
@@ -11,7 +11,7 @@ screenshot, a window title or a URL (those go to Claude only, and screenshots st
   productium-desk run                        the loop (the systemd user service runs this)
   productium-desk status                     paused or not, the current stretch, what's queued
   productium-desk pause 30m|1h|tomorrow      stop tracking for a while; resume ends it
-  productium-desk test                       one 10-second poll, printed; nothing is sent
+  productium-desk test                       one 30-second poll, printed; nothing is sent
 
 Config: ~/.config/productium-desk/config.json {server, token, claude_key?, claude_url?, model?, rules?: [{match, activity,
 category, focus?}], screenshots?: true}. Without claude_key, what rules can't label is sent as the app's name, a draft.
@@ -140,6 +140,19 @@ def active_window() -> tuple[str, str] | None:
     return (cls[-1] if cls else "?"), (name.group(1) if name else "")
 
 
+def media_playing() -> bool:
+    """Whether some app is playing audio (an uncorked PulseAudio/PipeWire stream), so no input isn't being away."""
+    try:
+        out = subprocess.run(["pactl", "list", "sink-inputs"], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    for block in out.split("Sink Input #")[1:]:
+        app = re.search(r'application\.name = "([^"]*)"', block)
+        if "Corked: no" in block and not (app and app.group(1).startswith("speech-dispatcher")):
+            return True
+    return False
+
+
 def firefox_visits(since_us: int) -> tuple[list[dict], int]:
     """Pages visited since `since_us` (microseconds) in every Firefox profile, read from a copy of its history."""
     visits, newest = [], since_us
@@ -253,7 +266,7 @@ def day_kind(day: dict | None, now: float) -> str | None:
 def poll_once(cfg: dict, state: dict, seen: dict[tuple[str, str], float], idle: float, start: float, end: float,
               day: dict | None) -> dict | None:
     windows = [{"app": a, "title": t[:140], "seconds": round(s)} for (a, t), s in sorted(seen.items(), key=lambda x: -x[1])[:8]]
-    if not windows or sum(w["seconds"] for w in windows) < 30:
+    if not windows or sum(w["seconds"] for w in windows) < min(30, (end - start) / 2):
         return None
     visits, newest = firefox_visits(state.get("history", int(start * 1e6)))
     state["history"] = newest
@@ -308,18 +321,22 @@ def run(test: bool = False) -> None:
         sys.exit("Not paired: productium-desk pair CODE")
     state = load(STATE, {})
     idle_reader = Idle()
-    period = 10 if test else POLL
+    period = 30 if test else POLL
     while True:
-        start, seen, idle_total = time.time(), {}, 0.0
+        start, seen, idle_total, no_window = time.time(), {}, 0.0, 0
         while time.time() - start < period:
             idle = idle_reader.seconds()
             if idle >= IDLE_AFTER:
                 idle_total += SAMPLE
-            elif (w := active_window()):
-                seen[w] = seen.get(w, 0) + SAMPLE
+            if idle < IDLE_AFTER or media_playing():
+                if (w := active_window()):
+                    seen[w] = seen.get(w, 0) + SAMPLE
+                else:
+                    no_window += 1
             time.sleep(SAMPLE)
         state = load(STATE, {}) | {k: state[k] for k in ("stretch", "queue", "history") if k in state}
         if paused(state):
+            log("paused")
             continue
         day = None
         if cfg.get("token"):
@@ -328,11 +345,15 @@ def run(test: bool = False) -> None:
             except (urllib.error.URLError, OSError):
                 day = None
         if day_kind(day, time.time()) == "sleep":
+            log("asleep (the phone's day)")
             continue
         stretch = poll_once(cfg, state, seen, idle_total, start, time.time(), day)
         if test:
-            print(json.dumps(stretch, indent=1) if stretch else "nothing to send (idle, or no window)")
+            print(json.dumps(stretch, indent=1) if stretch else
+                  f"nothing to send: idle {idle_total:.0f}s, window {sum(seen.values()):.0f}s, no window {no_window}x")
             return
+        if not stretch:
+            log(f"nothing to send: idle {idle_total:.0f}s, window {sum(seen.values()):.0f}s, no window {no_window} samples")
         if stretch:
             state["stretch"] = stretch
             state["queue"] = [c for c in state.get("queue", []) if c["id"] != stretch["id"]] + [dict(stretch)]

@@ -112,23 +112,42 @@ extension AppModel {
     /// and Health's observer used to run it 3–4 times in the same second.
     func refresh(full: Bool = true, force: Bool = false) async {
         guard canAct else { return }
-        if let running = refreshing { await running.value; return }
+        if let running = refreshing, !abandonStuckRefresh() { await running.value; return }
         guard force || Date().timeIntervalSince(lastRefresh) > 15 else { return }
         lastRefresh = Date()
         let task = Task { await runRefresh(full: full, force: force) }
-        refreshing = task
+        startedRefresh(task)
         await task.value
+        if refreshing == task { refreshing = nil }
+    }
+
+    /// A refresh still running after `refreshStuckAfter` is waiting on something that isn't coming (Dec 12-18: a
+    /// lost CoreMotion / EventKit callback held every refresh, so no backups, Claude passes or laptop sync). It's
+    /// logged with the step it stopped at and left behind, so the next refresh runs.
+    private func abandonStuckRefresh() -> Bool {
+        let seconds = Date().timeIntervalSince(refreshStarted)
+        guard refreshing != nil, seconds > Self.refreshStuckAfter else { return false }
+        log(.lifecycle, "refresh_stuck", level: .error, ["step": refreshStep, "seconds": "\(Int(seconds))"])
         refreshing = nil
+        return true
+    }
+
+    static let refreshStuckAfter: TimeInterval = 5 * 60
+
+    private func startedRefresh(_ task: Task<Void, Never>) {
+        refreshing = task
+        refreshStarted = Date()
+        refreshStep = "start"
     }
 
     /// Pull-to-refresh: waits for the phone's own data (sensors, the log, the plan), not the network. The backup,
     /// outbox and Claude passes carry on after the spinner stops.
     func pullToRefresh() async {
-        guard refreshing == nil else { replan(); return }
+        guard refreshing == nil || abandonStuckRefresh() else { replan(); return }
         lastRefresh = Date()
         let local = Task { await runLocalRefresh(force: true) }
         let task = Task { await local.value; await runSlowRefresh(full: false) }
-        refreshing = task
+        startedRefresh(task)
         Task { await task.value; if refreshing == task { refreshing = nil } }
         await local.value
     }
@@ -146,18 +165,23 @@ extension AppModel {
     }
 
     private func runRefresh(full: Bool, force: Bool) async {
+        let started = Date()
         await runLocalRefresh(force: force)
         await runSlowRefresh(full: full)
+        refreshStep = "done"
+        log(.lifecycle, "refresh_done", level: .debug, ["full": "\(full)", "ms": "\(Int(Date().timeIntervalSince(started) * 1000))"])
     }
 
     private func runLocalRefresh(force: Bool) async {
         let now = Date()
         if UIApplication.shared.isProtectedDataAvailable && (force || now.timeIntervalSince(lastHealthRead) >= 900) {
             if state.integrations.health { lastHealthRead = now }
+            refreshStep = "health"
             await syncHealth()
         }
         if force || now.timeIntervalSince(lastMotionRead) >= 900 {
             if state.integrations.motion { lastMotionRead = now }
+            refreshStep = "motion"
             await syncMotion()
         }
         estimateSleep()
@@ -181,7 +205,9 @@ extension AppModel {
             log(.log, "subject_buttons")
         }
         syncScreen()
+        refreshStep = "log"
         await refreshLog(forceSensors: force)
+        refreshStep = "learn"
         learnCapacities()
         learnAdherence()
         // v2.0 §5.1: an entry left running far past any plausible length is ended; the real end is asked once.
@@ -190,25 +216,36 @@ extension AppModel {
         recordMissedBlocks()
         followTimeZone()
         commit(.replan)
+        refreshStep = "metrics"
         await logDailyMetrics()
     }
 
     private func runSlowRefresh(full: Bool) async {
+        refreshStep = "backup"
         await backupIfDue()
+        refreshStep = "outbox"
         if !state.outbox.items.isEmpty { await flushOutbox() }
-        if full { await refreshRemote() } else { await taxonomyPass() }
+        if full { await refreshRemote() } else { refreshStep = "taxonomy"; await taxonomyPass() }
     }
 
     /// The server half of a refresh (Claude passes, usage, leaderboards): slow, so pull-to-refresh doesn't wait for it.
     func refreshRemote() async {
+        refreshStep = "remote: ping"
         serverOnline = await ClaudeClient.shared.ping()
+        // Before the Claude passes: they're slow, and the laptop's time and today's context shouldn't wait on them.
+        refreshStep = "remote: desk"
+        await syncDesk()
+        refreshStep = "remote: insights"
         await insightPass()
+        refreshStep = "remote: refine"
         await refinePass()
+        refreshStep = "remote: taxonomy"
         await taxonomyPass()
+        refreshStep = "remote: usage"
         await refreshServerUsage()
         await refreshSubscription()
+        refreshStep = "remote: leaderboards"
         await refreshLeaderboards()
-        await syncDesk()
     }
 
     var signatureExpiry: Date? { Signature.expiry }

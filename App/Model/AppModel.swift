@@ -107,6 +107,9 @@ final class AppModel {
     @ObservationIgnored var saveTask: Task<Void, Never>?
     @ObservationIgnored var lastRefresh: Date = .distantPast
     @ObservationIgnored var refreshing: Task<Void, Never>?
+    /// When `refreshing` began and the step it's on, for `refresh_stuck`.
+    @ObservationIgnored var refreshStarted = Date.distantPast
+    @ObservationIgnored var refreshStep = ""
     @ObservationIgnored var memoInputs: MemoInputs?
     @ObservationIgnored var memoRevision = 0
     @ObservationIgnored var memos: [String: (key: MemoKey, value: Any)] = [:]

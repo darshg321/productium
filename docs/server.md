@@ -50,7 +50,8 @@ as `/etc/caddy/<site>.caddy`, imported from `/etc/caddy/Caddyfile`:
   It is a local proxy for subscription usage, not a reservation of Anthropic capacity.
 - `/`, `/whiteboard`, `/whiteboard/*`, `/v1/wb/*` → productium-server: the Whiteboard (`whiteboard.py`: one synced
   Excalidraw canvas per device key; the page is built from `server/web` by `install.sh`). Browsers pair with a one-use
-  code from the phone and get a revocable session token, never the API key; a session unseen for
+  code from the phone and get a revocable session token, never the API key (labelled by device: iPhone / iPad / Mac /
+  Windows / Linux, browser or web app; iOS keeps a Home Screen web app's storage apart from Safari's, so it pairs on its own); a session unseen for
   `defaults.WB_SESSION_IDLE_DAYS` stops working (and is cleared), "Disconnect This Browser" revokes it on the server
   (`DELETE /v1/wb/sessions/:id`), and the app gets itself a new one once when its own lapses. Edits merge per element
   (higher version wins; a losing concurrent edit is kept in `conflicts`). A push holds at most

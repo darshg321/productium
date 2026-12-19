@@ -88,6 +88,17 @@ function api(token) {
   };
 }
 
+// What the phone's device list calls this session. iPhone and iPad user agents say "like Mac OS X" and iPadOS's
+// Safari claims to be a Mac, so the old `includes("Mac")` called every Apple device a "Mac browser".
+const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const ios = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const deviceLabel = () => {
+  const ua = navigator.userAgent;
+  const kind = /iPhone/.test(ua) ? "iPhone" : ios ? "iPad" : /Android/.test(ua) ? "Android" : /Macintosh/.test(ua) ? "Mac"
+    : /Windows/.test(ua) ? "Windows" : /Linux|X11|CrOS/.test(ua) ? "Linux" : "";
+  return kind ? `${kind} ${standalone ? "web app" : "browser"}` : standalone ? "Web app" : "Browser";
+};
+
 function Pairing({ onSession }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState(null);
@@ -97,7 +108,7 @@ function Pairing({ onSession }) {
     try {
       const r = await fetch("/v1/wb/session", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code, label: navigator.userAgent.includes("Mac") ? "Mac browser" : "Browser" }),
+        body: JSON.stringify({ code, label: deviceLabel() }),
       });
       if (!r.ok) return setError("That code didn't work. Get a new one on your phone.");
       const session = await r.json();
@@ -111,6 +122,9 @@ function Pairing({ onSession }) {
     <form className="pair" onSubmit={submit}>
       <h1>Whiteboard</h1>
       <p>On your phone, open Productium → Tasks → Whiteboard → Use on Another Device, then type the code here.</p>
+      {ios && !standalone && (
+        <p>Using it from the Home Screen? Connect from there: iOS keeps a Home Screen app's sign-in apart from Safari's.</p>
+      )}
       <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABCD EFGH" autoFocus autoCapitalize="characters" />
       <button type="submit" disabled={code.replace(/\W/g, "").length < 8}>Connect</button>
       {error && <p className="error">{error}</p>}

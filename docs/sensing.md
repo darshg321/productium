@@ -20,16 +20,23 @@ What the phone notices.
   is compared with what the log had for that minute (`RealityChecks.autopilot`) and Review shows the accuracy per
   source. A different answer is logged from that minute.
 - The laptop (`scripts/desk/productium_desk.py`, a systemd user service on pop-os, X11): every 5 minutes the windows in
-  front (sampled every 5 s with idle time from the X screensaver extension), Firefox history (copies of every profile's
+  front (sampled every 5 s with idle time from the X screensaver extension; no input while audio plays is watching,
+  not away, so it counts as passive time), Firefox history (copies of every profile's
   `places.sqlite` under `~/.config/mozilla/firefox`), your rules (config `rules`), then Claude for the rest (text,
   `claude_key` in its config; a screenshot only when the text is ambiguous, kept 7 days in `~/.cache/productium-desk`).
   Agreeing polls merge into one stretch; each goes to the server as a card (desk server routes, server.md) and the
-  phone applies them on refresh (`AppModel.syncDesk`, `DeskCards.apply`: `sensor` entries noted "laptop · <focus>",
+  phone applies them on refresh (`AppModel.syncDesk`, right after the server ping, before the Claude passes; `DeskCards.apply`: `sensor` entries noted "laptop · <focus>",
   logged at `Autopilot.strong`, else drafts). Drifting or passive laptop time inside a work session earns no XP
   (`DeskCards.drift`). A desktop notification after 10 min of drift in a work session. Asleep (the phone's day):
-  no polls. `productium-desk status | pause 30m|1h|tomorrow | resume | test`.
+  no polls. A poll with nothing to send logs why (idle, window and no-window seconds).
+  `productium-desk status | pause 30m|1h|tomorrow | resume | test` (a 30 s poll).
 - Triggers (`phone_triggers.swift`, `PhoneTriggerIntent`): charger at night and Sleep Focus start Sleep, home or
   school Wi-Fi ends the trip. Each automation's last run is kept; one quiet for 3 days is a setup problem on Today.
+
+- Refresh can't hang on a sensor (`callback_timeout.swift`, `awaitCallback`): CoreMotion activity (60 s), pedometer
+  (15 s, one `CMPedometer` kept for the app's life: a freed one never calls back) and Reminders (15 s) give up instead
+  of waiting forever. A refresh still running after `AppModel.refreshStuckAfter` is logged (`refresh_stuck` with its
+  `refreshStep`) and left behind so the next one runs; `refresh_done` (debug) marks one that finished.
 
 ## v2.0: one commute, phone time as an overlay (plan_v2.0.md §5.1)
 
