@@ -21,16 +21,24 @@ final class ReminderService {
         return c
     }
 
-    private func fetch(_ cal: EKCalendar) async -> [EKReminder] {
-        await withCheckedContinuation { c in
-            store.fetchReminders(matching: store.predicateForReminders(in: [cal])) { c.resume(returning: $0 ?? []) }
+    /// nil when EventKit never answers (its handler can go missing; refresh awaits this).
+    private func fetch(_ cal: EKCalendar) async -> [EKReminder]? {
+        let store = self.store
+        var request: Any?
+        let got: [EKReminder]? = await awaitCallback(timeout: 15, fallback: nil) { done in
+            request = store.fetchReminders(matching: store.predicateForReminders(in: [cal])) { done($0 ?? []) }
         }
+        if got == nil, let request { store.cancelFetchRequest(request) }
+        return got
     }
 
     /// Two-way: titles follow the plan, missing tasks are added, gone ones removed, ticked-off ones complete the task.
     func sync(_ model: AppModel) async {
         guard model.state.integrations.reminders, authorized, let cal = list() else { return }
-        let rs = await fetch(cal)
+        guard let rs = await fetch(cal) else {
+            model.log(.sensor, "reminders_timeout", level: .error)
+            return
+        }
         let items = rs.map { r in
             ReminderItem(id: r.calendarItemIdentifier, title: r.title ?? "", completed: r.isCompleted,
                          taskId: r.url.flatMap { $0.host == "task" ? UUID(uuidString: $0.lastPathComponent) : nil })

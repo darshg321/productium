@@ -6,6 +6,9 @@ final class MotionService {
     static let shared = MotionService()
     private let manager = CMMotionActivityManager()
     private let queue = OperationQueue()
+    /// Kept for the app's life: CoreMotion drops a query's handler when its CMPedometer is freed first, and a
+    /// throwaway `CMPedometer()` here left `steps` (and refresh) waiting forever.
+    private let pedometer = CMPedometer()
 
     var available: Bool { CMMotionActivityManager.isActivityAvailable() }
     var status: String {
@@ -25,9 +28,10 @@ final class MotionService {
 
     func samples(from: Date, to: Date) async -> [MotionSample] {
         guard available else { return [] }
-        return await withCheckedContinuation { c in
+        // A read of days of history can take half a minute; past a minute, nothing is coming.
+        return await awaitCallback(timeout: 60, fallback: []) { done in
             manager.queryActivityStarting(from: from, to: to, to: queue) { acts, _ in
-                c.resume(returning: (acts ?? []).map(Self.sample))
+                done((acts ?? []).map(Self.sample))
             }
         }
     }
@@ -47,21 +51,20 @@ final class MotionService {
     /// Steps over one stretch (a walk), for its cadence (N5).
     func steps(from: Date, to: Date) async -> Int? {
         guard CMPedometer.isStepCountingAvailable(), to > from else { return nil }
-        return await withCheckedContinuation { c in
-            CMPedometer().queryPedometerData(from: from, to: to) { data, _ in c.resume(returning: data?.numberOfSteps.intValue) }
+        return await awaitCallback(timeout: 15, fallback: nil) { done in
+            pedometer.queryPedometerData(from: from, to: to) { data, _ in done(data?.numberOfSteps.intValue) }
         }
     }
 
     /// Steps per day from the phone itself (no Health permission), up to 7 days back.
     func stepsByDay(back n: Int, calendar cal: Calendar) async -> [Date: Int] {
         guard CMPedometer.isStepCountingAvailable() else { return [:] }
-        let pedometer = CMPedometer()
         let today = cal.startOfDay(for: Date())
         var out: [Date: Int] = [:]
         for i in 0..<max(1, min(n, 7)) {
             guard let day = cal.date(byAdding: .day, value: -i, to: today), let next = cal.date(byAdding: .day, value: 1, to: day) else { continue }
-            let steps: Int? = await withCheckedContinuation { c in
-                pedometer.queryPedometerData(from: day, to: min(next, Date())) { data, _ in c.resume(returning: data?.numberOfSteps.intValue) }
+            let steps: Int? = await awaitCallback(timeout: 15, fallback: nil) { done in
+                pedometer.queryPedometerData(from: day, to: min(next, Date())) { data, _ in done(data?.numberOfSteps.intValue) }
             }
             if let steps { out[day] = steps }
         }
