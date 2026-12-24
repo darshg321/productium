@@ -19,17 +19,27 @@ What the phone notices.
   (`RealityChecks.time`), sent with autopilot's guess and two likely answers (`PromptKind.realityCheck`); the answer
   is compared with what the log had for that minute (`RealityChecks.autopilot`) and Review shows the accuracy per
   source. A different answer is logged from that minute.
-- The laptop (`scripts/desk/productium_desk.py`, a systemd user service on pop-os, X11): every 5 minutes the windows in
-  front (sampled every 5 s with idle time from the X screensaver extension; no input while audio plays is watching,
-  not away, so it counts as passive time), Firefox history (copies of every profile's
-  `places.sqlite` under `~/.config/mozilla/firefox`), your rules (config `rules`), then Claude for the rest (text,
-  `claude_key` in its config; a screenshot only when the text is ambiguous, kept 7 days in `~/.cache/productium-desk`).
-  Agreeing polls merge into one stretch; each goes to the server as a card (desk server routes, server.md) and the
-  phone applies them on refresh (`AppModel.syncDesk`, right after the server ping, before the Claude passes; `DeskCards.apply`: `sensor` entries noted "laptop · <focus>",
+- The laptop (`scripts/desk/productium_desk.py`, a systemd user service on pop-os, X11): a screenshot of the window in
+  front every 2 minutes (`SLOT`), with the windows that were in front (sampled every 5 s with idle time from the X
+  screensaver extension; no input while the app in front plays audio is watching, not away, so it counts as passive
+  time) and the pages Firefox visited (copies of every profile's `places.sqlite` under `~/.config/mozilla/firefox`).
+  Your rules (config `rules`) label a slot first, then Claude (`claude_key` in its config, three slots a call), which reads
+  the screenshots and picks the open task they belong to, else names the project or topic, never the app. Screenshots go
+  to Claude only and are kept 7 days in `~/.cache/productium-desk`. Slots wait up to `LABEL_WITHIN` when Claude can't
+  be reached, then get the site's or app's name.
+  Slots of the same task (or name) are one stretch that keeps growing (`follow`): a single slot of something else in
+  between is a detour and counts to the task, a second one means you moved on, from when you did; a pause up to
+  `SAME_STRETCH` continues it. A jump in the clock is the laptop suspended and is never counted.
+  Each goes to the server as a card (desk server routes, server.md) and the
+  phone applies them on every refresh, the background one included (`AppModel.pullDevices`, first, before the backup and the Claude passes; `DeskCards.apply`: `sensor` entries noted "laptop · <focus>",
   logged at `Autopilot.strong`, else drafts). Drifting or passive laptop time inside a work session earns no XP
-  (`DeskCards.drift`). A desktop notification after 10 min of drift in a work session. Asleep (the phone's day):
-  no polls. A poll with nothing to send logs why (idle, window and no-window seconds).
-  `productium-desk status | pause 30m|1h|tomorrow | resume | test` (a 30 s poll).
+  (`DeskCards.drift`). A desktop notification after 10 min of drift in a work session. The phone's planned sleep is
+  believed only when nobody touched the laptop.
+  It starts at login from `default.target` and waits for the desktop itself: Plasma here never reaches
+  `graphical-session.target`, which had left it dead after every reboot. Setup is one line from the Board's menu
+  (Track This Laptop → `/whiteboard/desk.sh`), again to update; from the repo, `scripts/desk/install.sh`. A laptop quiet
+  for 3 to 7 days is a setup problem on Today (`SetupProblems.laptopQuietDays`).
+  `productium-desk status | pause 30m|1h|tomorrow | resume | test` (labels 30 s, sends nothing). Tests: `python -m pytest scripts/desk`.
 - Triggers (`phone_triggers.swift`, `PhoneTriggerIntent`): charger at night and Sleep Focus start Sleep, home or
   school Wi-Fi ends the trip. Each automation's last run is kept; one quiet for 3 days is a setup problem on Today.
 
@@ -55,7 +65,15 @@ What the phone notices.
   charger/alarm/Focus, `checkIn`, `checkInIgnored`, `estimated`). A session with no end is credited the median (`[Int].median`, the upper
   middle) of that app's observed sessions (prior 8 min, cap 30), marked estimated. `calibrate` stores per-app over-count
   factors from screenshots ("Shortcuts over-counts Instagram ~1.4×").
-- Screen time by kind: Shortcut Input doesn't pass the app's name, so time is counted per `AppKind` (Scrolling, Messaging, Video, Games, Other Apps) from a pair of
+- Every app by name (iOS 27.2 and later): the App automation gives the app's name when it opens and, since 27.2, when it
+  closes, so one pair covers them all: **App Opened** and **App Closed** with App set to the automation's App variable
+  and no Kind (`AppKinds.realName`, `AppKind.of`: your scrolling list, then messaging, else Other Apps). App Opened also
+  brings the pause for scrolling apps (Settings → Screen Time, on by default). The guide shows this pair
+  (`Recipe.everyApp`, `Recipe.namesApps`) with a live check (`HeardApps`, `ScrollLog.lastNamed`). iOS 27 has no
+  Automation tab: a shortcut holds its automation, which travels with a shared shortcut, switched off
+  (`Recipe.inShortcuts` words the steps). No API adds an automation for you. App Closed also pulls the Board's notes and
+  the laptop's time while Productium is closed (`pullInPassing`).
+- Screen time by kind (before iOS 27.2): Shortcut Input doesn't pass the app's name, so time is counted per `AppKind` (Scrolling, Messaging, Video, Games, Other Apps) from a pair of
   automations per kind: "App is opened" → **App Opened** (`AppOpenedIntent`, Kind, optional App) and "App is closed" →
   **App Closed** (`AppClosedIntent`). For scrolling apps the open side is Pause Before Scrolling (its Kind parameter,
   default Scrolling). `ScrollLog.opened(_:app:at:)` ends whatever was open and starts that kind's session (`ScrollSession.kind`;

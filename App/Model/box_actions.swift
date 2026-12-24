@@ -377,7 +377,7 @@ extension AppModel {
         boxPhase = .working
         // Out of background time: the send is cancelled and the item stays in the outbox for the next flush.
         let send = Task { await dump(item) }
-        let bg = BoxBackgroundTask("box") { send.cancel() }
+        let bg = BackgroundTime("box") { send.cancel() }
         let sent = await withTaskCancellationHandler { await send.value } onCancel: { send.cancel() }
         if !sent { failOutbox(item.id) }
         // The reply and the outbox item's removal are on disk together before iOS may suspend the app.
@@ -491,7 +491,7 @@ extension AppModel {
 }
 
 /// A UIKit background task that ends exactly once: when the work is done, or when iOS's time runs out (after `onExpiry`).
-@MainActor private final class BoxBackgroundTask {
+@MainActor final class BackgroundTime {
     private var id = UIBackgroundTaskIdentifier.invalid
 
     init(_ name: String, onExpiry: @escaping @MainActor @Sendable () -> Void) {

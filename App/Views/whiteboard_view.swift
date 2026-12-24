@@ -66,6 +66,7 @@ struct WhiteboardView: View {
     private func handle(_ event: String) {
         switch event {
         case "review": showRequests = true
+        case "note": Task { await model.refreshWhiteboard() }
         case "loading": model.boardStatus = "loading"
         case "ready":
             model.boardStatus = "ready"
@@ -183,7 +184,7 @@ private struct WhiteboardCanvas: UIViewRepresentable {
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame, message.frameInfo.request.url == url, let action = message.body as? String,
-                  ["review", "signedOut", "ready"].contains(action) || action.hasPrefix("crash:") || action.hasPrefix("error:")
+                  ["review", "note", "signedOut", "ready"].contains(action) || action.hasPrefix("crash:") || action.hasPrefix("error:")
             else { return }
             onEvent(String(action.prefix(400)))
         }
@@ -301,13 +302,12 @@ private struct WhiteboardDevices: View {
                     }
                     Button("Get Pairing Code") { Task { await pair() } }
                 } header: { Text("Pair a Browser or Laptop") } footer: {
-                    Text("On the laptop, run productium-desk pair with the code: what it tracks lands in Today's drafts.")
+                    Text("Open the address on the other device and type the code. On a Linux laptop, the Board then has Track This Laptop: one line to paste, and its time fills in your day by itself.")
                 }
                 Section("Connected Devices") {
                     ForEach(devices) { device in
-                        Text(device.label).swipeActions {
-                            Button("Revoke", role: .destructive) { Task { await revoke(device.id) } }
-                        }
+                        LabeledContent(device.label, value: device.seen.map { Date(timeIntervalSince1970: $0) }.map { "\($0.relativeDay) \($0.hm)" } ?? "")
+                            .swipeActions { Button("Revoke", role: .destructive) { Task { await revoke(device.id) } } }
                     }
                 }
                 if let error { Text(error).foregroundStyle(Theme.alert) }

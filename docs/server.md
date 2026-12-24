@@ -22,6 +22,15 @@ for a year and the app's web view has no service worker to refresh it. The page 
 v2.1 §6.4: the live day's `progress` may also carry `working`, `weekMinutes`, `sleepStreak` (only when shared),
 `seasonXP`, `lastSeasonXP` and up to five `commitments` (`clean_progress`; a v2.0 phone's day still lands).
 
+The Board as a braindump: text and pictures left alone for `Whiteboard.NOTE_SETTLES` seconds become `note` operations by
+themselves (`collect`, run when a client asks for ops with `notes=1`); `POST /v1/wb/notes/:element` queues a finished one
+at once. The table `noted` keeps what each element said when it was sent, so moving a note sends nothing, an edit
+carries `was`, and a note deleted or edited before the phone read it is dropped or replaced. Handwriting is sent by the
+tablet's page as a picture (`inkGroups`, after `INK_SETTLES_MS`, or when the page is put away); `inked=1` lists what's
+been sent. Without `notes=1` the notes are left out, because apps from before them can't read the kind. What was on a board before the table
+existed stays put. The laptop agent is served at `/whiteboard/desk.sh`, `/productium_desk.py` and
+`/productium-desk.service` (copied from `scripts/desk` by `build.mjs`; `desk.sh` gets the server it came from).
+
 ## v2.0: the group (plan_v2.0.md §5.10)
 
 `POST /v1/g/:group/m/:member/nudge` (`{to, text}`, a line of up to 140 characters, `NUDGES_PER_DAY` per sender) and
@@ -66,8 +75,12 @@ as `/etc/caddy/<site>.caddy`, imported from `/etc/caddy/Caddyfile`:
   conflicts are pruned after a while; a session's last-seen is written at most every 5 minutes. SQLite and file writes
   run in worker threads. The page syncs every 5 s while visible (none while hidden, at once on return or when back
   online), doubling the wait up to 2 min while the server can't be reached; a failed first load is retried the same way.
-- Whiteboard on phones (touch screen under 600 px on its short side, the app's web view included): it opens on the
-  text tool, locked, so a tap writes a note; a + button opens a note sheet whose text lands in view below what's
+- The page opens on the braindump (`Notes` in `main.jsx`, logic in `src/notes.js`, `npm test`): a box to type in (Return
+  adds), pasted or picked pictures, and every note newest first with what it became under it; tap to edit, × to delete
+  (Undo). It's a list over the same elements as the canvas, one button away (a tablet opens on the canvas; each device
+  keeps the last one used). A note typed before the page has loaded waits in `localStorage`.
+- Whiteboard on phones (touch screen under 600 px on its short side, the app's web view included): the canvas opens on
+  the hand tool; a + button opens a note sheet whose text lands in view below what's
   already there (never on top of another element); the menu keeps only Search, Theme and (in a browser) Disconnect; touch targets are
   44 px and the page honours the safe area and doesn't zoom on focus. Search (find text and jump to it) is Excalidraw's
   own, in the menu. Desktop is unchanged.

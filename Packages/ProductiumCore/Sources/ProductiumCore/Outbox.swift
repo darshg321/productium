@@ -27,7 +27,7 @@ public struct OutboxItem: Codable, Hashable, Identifiable, Sendable {
     /// The text the box gets: a late answer says when it was written and what it answered.
     public func boxText(now: Date, calendar cal: Calendar) -> String {
         var parts: [String] = []
-        if let c = context { parts.append("(Answering: \(c))") }
+        if let c = context { parts.append(c.hasPrefix(BoardNotes.mark) ? "(\(c))" : "(Answering: \(c))") }
         if now.timeIntervalSince(at) > 10 * 60 {
             parts.append("(Written at \(DateFormatter.local("EEE HH:mm", cal).string(from: at)), sent now)")
         }

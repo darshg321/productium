@@ -77,10 +77,11 @@ Tests are named by class (`--filter <Class>`); `grep -rn "class <Class>" Package
 | Notifications, alarms | `Nudges.swift`, `nudge_filter.swift`, `TrackPrompts.swift`, `PromptSettings.swift`, `Alarms.swift`; App `NotificationService`, `alarm_scheduler.swift` | `NudgeTests`, `NudgeFilterTests`, `AlarmTests` |
 | Stored data, exports, backups | `AppState.swift`, `Migrations.swift`, `Export.swift`, `Backup.swift`; App `persistence.swift`, `ExportService`, `backup_coordinator.swift` (docs/data_model.md, docs/backup.md) | `MigrationTests`, `ExportTests` |
 | Group | `Leaderboard.swift`, `group_activity.swift`, `group_progress.swift` (progress, nudges, picks); `server/productium_server/board.py` | `LeaderboardTests`; server tests |
-| Whiteboard | `server/productium_server/whiteboard.py`, `server/web/src/main.jsx`; `App/Views/whiteboard_view.swift` | server tests (`test_whiteboard.py`) |
+| Whiteboard, braindump notes | `server/productium_server/whiteboard.py` (`collect`), `server/web/src/main.jsx`, `notes.js`; core `board_notes.swift`; App `whiteboard_actions.swift`, `whiteboard_view.swift` | server tests (`test_whiteboard.py`), `npm test` in server/web, `BoardNotesTests` |
+| The laptop agent | `scripts/desk/productium_desk.py`, `install.sh` (docs/sensing.md) | `server/.venv/bin/python -m pytest scripts/desk` |
 | Server, deploy | `server/productium_server/app.py`, `defaults.py` (port, limits), `server/deploy/install.sh`, `site.caddy` (docs/server.md) | server tests |
 | CI, release | `.github/workflows/ios.yml`, `.github/actions/app_setup`, `scripts/adhoc_sign.sh` (docs/ci_release.md) | a push to `dev` |
-| iOS permissions, UI, intents | `App/Services`, `App/Views`, `App/Intents` (docs/ui.md) | the `ios-compile` CI job; `scripts/test` if needed |
+| iOS permissions, UI, intents | `App/Services`, `App/Views`, `App/Intents` (docs/ui.md) | `productium-build`; `scripts/test` if needed |
 
 App code that changes state ends with `commit(.save | .replan, log:, toast:)` (`drafts_and_save.swift`): the log
 line, the toast, then a save or a replan (which saves). Don't pick `save()` / `replan()` by hand after a mutation.
@@ -99,10 +100,18 @@ cd server && .venv/bin/python -m pytest tests        # first time: uv venv && uv
 
 # Box evals (offline reference answers; run.sh asks the model, against preview unless CS_URL says otherwise)
 cd scripts/inbox-eval && swift run -q InboxEval --v12-reference
+
+# App and widgets: compile the working tree for iPhone, uncommitted changes included (about 10-20 s after an edit)
+productium-build            # debug; `release` builds as CI does, `test` runs CI's core-tests job, `ci` is test + release
 ```
 
-The App and widget targets only compile on CI (no Mac). Check App edits by reading them against the core API you
-changed, then let `ios-compile` confirm.
+`productium-build` (`~/.local/bin`, not in the repo) uses CI's Xcode and Swift versions through xtool. Run it after
+every App, Shared, Widgets or project.yml edit instead of pushing to find compile errors; `ci` before a push you were
+asked for.
+- Builds run in a copy: don't run `xtool` or `xcodegen` in the repo. IPAs land in `~/.local/opt/productium-build/`.
+- Read its warnings. "used CI's App Intents index" means it can't index a new intent feature yet: Shortcuts and buttons
+  need a push to `dev`. "CI built with Xcode…" means its versions need updating to CI's.
+- It doesn't publish, and there's no simulator: releases and `ui-test.yml` stay on CI. Install on the phone only when asked.
 
 ## Rules that bite
 

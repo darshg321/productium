@@ -18,6 +18,10 @@ const css = `/whiteboard/assets/${entry[1].cssBundle.split("/assets/")[1]}`;
 cpSync("node_modules/@excalidraw/excalidraw/dist/prod/fonts", `${out}assets/fonts`, { recursive: true });
 // v2.1 §4.2: installable on the iPad (manifest, icons, a service worker that keeps the page offline).
 cpSync("public", out, { recursive: true });
+// The laptop agent, so one line sets a laptop up from the page's own server (the menu's Track This Laptop).
+for (const [from, to] of [["install.sh", "desk.sh"], ["productium_desk.py", "productium_desk.py"], ["productium-desk.service", "productium-desk.service"]]) {
+  cpSync(`../../scripts/desk/${from}`, `${out}${to}`);
+}
 writeFileSync(`${out}sw.js`, readFileSync(`${out}sw.js`, "utf8").replace('"__SHELL__"', JSON.stringify(["/whiteboard", js, css]).slice(1, -1)));
 writeFileSync(`${out}index.html`, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">

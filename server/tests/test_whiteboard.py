@@ -1,6 +1,8 @@
 import json
 import sqlite3
+import time
 
+import httpx
 import pytest
 
 from conftest import GOOD, PHONE
@@ -195,3 +197,117 @@ def test_a_browser_can_disconnect_itself_and_idle_sessions_lapse(client, setting
     fresh = browser(client)
     assert client.get("/v1/wb/scene", headers=fresh).status_code == 200
     assert db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1, "lapsed and revoked rows are cleared"
+
+
+def push(client, web, *elements):
+    push.n = getattr(push, "n", 0) + 1
+    assert client.post("/v1/wb/scene", headers=web, json={"op": f"push-n{push.n:07}", "elements": list(elements)}).status_code == 200
+
+
+def notes(client) -> list[dict]:
+    return client.get("/v1/wb/ops?status=pending&notes=1", headers=PHONE).json()["ops"]
+
+
+def answered(client, op, line="Added"):
+    assert client.post(f"/v1/wb/ops/{op['id']}", headers=PHONE, json={"status": "applied", "title": line}).json()["ok"]
+
+
+def test_what_you_write_reaches_the_phone_once_by_itself(client):
+    web = browser(client)
+    push(client, web, el("a", text="bio quiz thursday", updated=1000), el("shape", type="rectangle"), el("blank", text="  "))
+    [op] = notes(client)
+    assert (op["kind"], op["text"], op["elementIds"], "was" in op) == ("note", "bio quiz thursday", ["a"], False)
+    assert notes(client) == [op]
+    answered(client, op, "Added Bio quiz")
+    push(client, web, el("a", 2, text="bio quiz thursday", updated=2000, x=50))
+    assert notes(client) == [], "moving a note doesn't send it again"
+    [seen] = client.get("/v1/wb/ops?notes=1", headers=web).json()["ops"]
+    assert seen["result"]["title"] == "Added Bio quiz"
+
+
+def test_a_note_still_being_typed_waits_unless_its_finished(client):
+    web, now = browser(client), time.time() * 1000
+    push(client, web, el("a", text="bio qu", updated=now))
+    assert notes(client) == []
+    assert client.post("/v1/wb/notes/a", headers=web).json() == {"queued": True}
+    assert [o["text"] for o in notes(client)] == ["bio qu"]
+    assert client.post("/v1/wb/notes/a", headers=web).json() == {"queued": False}
+    assert client.post("/v1/wb/notes/nope", headers=web).json() == {"queued": False}
+
+
+def test_an_edited_note_says_what_it_was(client):
+    web = browser(client)
+    push(client, web, el("a", text="quiz thu", updated=1))
+    first = notes(client)[0]
+    push(client, web, el("a", 2, text="bio quiz thu", updated=2))
+    [waiting] = notes(client)
+    assert waiting["text"] == "bio quiz thu" and waiting["id"] != first["id"] and "was" not in waiting, "the phone never read the first"
+    answered(client, waiting)
+    push(client, web, el("a", 3, text="bio quiz fri", updated=3))
+    [edit] = notes(client)
+    assert (edit["was"], edit["text"]) == ("bio quiz thu", "bio quiz fri")
+    answered(client, edit)
+    push(client, web, el("a", 4, text="bio quiz thu", updated=4))
+    assert notes(client)[0]["id"] not in (waiting["id"], edit["id"]), "changed back is news again"
+
+
+def test_a_note_deleted_before_the_phone_reads_it_is_dropped(client):
+    web = browser(client)
+    push(client, web, el("a", text="never mind", updated=1))
+    assert len(notes(client)) == 1
+    push(client, web, el("a", 2, text="never mind", updated=2, isDeleted=True))
+    assert notes(client) == []
+    push(client, web, el("a", 3, text="never mind", updated=3))
+    assert len(notes(client)) == 1, "undoing the delete sends it"
+
+
+def test_a_picture_is_a_note_once_its_uploaded(client):
+    web = browser(client)
+    push(client, web, {"id": "pic", "type": "image", "version": 1, "versionNonce": 5, "fileId": "file-00000001", "updated": 1})
+    assert notes(client) == []
+    client.put("/v1/wb/files/file-00000001", headers={**web, "content-type": "image/png"}, content=b"\x89PNG 1")
+    [op] = notes(client)
+    assert op["fileIds"] == ["file-00000001"] and op["text"] == ""
+
+
+def test_handwriting_is_sent_by_the_page_and_remembered(client):
+    web = browser(client)
+    push(client, web, {"id": "stroke", "type": "freedraw", "version": 1, "versionNonce": 5})
+    client.put("/v1/wb/files/ink-00000001", headers={**web, "content-type": "image/png"}, content=b"\x89PNG ink")
+    assert client.get("/v1/wb/ops?notes=1&inked=1", headers=web).json() == {"ops": [], "inked": []}
+    op = {"id": "ink-note1", "kind": "note", "elementIds": ["stroke"], "inkFileIds": ["ink-00000001"]}
+    assert client.post("/v1/wb/ops", headers=web, json=op).json()["status"] == "pending"
+    assert client.get("/v1/wb/ops?notes=1&inked=1", headers=web).json()["inked"] == ["stroke"]
+    assert [o["id"] for o in notes(client)] == ["ink-note1"]
+
+
+def test_apps_from_before_notes_dont_see_them(client):
+    web = browser(client)
+    push(client, web, el("a", text="milk", updated=1))
+    assert len(notes(client)) == 1
+    assert client.get("/v1/wb/ops?status=pending", headers=PHONE).json()["ops"] == []
+    assert client.get("/v1/wb/ops", headers=web).json()["ops"] == []
+
+
+def test_a_board_from_before_notes_stays_where_it_is(client, settings):
+    web = browser(client)
+    push(client, web, el("old", text="from November", updated=1))
+    db = sqlite3.connect(settings.data_dir / "whiteboard.db")
+    db.execute("DROP TABLE noted")
+    db.commit()
+    from fastapi.testclient import TestClient
+
+    from productium_server.app import create_app
+    from conftest import upstream
+    with TestClient(create_app(settings, transport=httpx.MockTransport(upstream))) as again:
+        assert notes(again) == []
+        push(again, web, el("old", 2, text="from November, edited", updated=2))
+        assert [o["was"] for o in notes(again)] == ["from November"]
+
+
+def test_the_laptop_setup_names_the_server_it_came_from(client, monkeypatch, tmp_path):
+    import productium_server.app as app
+    (tmp_path / "desk.sh").write_text("server=@SERVER@\n")
+    monkeypatch.setattr(app, "WEB", tmp_path)
+    assert client.get("/whiteboard/desk.sh", headers={"host": "preview.productium.darsh.app"}).text == "server=https://preview.productium.darsh.app\n"
+    assert client.get("/whiteboard/desk.sh", headers={"host": "x;rm -rf ~"}).status_code == 400

@@ -5,7 +5,8 @@ import ProductiumCore
 import UIKit
 
 struct WhiteboardRequest: Decodable, Identifiable, Sendable {
-    enum Kind: String, Decodable { case createTask = "create_task", refine, attach }
+    /// `note`: put on the Board and taken in by itself; the others are selections you sent to review.
+    enum Kind: String, Decodable { case createTask = "create_task", refine, attach, note }
 
     let id: String
     let kind: Kind
@@ -15,6 +16,8 @@ struct WhiteboardRequest: Decodable, Identifiable, Sendable {
     let taskId: String?
     let taskName: String?
     let submittedAt: Double?
+    /// What an edited note said when it was last taken in.
+    let was: String?
 
     func source(on board: String) -> TaskSourceLink {
         TaskSourceLink(board: board, request: id, elementIds: elementIds, fileIds: fileIds, text: text)
@@ -25,7 +28,13 @@ struct WhiteboardRequest: Decodable, Identifiable, Sendable {
 struct WhiteboardClient {
     struct Session: Codable { let token: String; let id: String; let scope: String }
     struct Code: Decodable { let code: String; let expiresIn: Int }
-    struct Device: Decodable, Identifiable { let id: String; let label: String }
+    struct Device: Decodable, Identifiable {
+        let id: String
+        let label: String
+        let seen: Double?
+        /// How `productium-desk pair` names itself.
+        var isLaptop: Bool { label.hasPrefix("Laptop (") }
+    }
     private struct Requests: Decodable { let ops: [WhiteboardRequest] }
     private struct Devices: Decodable { let sessions: [Device] }
     private struct Answer: Encodable {
@@ -65,7 +74,7 @@ struct WhiteboardClient {
     func pair() async throws -> Code { try await json("pair", method: "POST") }
 
     func requests() async throws -> [WhiteboardRequest] {
-        let response: Requests = try await json("ops", query: [URLQueryItem(name: "status", value: "pending")])
+        let response: Requests = try await json("ops", query: [URLQueryItem(name: "status", value: "pending"), URLQueryItem(name: "notes", value: "1")])
         return response.ops
     }
 
@@ -87,20 +96,30 @@ struct WhiteboardClient {
         guard response.ok else { throw URLError(.badServerResponse) }
     }
 
+    /// A note is in: `line` is what it changed, empty when it was only a thought.
+    func took(_ note: WhiteboardRequest, line: String) async throws {
+        let response: OK = try await json("ops/\(note.id)", method: "POST", body: Answer(status: "applied", title: line))
+        guard response.ok else { throw URLError(.badServerResponse) }
+    }
+
+    /// A request's pictures, small enough for Claude; one that can't be read is left out.
+    func pictures(_ request: WhiteboardRequest) async -> [(id: String, image: AIImage)] {
+        var out: [(id: String, image: AIImage)] = []
+        for id in request.fileIds.prefix(4) {
+            guard !Task.isCancelled, let image = try? await thumbnail(id), let jpeg = image.jpegData(compressionQuality: 0.8) else { continue }
+            out.append((id, AIImage(mediaType: "image/jpeg", base64: jpeg.base64EncodedString())))
+        }
+        return out
+    }
+
     func file(_ id: String) async throws -> Data {
         guard id.range(of: #"^[A-Za-z0-9_-]{8,128}$"#, options: .regularExpression) != nil else { throw URLError(.badURL) }
         return try await data("files/\(id)")
     }
 
     func suggest(_ request: WhiteboardRequest, calendar: Calendar) async throws -> (TaskIntakeSuggestion, Set<String>) {
-        var images: [AIImage] = []
-        var sent: [String] = []
-        for id in request.fileIds.prefix(4) {
-            try Task.checkCancellation()
-            guard let image = try? await thumbnail(id), let jpeg = image.jpegData(compressionQuality: 0.8) else { continue }
-            sent.append(id)
-            images.append(AIImage(mediaType: "image/jpeg", base64: jpeg.base64EncodedString()))
-        }
+        let pictures = await pictures(request)
+        let images = pictures.map(\.image), sent = pictures.map(\.id)
         try Task.checkCancellation()
         guard !request.text.isEmpty || !images.isEmpty else { throw URLError(.cannotDecodeContentData) }
         let at = request.submittedAt.map(Date.init(timeIntervalSince1970:)) ?? Date()

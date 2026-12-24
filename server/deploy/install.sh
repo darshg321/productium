@@ -26,7 +26,7 @@ install -d -o "$NAME" -g "$NAME" -m 700 "$STATE"
 # Whiteboard page (served at / and /whiteboard), built from web/ only when its sources changed. A failed build stops
 # the deploy before anything is copied, so the live page stays.
 BUILT="$SRC/productium_server/web"
-WEB_HASH=$(cd "$SRC/web" && { cat package-lock.json build.mjs; find src -type f | sort | xargs cat; } | sha256sum | cut -d' ' -f1)
+WEB_HASH=$(cd "$SRC/web" && { cat package-lock.json build.mjs; find src public ../../scripts/desk -type f -not -path '*/__pycache__/*' | sort | xargs cat; } | sha256sum | cut -d' ' -f1)
 if [[ -f "$APP/productium_server/web/index.html" && "$(cat "$APP/productium_server/web/.build-hash" 2>/dev/null)" == "$WEB_HASH" ]]; then
   rm -rf "$BUILT" && cp -a "$APP/productium_server/web" "$BUILT"
 else

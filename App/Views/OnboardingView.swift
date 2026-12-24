@@ -19,6 +19,7 @@ struct OnboardingView: View {
     @State private var studentType = "High school"
     @State private var hasTimetable = true
     @State private var showGroup = false
+    @State private var showApps = false
     @State private var pairing: WhiteboardClient.Code?
     @State private var pairingError: String?
     /// A backup found in the folder remembered from before a reinstall.
@@ -95,6 +96,7 @@ struct OnboardingView: View {
             .padding(20)
         }
         .background(Theme.background)
+        .sheet(isPresented: $showApps) { ShortcutsGuideView(inSheet: true) }
         .sheet(isPresented: $showGroup) { GroupView().modifier(TestTextSize(size: model.testTextSize)) }
         .onAppear {
             if updating { page = .finish }
@@ -295,8 +297,13 @@ struct OnboardingView: View {
                 step(2, "Find Productium: Streak, Today and Mood. The Lock Screen takes them too.")
             }
 
+            Text("Your Phone's Apps").font(.headline).padding(.top, 8)
+            Text(Recipe.namesApps ? "Two shortcuts, once, and every app you use is counted by name." : "Shortcuts automations count the time in your apps.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            Button("Set Up App Counting") { showApps = true }.buttonStyle(.bordered)
+
             Text("Your Laptop").font(.headline).padding(.top, 8)
-            Text("productium-desk notes what you're doing on the laptop every 5 minutes; it lands in Today's drafts. Install it, then run productium-desk pair with this code.")
+            Text("Open \(ClaudeClient.defaultURL.host() ?? "productium.darsh.app") on it and type this code. That's your Board; Track This Laptop there is one line to paste, and the laptop's time fills in your day.")
                 .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let pairing {
                 Text(pairing.code).font(.title.monospaced()).textSelection(.enabled)

@@ -7,6 +7,10 @@ pull only what changed (`since`). Pasted images are stored by Excalidraw file id
 different bytes is refused. Task approvals are queued operations the phone applies and answers. Old push receipts, answered approvals and kept
 conflicts are pruned (`prune`); the scene and its images never expire.
 
+The board is a braindump: text and pictures left alone for `NOTE_SETTLES` seconds become `note` operations by themselves
+(`collect`), which the phone reads into the app without asking. `noted` remembers what each element said when it was
+sent, for good, so nothing is sent twice and an edit goes with what it said before. The page sends handwriting itself.
+
 Browsers never hold the API key: the phone asks for a one-use pairing code, the browser trades it for a session
 token (stored as SHA-256, revocable; it lapses after `defaults.WB_SESSION_IDLE_DAYS` unseen).
 """
@@ -51,6 +55,8 @@ class Whiteboard:
     KEEP_PUSHES = 1000
     KEEP_SETTLED_DAYS = 30
     SESSION_IDLE_SECONDS = defaults.WB_SESSION_IDLE_DAYS * 86400
+    NOTE_SETTLES = 20
+    NOTES_AT_ONCE = 50
 
     def __init__(self, root: Path):
         self.files = root / "whiteboard-files"
@@ -58,8 +64,10 @@ class Whiteboard:
         # The app runs these in worker threads (`asyncio.to_thread`): one connection, one lock, reads included.
         self._lock = threading.RLock()
         self.db = sqlite3.connect(root / "whiteboard.db", check_same_thread=False)
+        fresh_notes = not self.db.execute("SELECT 1 FROM sqlite_master WHERE name = 'noted'").fetchone()
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS noted (owner TEXT, element TEXT, said TEXT, PRIMARY KEY (owner, element));
             CREATE TABLE IF NOT EXISTS boards (owner TEXT PRIMARY KEY, rev INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS elements (owner TEXT, id TEXT, rev INTEGER, body TEXT, PRIMARY KEY (owner, id));
             CREATE TABLE IF NOT EXISTS conflicts (owner TEXT, id TEXT, at REAL, body TEXT);
@@ -73,6 +81,12 @@ class Whiteboard:
             CREATE TABLE IF NOT EXISTS ops (owner TEXT, id TEXT, at REAL, body TEXT, status TEXT, result TEXT,
                                             PRIMARY KEY (owner, id));
         """)
+        self._quiet: dict[str, int] = {}  # the revision `collect` last found nothing left to wait for, per owner
+        if fresh_notes:
+            # What was on a board before notes went to the phone by themselves stays where it is.
+            with self.db:
+                for owner, eid, body in self.db.execute("SELECT owner, id, body FROM elements").fetchall():
+                    self.db.execute("INSERT INTO noted VALUES (?, ?, ?)", (owner, eid, said(json.loads(body))))
 
     # ----- pairing and sessions -----
 
@@ -216,6 +230,74 @@ class Whiteboard:
 
     # ----- task approvals (web or phone → the phone's planner → back) -----
 
+    def collect(self, owner: str, now: float | None = None) -> None:
+        """Queues what's new on the board: a note per text or picture that's settled and says something it didn't when
+        it was last sent. A waiting note follows its element: edited, it's replaced; deleted, it's dropped."""
+        now = now or time.time()
+        with self._lock, self.db:
+            rev = self.rev(owner)
+            if self._quiet.get(owner) == rev:
+                return
+            sent = dict(self.db.execute("SELECT element, said FROM noted WHERE owner = ?", (owner,)).fetchall())
+            waiting = {json.loads(b)["elementIds"][0]: (i, json.loads(b)) for i, b in self.db.execute(
+                "SELECT id, body FROM ops WHERE owner = ? AND status = 'pending' AND json_extract(body, '$.kind') = 'note' "
+                "AND json_array_length(body, '$.elementIds') = 1", (owner,)).fetchall()}
+            made, later = 0, False
+            for (body,) in self.db.execute("SELECT body FROM elements WHERE owner = ? ORDER BY rev", (owner,)).fetchall():
+                e = json.loads(body)
+                eid, words = e["id"], said(e)
+                if e.get("isDeleted"):
+                    if eid in waiting:
+                        self.db.execute("DELETE FROM ops WHERE owner = ? AND id = ?", (owner, waiting[eid][0]))
+                        self.db.execute("DELETE FROM noted WHERE owner = ? AND element = ?", (owner, eid))
+                    continue
+                if e.get("type") not in ("text", "image") or not words or sent.get(eid) == words:
+                    continue
+                if e["type"] == "image" and not self.file_info(owner, words):
+                    later = True
+                    continue
+                touched = e.get("updated")
+                if made >= self.NOTES_AT_ONCE or (type(touched) in (int, float) and 0 <= now - touched / 1000 < self.NOTE_SETTLES):
+                    later = True
+                    continue
+                self._note(owner, eid, e, sent.get(eid), waiting.get(eid), now)
+                made += 1
+            if not later:
+                self._quiet[owner] = rev
+
+    def _note(self, owner: str, eid: str, e: dict, before: str | None, waiting: tuple[str, dict] | None, now: float) -> dict:
+        words = said(e)
+        op = {"id": "note-" + _hash(f"{eid}:{words}:{now}")[:40], "kind": "note", "elementIds": [eid],
+              "text": words[:20000] if e["type"] == "text" else "", "fileIds": [words] if e["type"] == "image" else [], "submittedAt": now}
+        if waiting:
+            # Never read by the phone, so what it said before that is still what the phone knows.
+            self.db.execute("DELETE FROM ops WHERE owner = ? AND id = ?", (owner, waiting[0]))
+            before = waiting[1].get("was")
+        if before and e["type"] == "text":
+            op["was"] = before[:20000]
+        self.db.execute("INSERT OR REPLACE INTO ops VALUES (?, ?, ?, ?, 'pending', NULL)", (owner, op["id"], now, json.dumps(op)))
+        self.db.execute("INSERT OR REPLACE INTO noted VALUES (?, ?, ?)", (owner, eid, words))
+        return op
+
+    def send_now(self, owner: str, eid: str) -> bool:
+        """A note you finished (Return, not a pause in typing): queued at once. False when there's nothing new to send."""
+        with self._lock, self.db:
+            row = self.db.execute("SELECT body FROM elements WHERE owner = ? AND id = ?", (owner, eid)).fetchone()
+            e = json.loads(row[0]) if row else {}
+            words = said(e) if e.get("type") in ("text", "image") and not e.get("isDeleted") else ""
+            before = self.db.execute("SELECT said FROM noted WHERE owner = ? AND element = ?", (owner, eid)).fetchone()
+            if not words or (before and before[0] == words) or (e["type"] == "image" and not self.file_info(owner, words)):
+                return False
+            waiting = self.db.execute("SELECT id, body FROM ops WHERE owner = ? AND status = 'pending' AND json_extract(body, '$.kind') = 'note' "
+                                      "AND json_extract(body, '$.elementIds[0]') = ?", (owner, eid)).fetchone()
+            self._note(owner, eid, e, before[0] if before else None, (waiting[0], json.loads(waiting[1])) if waiting else None, time.time())
+            return True
+
+    def inked(self, owner: str) -> list[str]:
+        """Handwriting and drawings already sent (or older than notes): the page sends the rest."""
+        with self._lock:
+            return [r[0] for r in self.db.execute("SELECT element FROM noted WHERE owner = ? AND said = ?", (owner, INK)).fetchall()]
+
     def add_op(self, owner: str, op: dict) -> dict | None:
         with self._lock, self.db:
             row = self.db.execute("SELECT body, status, result FROM ops WHERE owner = ? AND id = ?", (owner, op["id"])).fetchone()
@@ -246,10 +328,16 @@ class Whiteboard:
             at = time.time()
             op = {**op, "text": text[:20000], "fileIds": files, "submittedAt": at}
             self.db.execute("INSERT INTO ops VALUES (?, ?, ?, ?, 'pending', NULL)", (owner, op["id"], at, json.dumps(op)))
+            # Sent by hand (a task, a note of handwriting): it doesn't go again by itself.
+            self.db.executemany("INSERT OR REPLACE INTO noted VALUES (?, ?, ?)", [(owner, e["id"], said(e)) for e in elements])
         return {**op, "status": "pending", "result": None}
 
-    def ops(self, owner: str, status: str | None) -> list[dict]:
-        q = "SELECT body, status, result FROM ops WHERE owner = ?" + (" AND status = ?" if status else "") + " ORDER BY at"
+    def ops(self, owner: str, status: str | None, notes: bool = False) -> list[dict]:
+        """`notes`: with the board's notes, for an app or page that knows them (older ones would fail on the kind)."""
+        if notes:
+            self.collect(owner)
+        q = ("SELECT body, status, result FROM ops WHERE owner = ?" + (" AND status = ?" if status else "")
+             + ("" if notes else " AND json_extract(body, '$.kind') != 'note'") + " ORDER BY at")
         with self._lock:
             rows = self.db.execute(q, (owner, status) if status else (owner,)).fetchall()
         return [{**json.loads(b), "status": s, "result": json.loads(r) if r else None} for b, s, r in rows]
@@ -264,6 +352,19 @@ class Whiteboard:
             self.db.execute("UPDATE ops SET status = ?, result = ? WHERE owner = ? AND id = ?",
                             (status, json.dumps(result), owner, oid))
             return True
+
+
+INK = "ink"
+
+
+def said(e: dict) -> str:
+    """What an element says, to tell an edit from a move: its words, its picture's id, or `INK` for anything drawn."""
+    if e.get("type") == "text":
+        words = e.get("originalText") or e.get("text")  # `text` has the line breaks wrapping put in
+        return words.strip() if isinstance(words, str) else ""
+    if e.get("type") == "image":
+        return e["fileId"] if isinstance(e.get("fileId"), str) and FILE_ID.fullmatch(e["fileId"]) else ""
+    return INK
 
 
 def element_bytes(e: dict) -> int:
@@ -283,10 +384,10 @@ def element_problem(e) -> str | None:
 
 
 def clean_op(o) -> dict | None:
-    """A task approval: create a task from the selection, or attach it to one."""
+    """A task approval (create a task from the selection, or attach it to one), or handwriting as a note."""
     if not isinstance(o, dict) or not isinstance(o.get("id"), str) or not OP_ID.match(o["id"]):
         return None
-    if o.get("kind") not in ("create_task", "attach", "refine"):
+    if o.get("kind") not in ("create_task", "attach", "refine", "note"):
         return None
     ids = o.get("elementIds")
     if not isinstance(ids, list) or not ids or len(ids) > 500 or not all(isinstance(i, str) and ELEMENT_ID.match(i) for i in ids):

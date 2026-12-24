@@ -146,7 +146,7 @@ public struct ScrollLog: Codable, Hashable, Sendable {
         if let i = sessions.indices.last, sessions[i].isOpen {
             let s = sessions[i]
             if s.countsAs == kind && (s.app.plainKey == name.plainKey || name == kind.title) { return }
-            if s.kind == kind && now.timeIntervalSince(s.openedAt) <= Self.repeatWindow {
+            if s.kind == kind && AppKind.named(s.app) != nil && now.timeIntervalSince(s.openedAt) <= Self.repeatWindow {
                 sessions[i].app = name
                 return
             }
@@ -171,6 +171,13 @@ public struct ScrollLog: Codable, Hashable, Sendable {
     public func lastHeard(_ kind: AppKind) -> (opened: Date?, closed: Date?) {
         let mine = sessions.filter { $0.countsAs == kind }
         return (mine.map(\.openedAt).max(), mine.filter { $0.endSource == .closed }.compactMap(\.endedAt).max())
+    }
+
+    /// The last app heard opening and closing by its own name (iOS 27.2's one pair of automations for every app).
+    public var lastNamed: (opened: ScrollSession?, closed: ScrollSession?) {
+        let named = sessions.filter { $0.kind != nil && AppKind.named($0.app) == nil && !AppKinds.isPlaceholder($0.app) }
+        return (named.max { $0.openedAt < $1.openedAt },
+                named.filter { $0.endSource == .closed }.max { ($0.endedAt ?? .distantPast) < ($1.endedAt ?? .distantPast) })
     }
 
     /// Sessions are kept 35 days; each finished day is already in `AppState.screen` by then.

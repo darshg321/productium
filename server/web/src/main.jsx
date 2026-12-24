@@ -8,6 +8,7 @@ import {
   getVisibleSceneBounds, hashElementsVersion, newElementWith, reconcileElements, viewportCoordsToSceneCoords,
 } from "@excalidraw/excalidraw";
 import { enclosed, isScribble, scribbled, shapeOf } from "./ink";
+import { NOTE_WIDTH, freeSpot, inkGroups, notesOf, outcomeLine, outcomes, words, wrapped } from "./notes";
 import "@excalidraw/excalidraw/index.css";
 import "./style.css";
 import { createStore, del, get, keys, set, update } from "idb-keyval";
@@ -40,12 +41,19 @@ const CLIENT_KEY = "productium.whiteboard.client";
 const THEME_KEY = "productium.whiteboard.theme";
 const POLL_MS = 5000;
 const POLL_MAX_MS = 120000;
-// Phones open on a locked text tool (a tap is a note) with a simpler menu; desktop and tablets are unchanged.
+// Phones get a simpler menu, and a canvas that only moves around: notes are written in the list.
 const phone = window.matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 600;
 // v2.1 §13 Q2: a tablet is a notebook (GoodNotes): the Pencil writes, fingers scroll and zoom, an ink bar picks the pen.
 // iPadOS doesn't report the Pencil as a fine pointer, so any touch screen that isn't a phone counts.
 const tablet = !phone && navigator.maxTouchPoints > 1;
 const INK_KEY = "productium.whiteboard.ink";
+// The Board opens on the braindump list, or on the canvas on a tablet (the Pencil's place); then on what you used last.
+const VIEW_KEY = "productium.whiteboard.view";
+const DRAFTS_KEY = "productium.whiteboard.drafts";
+// Handwriting left alone this long goes to the phone as a picture.
+const INK_SETTLES_MS = 120000;
+const PICTURE_SIDE = 1600;
+const linux = !native && !/Android/.test(navigator.userAgent) && /Linux|X11/.test(navigator.userAgent);
 const INK = { pen: ["#1e1e1e", "#1971c2", "#e03131", "#2f9e44"], highlighter: ["#ffd43b", "#69db7c", "#74c0fc", "#f783ac"] };
 const WIDTHS = [1, 2, 4];
 const PAPER = "#fdfcf7";
@@ -99,6 +107,18 @@ const deviceLabel = () => {
   return kind ? `${kind} ${standalone ? "web app" : "browser"}` : standalone ? "Web app" : "Browser";
 };
 
+// A pasted or picked picture as a JPEG or PNG the server keeps (iPhone photos come as HEIC, or far over its size limit).
+async function pictureOf(file) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, PICTURE_SIDE / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const mimeType = file.type === "image/png" ? "image/png" : "image/jpeg";
+  return { dataURL: canvas.toDataURL(mimeType, 0.85), mimeType, width: canvas.width, height: canvas.height };
+}
+
 function Pairing({ onSession }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState(null);
@@ -121,7 +141,7 @@ function Pairing({ onSession }) {
   return (
     <form className="pair" onSubmit={submit}>
       <h1>Whiteboard</h1>
-      <p>On your phone, open Productium → Tasks → Whiteboard → Use on Another Device, then type the code here.</p>
+      <p>On your phone, open Productium → Board → Use on Another Device, then type the code here.</p>
       {ios && !standalone && (
         <p>Using it from the Home Screen? Connect from there: iOS keeps a Home Screen app's sign-in apart from Safari's.</p>
       )}
@@ -222,6 +242,61 @@ function TodayPanel({ call, theme, onClose }) {
   );
 }
 
+// The braindump: type and press Return, or paste a picture. Everything goes into Productium by itself; the line under
+// a note says what it became.
+function Notes({ notes, results, files, theme, status, drafts, onAdd, onPicture, onEdit, onDelete, onCanvas, menu }) {
+  const [text, setText] = useState("");
+  const [editing, setEditing] = useState(null);
+  const picker = useRef(null);
+  const add = () => { if (text.trim()) onAdd(text.trim()); setText(""); };
+  const pictures = (list) => [...(list || [])].filter((f) => f.type.startsWith("image/"));
+  const take = (e, list) => { const found = pictures(list); if (found.length) { e.preventDefault(); found.forEach(onPicture); } };
+  const enter = (e, done) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); done(); } };
+  const save = () => { const { id, value, was } = editing; setEditing(null); if (value.trim() !== was) onEdit(id, value.trim()); };
+  return (
+    <section className={`notes ${theme}`} onPaste={(e) => take(e, e.clipboardData.files)} onDragOver={(e) => e.preventDefault()}
+             onDrop={(e) => { e.preventDefault(); take(e, e.dataTransfer.files); }}>
+      <div className="column">
+        <header>
+          {status}
+          <span className="gap" />
+          {menu}
+          <button className="plain" onClick={onCanvas}>Canvas</button>
+        </header>
+        <div className="composer">
+          <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => enter(e, add)} autoFocus={!phone} enterKeyHint="done"
+                    rows={Math.min(8, Math.max(2, text.split("\n").length))} placeholder="Anything: a quiz, an idea, what you just did" aria-label="New note" />
+          <div className="row">
+            <button className="plain" onClick={() => picker.current.click()}>Picture</button>
+            <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => { pictures(e.target.files).forEach(onPicture); e.target.value = ""; }} />
+            <span className="gap" />
+            <button className="add" onClick={add} disabled={!text.trim()}>Add</button>
+          </div>
+        </div>
+        <ul>
+          {drafts.map((d, i) => <li key={`draft-${i}`}><p>{d}</p><small>Saved on this device</small></li>)}
+          {notes.map((n) => {
+            const line = outcomeLine(results[n.id]);
+            return (
+              <li key={n.id}>
+                {n.fileId ? <img src={files[n.fileId]?.dataURL} alt="" />
+                  : editing?.id === n.id ? (
+                    <textarea value={editing.value} autoFocus rows={Math.max(2, editing.value.split("\n").length)} aria-label="Edit note"
+                              onChange={(e) => setEditing({ ...editing, value: e.target.value })} onBlur={save}
+                              onKeyDown={(e) => { if (e.key === "Escape") setEditing(null); else enter(e, () => e.target.blur()); }} />
+                  ) : <p role="button" tabIndex={0} onClick={() => setEditing({ id: n.id, value: n.text, was: n.text })}
+                         onKeyDown={(e) => enter(e, () => setEditing({ id: n.id, value: n.text, was: n.text }))}>{n.text}</p>}
+                {line && <small className={line.kind}>{line.text}</small>}
+                <button className="remove" onClick={() => onDelete(n.id)} aria-label="Delete note">×</button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
 function Board({ session, onSignedOut }) {
   const call = useMemo(() => api(session.token), [session.token]);
   const store = useMemo(() => createStore(`productium-whiteboard-${session.scope}`, "board"), [session.scope]);
@@ -244,6 +319,21 @@ function Board({ session, onSignedOut }) {
   const lassoOn = useRef(false);
   const initialData = useMemo(() => ({ appState: { theme, penMode }, libraryItems: get("library", store).then((items) => items || []) }), [store]);
   const [panel, setPanel] = useState(false);
+  const [view, setView] = useState(() => localStorage.getItem(VIEW_KEY) || (tablet ? "canvas" : "notes"));
+  const show = (next) => { localStorage.setItem(VIEW_KEY, next); setView(next); };
+  const [notes, setNotes] = useState([]);
+  const [drafts, setDrafts] = useState(() => { try { return JSON.parse(localStorage.getItem(DRAFTS_KEY)) || []; } catch { return []; } });
+  const [removed, setRemoved] = useState(null);
+  const [laptopCode, setLaptopCode] = useState(null);
+  const [offerLaptop, setOfferLaptop] = useState(false);
+  useEffect(() => {
+    if (!linux) return;
+    call("/v1/wb/sessions").then((r) => r.json())
+      .then(({ sessions }) => setOfferLaptop(!sessions.some((d) => d.label.startsWith("Laptop (")))).catch(() => {});
+  }, [call]);
+  const trackLaptop = async () => {
+    try { const r = await call("/v1/wb/pair", { method: "POST" }); if (r.ok) setLaptopCode((await r.json()).code); } catch { setPairCode("offline"); }
+  };
   const [pairCode, setPairCode] = useState(null);
   const addDevice = async () => {
     try { const r = await call("/v1/wb/pair", { method: "POST" }); if (r.ok) setPairCode((await r.json()).code); } catch { setPairCode("offline"); }
@@ -393,13 +483,19 @@ function Board({ session, onSignedOut }) {
   // Polls only what's waiting; the full list when something left it (answered) or on first load. Selection keys of
   // ops that are no longer waiting are dropped so the store doesn't grow.
   const waitingOps = useRef(null);
+  const [answered, setAnswered] = useState([]);  // ids answered while this page was open: the canvas shows them briefly
   const refreshOps = useCallback(async (full) => {
-    const pending = (await (await call("/v1/wb/ops?status=pending")).json()).ops;
+    const pending = (await (await call("/v1/wb/ops?status=pending&notes=1")).json()).ops;
     const ids = pending.map((o) => o.id).sort().join(",");
     if (!full && ids === waitingOps.current) return;
-    const changedSet = waitingOps.current !== null;
+    const before = waitingOps.current;
     waitingOps.current = ids;
-    setOps(full || changedSet ? (await (await call("/v1/wb/ops")).json()).ops : pending);
+    setOps(full || before !== null ? (await (await call("/v1/wb/ops?notes=1")).json()).ops : pending);
+    const gone = (before || "").split(",").filter((id) => id && !ids.split(",").includes(id));
+    if (gone.length) {
+      setAnswered((list) => [...list, ...gone]);
+      setTimeout(() => setAnswered((list) => list.filter((id) => !gone.includes(id))), 12000);
+    }
     const live = new Set(pending.map((o) => o.id));
     for (const k of await keys(store)) {
       if (String(k).startsWith("selection:") && !live.has(await get(k, store))) await del(k, store);
@@ -486,7 +582,7 @@ function Board({ session, onSignedOut }) {
   }, [excalidraw]);
 
   useEffect(() => {
-    if (loaded && phone) excalidraw.setActiveTool({ type: "text", locked: true });
+    if (loaded && phone) excalidraw.setActiveTool({ type: "hand" });
     if (loaded && tablet) {
       if (excalidraw.getAppState().viewBackgroundColor === "#ffffff") {
         excalidraw.updateScene({ appState: { viewBackgroundColor: PAPER }, captureUpdate: CaptureUpdateAction.NEVER });
@@ -560,7 +656,7 @@ function Board({ session, onSignedOut }) {
       });
     };
     const down = (e) => {
-      if (!isPen(e)) return;
+      if (!isPen(e) || !e.target.closest?.(".excalidraw")) return;
       const appState = excalidraw.getAppState();
       const tool = appState.activeTool.type;
       if (tool === "selection" && lassoOn.current && !onSelection(e, appState)) {
@@ -623,6 +719,17 @@ function Board({ session, onSignedOut }) {
   }, [store]);
   const changed = useRef(null);
   const seen = useRef("");
+  const inkTimer = useRef(null);
+  const inkMark = useRef("");
+  const sendInkRef = useRef(null);
+  const inkChanged = useCallback((elements) => {
+    if (!tablet) return;
+    const mark = elements.filter((e) => e.type === "freedraw").map((e) => `${e.id}${e.isDeleted ? "-" : ""}`).join();
+    if (mark === inkMark.current) return;
+    inkMark.current = mark;
+    clearTimeout(inkTimer.current);
+    inkTimer.current = setTimeout(() => sendInkRef.current?.(), INK_SETTLES_MS);
+  }, []);
   useEffect(() => { if (!native) localStorage.setItem(THEME_KEY, theme); }, [theme]);
   useEffect(() => {
     if (!native || !excalidraw) return;
@@ -642,6 +749,11 @@ function Board({ session, onSignedOut }) {
     const mark = [hashElementsVersion(elements), Object.keys(files).length, appState.scrollX, appState.scrollY, appState.zoom.value].join(":");
     if (mark === seen.current) return;
     seen.current = mark;
+    setNotes((current) => {
+      const next = notesOf(elements);
+      return JSON.stringify(next) === JSON.stringify(current) ? current : next;
+    });
+    inkChanged(elements);
     clearTimeout(changed.current);
     changed.current = setTimeout(async () => {
       if (!ready.current) return;
@@ -654,7 +766,86 @@ function Board({ session, onSignedOut }) {
         body: JSON.stringify({ scrollX: appState.scrollX, scrollY: appState.scrollY, zoom: appState.zoom }),
       }).catch(() => {});
     }, 700);
-  }, [flush, call, client, fail, queue]);
+  }, [flush, call, client, fail, queue, inkChanged]);
+
+  // A note you finished: synced and handed to the phone now. If that fails it's still queued here, and the server
+  // hands it over by itself once it arrives.
+  const finish = async (id) => {
+    try {
+      await queue(excalidraw.getSceneElementsIncludingDeleted(), excalidraw.getFiles());
+      if (!(await flush()) && !(await flush())) return;
+      await call(`/v1/wb/notes/${id}`, { method: "POST" });
+      await refreshOps(false);
+      notifyPhone("note");
+    } catch (e) { fail(e); }
+  };
+  const change = (elements) => excalidraw.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+  const everything = () => excalidraw.getSceneElementsIncludingDeleted();
+  const place = (made, follow) => {
+    const appState = excalidraw.getAppState();
+    const [left, top] = getVisibleSceneBounds(appState);
+    const gap = 16 / appState.zoom.value;
+    const boxes = excalidraw.getSceneElements().map((e) => getCommonBounds([e]));
+    const added = { ...made, ...freeSpot(boxes, left + gap, top + gap, made.width, made.height, gap), customData: { at: Date.now() } };
+    change([...everything(), added]);
+    if (follow) excalidraw.scrollToContent(added, { animate: true });
+    finish(added.id);
+  };
+  const textElement = (text, style = excalidraw.getAppState()) => {
+    const fits = wrapped(text);
+    const [made] = convertToExcalidrawElements([{
+      type: "text", x: 0, y: 0, text: fits, originalText: text, fontSize: style.fontSize ?? style.currentItemFontSize,
+      fontFamily: style.fontFamily ?? style.currentItemFontFamily, strokeColor: style.strokeColor ?? style.currentItemStrokeColor,
+    }]);
+    return fits === text ? made : { ...made, autoResize: false, width: Math.max(NOTE_WIDTH, made.width) };
+  };
+  const addText = (text, follow = false) => {
+    if (loaded) return place(textElement(text), follow);
+    setDrafts((list) => { const next = [text, ...list]; localStorage.setItem(DRAFTS_KEY, JSON.stringify(next)); return next; });
+  };
+  useEffect(() => {
+    if (!loaded || !drafts.length) return;
+    localStorage.removeItem(DRAFTS_KEY);
+    setDrafts([]);
+    [...drafts].reverse().forEach((text) => addText(text));
+  }, [loaded, drafts]);
+  const addPicture = async (file) => {
+    if (!loaded) return;
+    try {
+      const { width, height, ...picture } = await pictureOf(file);
+      const id = randomId("file");
+      excalidraw.addFiles([{ id, ...picture, created: Date.now() }]);
+      const scale = Math.min(1, NOTE_WIDTH / width);
+      const [made] = convertToExcalidrawElements([{ type: "image", x: 0, y: 0, width: width * scale, height: height * scale, fileId: id, status: "saved" }]);
+      place(made, false);
+    } catch (e) {
+      reportError(e);
+      setDropped("That picture couldn't be read.");
+    }
+  };
+  const editNote = (id, text) => {
+    if (!text) return deleteNote(id);
+    const old = everything().find((e) => e.id === id);
+    if (!old || words(old) === text) return;
+    const { text: shown, originalText, width, height, autoResize } = textElement(text, old);
+    // Text inside a shape keeps the shape's size.
+    const update = old.containerId ? { text, originalText: text } : { text: shown, originalText, width, height, autoResize };
+    change(everything().map((e) => (e.id === id ? newElementWith(e, update) : e)));
+    finish(id);
+  };
+  const deleteNote = (id) => {
+    change(everything().map((e) => (e.id === id ? newElementWith(e, { isDeleted: true }) : e)));
+    setRemoved(id);
+  };
+  const restoreNote = () => {
+    change(everything().map((e) => (e.id === removed ? newElementWith(e, { isDeleted: false }) : e)));
+    setRemoved(null);
+  };
+  useEffect(() => {
+    if (!removed) return;
+    const timer = setTimeout(() => setRemoved(null), 6000);
+    return () => clearTimeout(timer);
+  }, [removed]);
 
   // Handwriting and drawings in a selection go to the phone as one picture of them (§13 Q2), uploaded before the op.
   const inkPicture = async (chosen) => {
@@ -673,6 +864,29 @@ function Board({ session, onSignedOut }) {
     if (!response.ok) throw new Error("The handwriting couldn't be sent.");
     return id;
   };
+
+  // A tablet's handwriting, once it's been left alone (or the page is put away): each group of strokes is one note.
+  const sendInk = async () => {
+    try {
+      if (!ready.current || !(await flush())) return;
+      const { inked } = await (await call("/v1/wb/ops?status=pending&notes=1&inked=1")).json();
+      for (const { ids, strokes } of inkGroups(excalidraw.getSceneElements(), inked)) {
+        const fresh = strokes.filter((e) => ids.includes(e.id));
+        const picture = await inkPicture(strokes);
+        const op = { id: randomId("ink"), kind: "note", elementIds: ids, inkFileIds: [picture],
+                     versions: Object.fromEntries(fresh.map((e) => [e.id, [e.version, e.versionNonce]])) };
+        await call("/v1/wb/ops", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(op) });
+      }
+      await refreshOps(false);
+    } catch (e) { fail(e); }
+  };
+  sendInkRef.current = sendInk;
+  useEffect(() => {
+    if (!tablet || !loaded) return;
+    const away = () => { if (document.visibilityState === "hidden") sendInkRef.current?.(); };
+    document.addEventListener("visibilitychange", away);
+    return () => document.removeEventListener("visibilitychange", away);
+  }, [loaded]);
 
   // Refine · Create Task · Attach: only the selection goes; the phone's planner does the rest and answers.
   const approve = async (kind) => {
@@ -720,31 +934,20 @@ function Board({ session, onSignedOut }) {
   const addNote = () => {
     const text = note.trim();
     setNote(null);
-    if (!text) return;
-    const appState = excalidraw.getAppState();
-    const [left, top] = getVisibleSceneBounds(appState);
-    const gap = 16 / appState.zoom.value;
-    const [made] = convertToExcalidrawElements([{
-      type: "text", x: 0, y: 0, text, fontSize: appState.currentItemFontSize, fontFamily: appState.currentItemFontFamily,
-      strokeColor: appState.currentItemStrokeColor,
-    }]);
-    const boxes = excalidraw.getSceneElements().map((e) => getCommonBounds([e]));
-    let x = left + gap, y = top + gap;
-    for (let moved = true, i = 0; moved && i < 1000; i++) {
-      moved = false;
-      for (const [x1, y1, x2, y2] of boxes) {
-        if (x1 < x + made.width && x < x2 && y1 < y + made.height && y < y2) { y = y2 + gap; moved = true; }
-      }
-    }
-    const added = { ...made, x, y };
-    excalidraw.updateScene({ elements: [...excalidraw.getSceneElementsIncludingDeleted(), added], captureUpdate: CaptureUpdateAction.IMMEDIATELY });
-    excalidraw.scrollToContent(added, { animate: true });
+    if (text) addText(text, true);
   };
 
   const label = { loading: "Loading…", synced: "Synced", saving: `Saving ${status.waiting || ""}`.trim(),
                   offline: "Offline · saved on this device", failed: `Not synced: ${status.message || ""}` }[status.kind];
-  const pending = ops.filter((o) => o.status === "pending");
-  const recent = ops.filter((o) => o.status !== "pending").slice(-3);
+  const pending = ops.filter((o) => o.status === "pending" && o.kind !== "note");
+  const recent = ops.filter((o) => answered.includes(o.id) && (o.status === "failed" || o.result?.title)).slice(-3);
+  const results = useMemo(() => outcomes(ops), [ops]);
+  const quiet = ["loading", "synced"].includes(status.kind) && !dropped && !kept;
+  const pill = (
+    <div className={`status ${status.kind}`} role="status" aria-live="polite">
+      {label}{dropped ? ` · ${dropped}` : ""}{kept ? ` · ${kept} too big to sync (kept here)` : ""}
+    </div>
+  );
 
   return (
     <div ref={boardRef} className={phone ? "board phone" : tablet ? "board tablet" : "board"}>
@@ -755,11 +958,12 @@ function Board({ session, onSignedOut }) {
         onLibraryChange={(items) => set("library", items, store)}
         viewModeEnabled={!loaded}
         UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: { saveFileToDisk: true } } }}
-        renderTopRightUI={() => (phone && ["loading", "synced"].includes(status.kind) && !dropped && !kept ? null : (
-          <div className={`status ${status.kind}`} role="status" aria-live="polite">
-            {label}{dropped ? ` · ${dropped}` : ""}{kept ? ` · ${kept} too big to sync (kept here)` : ""}
-          </div>
-        ))}
+        renderTopRightUI={() => (
+          <>
+            {!(phone && quiet) && pill}
+            <button className="to-notes" onClick={() => show("notes")}>Notes</button>
+          </>
+        )}
       >
         <MainMenu>
           {!phone && <MainMenu.DefaultItems.SaveAsImage />}
@@ -768,6 +972,7 @@ function Board({ session, onSignedOut }) {
           {!phone && <MainMenu.DefaultItems.Help />}
           {!phone && <MainMenu.DefaultItems.ClearCanvas />}
           {!phone && <MainMenu.Item onSelect={() => setPanel(true)}>Today and Details</MainMenu.Item>}
+          {linux && <MainMenu.Item onSelect={trackLaptop}>Track This Laptop</MainMenu.Item>}
           {!native && <MainMenu.Item onSelect={addDevice}>Add Another Device</MainMenu.Item>}
           {!native && <MainMenu.Item onSelect={disconnect}>Disconnect This Browser</MainMenu.Item>}
           <MainMenu.Separator />
@@ -780,6 +985,17 @@ function Board({ session, onSignedOut }) {
           <WelcomeScreen.Hints.HelpHint />
         </WelcomeScreen>
       </Excalidraw>
+      {view === "notes" && (
+        <Notes notes={notes} results={results} files={excalidraw?.getFiles() || {}} theme={theme} drafts={drafts} status={pill}
+               onAdd={addText} onPicture={addPicture} onEdit={editNote} onDelete={deleteNote} onCanvas={() => show("canvas")}
+               menu={offerLaptop && <button className="plain" onClick={trackLaptop}>Track This Laptop</button>} />
+      )}
+      {removed && (
+        <div className={`undo ${theme}`} role="status">Note deleted<button onClick={restoreNote}>Undo</button></div>
+      )}
+      {laptopCode && (
+        <LaptopSetup code={laptopCode} theme={theme} onClose={() => setLaptopCode(null)} />
+      )}
       {note !== null && (
         <form className={`note ${theme}`} onSubmit={(e) => { e.preventDefault(); addNote(); }}>
           <textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note" autoFocus />
@@ -815,6 +1031,22 @@ function Board({ session, onSignedOut }) {
             {o.status === "applied" ? `✓ ${o.result?.title || "Task"}${o.result?.taskStatus ? ` · ${o.result.taskStatus}` : ""}` : `Couldn't add: ${o.result?.error || "try again"}`}
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+// One line to paste in a terminal: it installs the laptop agent, pairs it and starts it, now and at every login.
+function LaptopSetup({ code, theme, onClose }) {
+  const [copied, setCopied] = useState(false);
+  const line = `curl -fsSL ${location.origin}/whiteboard/desk.sh | bash -s ${code}`;
+  return (
+    <div className={`note card ${theme}`} role="dialog" aria-label="Track This Laptop">
+      <p>Paste this in a terminal once. From then on, what you do on this laptop fills in your day by itself.</p>
+      <pre>{line}</pre>
+      <div className="actions">
+        <button onClick={onClose}>Done</button>
+        <button type="submit" onClick={async () => { await navigator.clipboard.writeText(line); setCopied(true); }}>{copied ? "Copied" : "Copy"}</button>
       </div>
     </div>
   );

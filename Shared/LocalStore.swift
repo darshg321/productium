@@ -50,6 +50,12 @@ enum LocalStore {
         static let automationsHeard = "automations.heard"
         /// v2.1 §3: the last laptop card pulled (`DeskCardList.cursor`).
         static let deskCursor = "desk.cursor"
+        /// When the server last heard from a paired laptop.
+        static let laptopSeen = "desk.laptopSeen"
+        /// Board notes already in the Inbox whose answer the server doesn't have yet: their line, by note.
+        static let boardNotes = "board.notes"
+        /// Off: opening a scrolling app is counted without the pause (the one-pair automations of iOS 27.2).
+        static let pauseOnOpen = "friction.pauseOnOpen"
         /// v2.1 §4.3: the last details answer pulled from the Board.
         static let detailsCursor = "desk.detailsCursor"
     }

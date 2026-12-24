@@ -128,6 +128,9 @@ final class AppModel {
     var whiteboardPending: [WhiteboardRequest] = []
     var whiteboardBoard: String?
     var whiteboardSyncing = false
+    /// A note arrived while the Board was syncing: sync once more after.
+    @ObservationIgnored var whiteboardAgain = false
+    @ObservationIgnored var devicesPulledAt = Date.distantPast
     var whiteboardError = false
     @ObservationIgnored var perfLogged: [String: Date] = [:]
 

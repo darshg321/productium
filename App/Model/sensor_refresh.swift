@@ -55,6 +55,13 @@ extension AppModel {
         rebuildAppEntries()
     }
 
+    /// iOS 27.2: an app opened, by name; what kind it is comes from your scrolling list and the messaging apps.
+    func namedApp(_ app: String) -> AppKind {
+        heard(Self.everyApp)
+        ScrollingApps.register([(app, nil)], into: &state.scrollingApps)
+        return AppKind.of(app, list: state.scrollingApps)
+    }
+
     /// App sessions as sensor entries: Scrolling › the app, Messaging, or nothing (it still counts as screen time).
     /// Assumed until you say yes; what you track yourself wins over them.
     @discardableResult

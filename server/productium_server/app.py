@@ -15,11 +15,14 @@ on localhost. Hosts and ports: deploy/install.sh and `defaults.py`.
   GET     /v1/backup/list                    [{at, bytes}], newest first (also for reading a backup by hand)
   GET     /v1/backup/proposal?after=         a backup staged for the phone to offer (204: none newer)
   /v1/wb/pair, /session(s)[/:id], /scene, /view/:client, /files/:id, /ops[/:id]   Whiteboard (`whiteboard.py`)
+  GET     /v1/wb/ops?notes=1[&inked=1]       with what was written on the board, for the phone to take in by itself
+  POST    /v1/wb/notes/:element              a finished note, queued for the phone without waiting for it to settle
   POST    /v1/desk/cards                     the laptop's tracked stretches (`desk.py`; a Whiteboard session or the phone)
   GET     /v1/desk/cards?after=              those stretches, for the phone (`{cards, cursor}`)
   PUT|GET /v1/desk/day                       today's context: the phone posts it, the laptop and the Board read it
   POST    /v1/desk/details                   task details answered on the Board; GET ?after= for the phone
   GET     /whiteboard/manifest.webmanifest, /sw.js, /icon-*.png              the Board as an installable web app
+  GET     /whiteboard/desk.sh, /productium_desk.py, /productium-desk.service   the laptop agent and its one-line setup
   GET     /, /whiteboard, /whiteboard/assets/*                             the Whiteboard page (built from web/)
   GET     /health                            liveness (only reachable on the Pi)
 
@@ -32,6 +35,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,7 +48,7 @@ from . import defaults
 from .backups import BackupStore
 from .board import DAY, Board, clean, clean_activity, clean_nudge, ID
 from .desk import Desk, clean_card, clean_details
-from .whiteboard import FILE_ID, MIME, OP_ID, Whiteboard, clean_op, element_problem
+from .whiteboard import ELEMENT_ID, FILE_ID, MIME, OP_ID, Whiteboard, clean_op, element_problem
 
 WEB = Path(__file__).resolve().parent / "web"
 
@@ -386,14 +390,21 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         return json_response({"ok": True, "stored": result == "stored"})
 
     @app.api_route("/v1/wb/ops", methods=["GET", "POST"])
-    async def wb_ops(request: Request, status: str | None = None, owner: str = Depends(wb_user)):
+    async def wb_ops(request: Request, status: str | None = None, notes: bool = False, inked: bool = False, owner: str = Depends(wb_user)):
         if request.method == "GET":
-            return json_response({"ops": await run(wb.ops, owner, status if status in ("pending", "applied", "failed") else None)})
+            found = await run(wb.ops, owner, status if status in ("pending", "applied", "failed") else None, notes)
+            return json_response({"ops": found} | ({"inked": await run(wb.inked, owner)} if inked else {}))
         op = clean_op(await read_json(request, Whiteboard.MAX_OP_BODY, "bad op"))
         if not op:
             return json_response({"error": "bad op"}, 400)
         saved = await run(wb.add_op, owner, op)
         return json_response(saved) if saved else json_response({"error": "save the selected text or images first"}, 409)
+
+    @app.post("/v1/wb/notes/{eid}")
+    async def wb_note(eid: str, owner: str = Depends(wb_user)):
+        if not ELEMENT_ID.fullmatch(eid):
+            return json_response({"error": "bad element id"}, 400)
+        return json_response({"queued": await run(wb.send_now, owner, eid)})
 
     @app.post("/v1/wb/ops/{oid}")
     async def wb_answer(oid: str, request: Request, owner: str = Depends(phone)):
@@ -447,14 +458,22 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         return json_response({"answers": answers, "cursor": cursor})
 
     PUBLIC = {"manifest.webmanifest": "application/manifest+json", "sw.js": "text/javascript", "icon-180.png": "image/png",
-              "icon-512.png": "image/png"}
+              "icon-512.png": "image/png", "desk.sh": "text/x-shellscript", "productium_desk.py": "text/x-python",
+              "productium-desk.service": "text/plain"}
 
     @app.get("/whiteboard/{name}")
-    async def whiteboard_public(name: str):
+    async def whiteboard_public(name: str, request: Request):
         path = WEB / name
         if name not in PUBLIC or not path.is_file():
             return json_response({"error": "not found"}, 404)
         headers = {"cache-control": "no-cache"} | ({"service-worker-allowed": "/"} if name == "sw.js" else {})
+        if name == "desk.sh":
+            # The laptop pairs with, and updates from, the server its setup line named (production or preview).
+            host = request.headers.get("host", "")
+            if not re.fullmatch(r"[A-Za-z0-9.-]+(:\d+)?", host):
+                return json_response({"error": "bad host"}, 400)
+            scheme = "http" if host.split(":")[0] in ("127.0.0.1", "localhost") else "https"
+            return Response(path.read_text().replace("@SERVER@", f"{scheme}://{host}"), media_type=PUBLIC[name], headers=headers)
         return FileResponse(path, media_type=PUBLIC[name], headers=headers)
 
     @app.get("/")

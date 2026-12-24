@@ -221,6 +221,9 @@ extension AppModel {
     }
 
     private func runSlowRefresh(full: Bool) async {
+        // First, and in the background too: the laptop's time and the Board's notes shouldn't wait on a backup or Claude.
+        refreshStep = "devices"
+        await pullDevices()
         refreshStep = "backup"
         await backupIfDue()
         refreshStep = "outbox"
@@ -232,9 +235,6 @@ extension AppModel {
     func refreshRemote() async {
         refreshStep = "remote: ping"
         serverOnline = await ClaudeClient.shared.ping()
-        // Before the Claude passes: they're slow, and the laptop's time and today's context shouldn't wait on them.
-        refreshStep = "remote: desk"
-        await syncDesk()
         refreshStep = "remote: insights"
         await insightPass()
         refreshStep = "remote: refine"
@@ -246,6 +246,27 @@ extension AppModel {
         await refreshSubscription()
         refreshStep = "remote: leaderboards"
         await refreshLeaderboards()
+    }
+
+    /// What the laptop tracked and what was put on the Board.
+    func pullDevices() async {
+        devicesPulledAt = Date()
+        await syncDesk()
+        await refreshWhiteboard()
+    }
+
+    /// The app automations wake Productium all day: that's when the Board's notes and the laptop's time come in while
+    /// it's closed, at most every 10 minutes.
+    func pullInPassing() {
+        guard state.onboarded, UIApplication.shared.applicationState != .active, refreshing == nil,
+              Date().timeIntervalSince(devicesPulledAt) > 10 * 60 else { return }
+        Task {
+            // What isn't done when iOS's half minute is up is in the outbox or still on the server.
+            let time = BackgroundTime("devices") { _ = AppModel.shared.saveNow() }
+            await pullDevices()
+            saveNow()
+            time.end()
+        }
     }
 
     var signatureExpiry: Date? { Signature.expiry }

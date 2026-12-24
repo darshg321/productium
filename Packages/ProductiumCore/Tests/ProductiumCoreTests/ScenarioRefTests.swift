@@ -12,7 +12,8 @@ final class ScenarioRefTests: XCTestCase {
     func testResumeAfterPauseRestartsTheTask() {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "America/Toronto")!
-        let now = Date()
+        // Afternoon: just after midnight the scenario has nothing running yet.
+        let now = cal.date(bySettingHour: 15, minute: 0, second: 0, of: Date())!
         var state = Scenarios.make(.today, now: now, calendar: cal)
         guard let running = TimeLog.running(state.entries) else { return XCTFail("nothing running in the scenario") }
 

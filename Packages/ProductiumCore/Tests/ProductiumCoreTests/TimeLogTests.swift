@@ -369,6 +369,27 @@ final class LogRegressionTests: XCTestCase {
         XCTAssertFalse(ScrollingApps.isScrolling("Messaging", [:]))
     }
 
+    /// iOS 27.2: one pair of automations covers every app, by name.
+    func testNamedAppsNeedNoKind() {
+        let list = ["Instagram": true, "Safari": false]
+        XCTAssertEqual(["Instagram", "TikTok", "Discord", "Safari", "Notes"].map { AppKind.of($0, list: list) },
+                       [.scrolling, .scrolling, .messaging, .other, .other])
+        var log = ScrollLog()
+        func open(_ app: String, _ at: Date) { log.opened(AppKind.of(app, list: list), app: app, at: at) }
+        open("Instagram", Fx.mon(19))
+        open("TikTok", Fx.mon(19).addingTimeInterval(10))
+        log.closed("Instagram", at: Fx.mon(19).addingTimeInterval(11))
+        open("Safari", Fx.mon(19, 20))
+        log.closed("Safari", at: Fx.mon(19, 30))
+        XCTAssertEqual(log.sessions.map(\.app), ["Instagram", "TikTok", "Safari"])
+        XCTAssertEqual(log.sessions.map(\.endSource), [.otherApp, .otherApp, .closed], "the old app's late close changes nothing")
+        XCTAssertEqual(log.minutes(on: Fx.mon(12), calendar: cal)["Safari"], 10)
+        XCTAssertEqual(log.lastNamed.opened?.app, "Safari")
+        XCTAssertEqual(log.lastNamed.closed?.endedAt, Fx.mon(19, 30))
+        XCTAssertNil(ScrollLog().lastNamed.opened)
+        XCTAssertEqual([" Instagram ", "App", "Messaging", "", nil].map(AppKinds.realName), ["Instagram", nil, nil, nil, nil])
+    }
+
     func testOldSessionsWithoutAKindStillCount() throws {
         let old = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","app":"Instagram","openedAt":0}"#
         let s = try JSONDecoder().decode(ScrollSession.self, from: Data(old.utf8))

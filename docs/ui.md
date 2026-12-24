@@ -77,6 +77,9 @@ Tomorrow or Yesterday, else the date; clock and duration text come from core (`T
   month, named places) · What Productium Thinks (Changes with evidence and Revert, tidy-ups, routines) · About You |
   Backup & Restore (server recovery, the export folder, export, restore, feedback) · Keeping It Installed. The AI usage
   meter is in Settings' toolbar. There's no Debug or Privacy screen: telemetry and diagnostics are in every export.
+- **Board notes**: what's put on the Board goes to the Inbox by itself (`refreshWhiteboard` → `take`, core `BoardNotes`):
+  no selecting, no review. On every refresh, on `note` from the page while it's open, and from App Closed. The answer
+  (`WhiteboardClient.took`) is the line the page shows under the note. Selections sent by hand still wait in Board Requests.
 - **Whiteboard** (`whiteboard_view.swift`, full screen from Today or Tasks): the server's Excalidraw page in a web
   view, one synced canvas per device key; a browser pairs with a one-use code from the phone. Selections sent from
   the board become task approvals (`TaskApproval.save`) the phone reviews; receipts go back to the board. Server side:

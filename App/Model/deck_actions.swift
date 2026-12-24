@@ -129,6 +129,9 @@ extension AppModel {
             LocalStore.defaults.set(answers.cursor, forKey: LocalStore.Key.detailsCursor)
             for a in answers.answers { if let id = UUID(uuidString: a.taskId) { setDetails(a.details, for: id) } }
         }
+        if let laptops = try? await WhiteboardClient()?.devices().filter(\.isLaptop) {
+            LocalStore.defaults.set(laptops.compactMap(\.seen).max(), forKey: LocalStore.Key.laptopSeen)
+        }
         let cursor = LocalStore.defaults.integer(forKey: LocalStore.Key.deskCursor)
         guard let list = try? await client.cards(after: cursor) else { return }
         LocalStore.defaults.set(list.cursor, forKey: LocalStore.Key.deskCursor)

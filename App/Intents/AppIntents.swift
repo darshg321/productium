@@ -133,6 +133,22 @@ enum AppKindEnum: String, AppEnum {
     var kind: AppKind { AppKind(rawValue: rawValue) ?? .other }
 }
 
+extension AppIntent {
+    /// A scrolling app opened: its session starts and, when a pause is due, Productium comes forward with it (iOS 26;
+    /// before that the automation opens productium://gap itself). Whether it paused.
+    @MainActor
+    func pause(_ app: String, kind: AppKind) async -> Bool {
+        guard Friction.opened(app, kind: kind) else { return false }
+        Friction.pausedAt = Date()
+        if #available(iOS 26.0, *), systemContext.currentMode.canContinueInForeground {
+            if (try? await continueInForeground(alwaysConfirm: false)) != nil {
+                AppModel.shared.deepLink = "productium://gap"
+            }
+        }
+        return true
+    }
+}
+
 struct PauseBeforeScrollingIntent: AppIntent {
     static var title: LocalizedStringResource = "Pause Before Scrolling"
     static var description = IntentDescription("Opens a short pause in Productium, unless you chose to continue in the last few minutes. Use it in an “App is opened” automation with your scrolling apps ticked. It also starts counting their time. Returns whether it paused.")
@@ -147,14 +163,7 @@ struct PauseBeforeScrollingIntent: AppIntent {
         AppModel.shared.log(.intent, "PauseBeforeScrollingIntent", ["kind": kind?.rawValue ?? ""])
         AppModel.shared.noteScreenAutomation(old: kind == nil ? "Pause Before Scrolling (no kind)" : nil)
         defer { AppModel.shared.rebuildAppEntries() }
-        guard Friction.opened(app, kind: kind?.kind ?? .scrolling) else { return .result(value: false) }
-        Friction.pausedAt = Date()
-        if #available(iOS 26.0, *), systemContext.currentMode.canContinueInForeground {
-            if (try? await continueInForeground(alwaysConfirm: false)) != nil {
-                AppModel.shared.deepLink = "productium://gap"
-            }
-        }
-        return .result(value: true)
+        return .result(value: await pause(app, kind: kind?.kind ?? .scrolling))
     }
 }
 
@@ -188,35 +197,53 @@ struct ClosedDistractingAppIntent: AppIntent {
     }
 }
 
-/// v1.7.4: screen time per kind of app. One "App is opened" automation per kind (its apps ticked) runs this, and an
-/// "App is closed" one with the same apps runs `AppClosedIntent`.
+/// Screen time. On iOS 27.2 one automation covers every app: its App variable names the app, opened and closed (before,
+/// only opened), so the kind is worked out here. Before that (v1.7.4) there's one automation per kind of app, its Kind
+/// set; Kind used to default to Messaging, which is what an automation without a kind or a name still means.
 struct AppOpenedIntent: AppIntent {
     static var title: LocalizedStringResource = "App Opened"
-    static var description = IntentDescription("Use it in an “App is opened” automation with the apps of one kind ticked (Messaging: Messages, Discord…). Productium counts that kind's time and fills your day with it as assumed time you can confirm. It never opens Productium.")
-    @Parameter(title: "Kind", default: .messaging) var kind: AppKindEnum
-    @Parameter(title: "App (optional)") var app: String?
+    static var description = IntentDescription("Use it in an “App is opened” automation with every app you want counted, and set App to the automation's App variable. Productium counts each app's time and fills in your day. On iOS 26 and earlier the automation can't name the app: make one per kind of app and set Kind.")
+    @Parameter(title: "App") var app: String?
+    @Parameter(title: "Kind (iOS 26 and earlier)") var kind: AppKindEnum?
+
+    @available(iOS 26.0, *)
+    static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        AppModel.shared.log(.intent, "AppOpenedIntent", ["kind": kind.rawValue, "app": String((app ?? "").prefix(40))])
-        AppModel.shared.noteScreenAutomation(old: nil)
-        AppModel.shared.appOpened(kind.kind, app: app)
+        let model = AppModel.shared
+        model.log(.intent, "AppOpenedIntent", ["kind": kind?.rawValue ?? "", "app": String((app ?? "").prefix(40))])
+        model.noteScreenAutomation(old: nil)
+        guard kind == nil, let name = AppKinds.realName(app) else {
+            model.appOpened(kind?.kind ?? .messaging, app: app)
+            return .result()
+        }
+        guard !name.lowercased().hasPrefix("productium") else { return .result() }
+        let known = model.namedApp(name)
+        if known.isScrolling, LocalStore.defaults.object(forKey: LocalStore.Key.pauseOnOpen) as? Bool ?? true {
+            _ = await pause(name, kind: known)
+            model.rebuildAppEntries()
+        } else {
+            model.appOpened(known, app: name)
+        }
         return .result()
     }
 }
 
 struct AppClosedIntent: AppIntent {
     static var title: LocalizedStringResource = "App Closed"
-    static var description = IntentDescription("Use it in an “App is closed” automation with the same apps as the matching App Opened automation. Productium ends that kind's session and stops the check-ins.")
-    @Parameter(title: "Kind", default: .messaging) var kind: AppKindEnum
-    @Parameter(title: "App (optional)") var app: String?
+    static var description = IntentDescription("Use it in an “App is closed” automation with the same apps as App Opened, and set App to the automation's App variable. Productium ends that app's session and stops the check-ins.")
+    @Parameter(title: "App") var app: String?
+    @Parameter(title: "Kind (iOS 26 and earlier)") var kind: AppKindEnum?
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Int> {
-        AppModel.shared.log(.intent, "AppClosedIntent", ["kind": kind.rawValue])
+        AppModel.shared.log(.intent, "AppClosedIntent", ["kind": kind?.rawValue ?? "", "app": String((app ?? "").prefix(40))])
         AppModel.shared.noteScreenAutomation(old: nil)
-        let minutes = Friction.closed(kind.kind, app: app)
+        let name = kind == nil ? AppKinds.realName(app) : nil
+        let minutes = name.map { Friction.closed($0) } ?? Friction.closed(kind?.kind ?? .messaging, app: app)
         AppModel.shared.rebuildAppEntries()
+        AppModel.shared.pullInPassing()
         return .result(value: minutes)
     }
 }

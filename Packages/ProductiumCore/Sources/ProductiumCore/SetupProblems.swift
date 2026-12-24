@@ -3,7 +3,7 @@ import Foundation
 /// v1.6 E3 / F1: something that's on but isn't working (a permission iOS took away or never gave after a reinstall,
 /// an automation sending "App"). Today shows them first in Heads Up, once a day each, with a way to fix it.
 public struct SetupProblem: Hashable, Identifiable, Sendable {
-    public enum Fix: String, Sendable { case settings, shortcutsGuide, health, backupSettings }
+    public enum Fix: String, Sendable { case settings, shortcutsGuide, health, backupSettings, board }
     public var id: String
     public var title: String
     public var message: String
@@ -39,12 +39,17 @@ public enum SetupProblems {
         public var healthEmpty = false
         /// v2.1 §5: when each Shortcuts automation was last heard ("Scrolling", "Charger Connected").
         public var automationsHeard: [String: Date] = [:]
+        /// When the server last heard from a paired laptop (it checks in every 5 minutes while it's on).
+        public var laptopSeen: Date?
         public var now: Date
         public init(now: Date) { self.now = now }
     }
 
     /// Old automation runs in a day that mean some weren't replaced.
     public static let oldRunsToFlag = 5
+
+    /// Days of silence from the laptop worth a card: fewer may be a weekend away, and more is a laptop you don't use.
+    public static let laptopQuietDays = 3..<8
 
     public static func find(_ x: Input) -> [SetupProblem] {
         var out: [SetupProblem] = []
@@ -86,6 +91,11 @@ public enum SetupProblems {
             out.append(SetupProblem(id: "silent.\(name)", title: "\(name) Automation Is Quiet",
                                     message: "It hasn't run in \(days) days. Check it's still on in Shortcuts → Automation.",
                                     fix: .shortcutsGuide, fixTitle: "Open the Guide"))
+        }
+        if let seen = x.laptopSeen, case let days = Int(x.now.timeIntervalSince(seen) / 86400), laptopQuietDays.contains(days) {
+            out.append(SetupProblem(id: "laptop", title: "Your Laptop Went Quiet",
+                                    message: "Nothing from it in \(days) days. If you've used it, open the Board there and run Track This Laptop again.",
+                                    fix: .board, fixTitle: "Open Board"))
         }
         return out
     }

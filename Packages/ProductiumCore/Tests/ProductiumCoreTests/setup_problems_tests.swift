@@ -47,4 +47,15 @@ final class RecoveryTests: XCTestCase {
         x.location = "always"
         XCTAssertFalse(SetupProblems.find(x).contains { $0.id == "location" })
     }
+
+    func testAQuietLaptopShowsForAFewDays() {
+        var x = SetupProblems.Input(now: Fx.mon(12))
+        let shown = { (days: Double) -> Bool in
+            x.laptopSeen = x.now.addingTimeInterval(-days * 86400)
+            return SetupProblems.find(x).contains { $0.id == "laptop" }
+        }
+        XCTAssertEqual([0.1, 2.5, 3.1, 7.5, 9].map(shown), [false, false, true, true, false])
+        x.laptopSeen = nil
+        XCTAssertFalse(SetupProblems.find(x).contains { $0.id == "laptop" }, "no laptop paired")
+    }
 }

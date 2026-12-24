@@ -19,6 +19,12 @@ public enum AppKind: String, Codable, CaseIterable, Sendable {
 
     public static func named(_ name: String) -> AppKind? { allCases.first { $0.title.plainKey == name.plainKey } }
 
+    /// The kind of an app known by name (iOS 27.2 gives it for opening and closing): your scrolling list first.
+    public static func of(_ app: String, list: [String: Bool]) -> AppKind {
+        if ScrollingApps.isScrolling(app, list) { return .scrolling }
+        return AppKinds.isMessaging(app) ? .messaging : .other
+    }
+
     /// Where its time goes: Scrolling, Scrolling › Video / Games (made when first needed), Messaging; Other Apps
     /// only counts as screen time.
     public func category(tree: inout CategoryTree) -> CategoryID? {
@@ -88,6 +94,12 @@ public enum AppKinds {
     /// v1.5 E1: what "Opened an App" sends when its App field was left as the literal word, not Shortcut Input.
     public static func isPlaceholder(_ app: String) -> Bool {
         ["", "app", "scrolling app", "shortcut input", "apps"].contains(app.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    /// The app's own name, when an automation passed one.
+    public static func realName(_ app: String?) -> String? {
+        guard let name = app?.trimmingCharacters(in: .whitespacesAndNewlines), !isPlaceholder(name), AppKind.named(name) == nil else { return nil }
+        return name
     }
 
     /// "WhatsApp" and "WhatsApp Messenger" (its first word is a messaging app).

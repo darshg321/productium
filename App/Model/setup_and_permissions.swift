@@ -30,6 +30,7 @@ extension AppModel {
         x.oldAutomationNames = (LocalStore.defaults.dictionary(forKey: LocalStore.Key.oldScreenNames) as? [String: Double] ?? [:])
             .filter { $0.value > dayAgo }.map(\.key)
         x.automationsHeard = automationsHeard
+        x.laptopSeen = (LocalStore.defaults.object(forKey: LocalStore.Key.laptopSeen) as? Double).map(Date.init(timeIntervalSince1970:))
         return SetupProblems.showing(SetupProblems.find(x), dismissed: state.dismissed, today: DayKeys.key(Date(), cal))
     }
 
@@ -57,6 +58,7 @@ extension AppModel {
         case .health: if let u = URL(string: "x-apple-health://") { UIApplication.shared.open(u) }
         case .shortcutsGuide: showShortcutsGuide = true
         case .backupSettings: deepLink = "productium://settings"
+        case .board: deepLink = "productium://board"
         }
     }
 
@@ -83,9 +85,7 @@ extension AppModel {
     /// v2.1 §5: a trigger from a Shortcuts automation (`PhoneTriggerIntent`).
     func phoneTrigger(_ t: PhoneTrigger) {
         let now = Date(), d = LocalStore.defaults
-        var heard = d.dictionary(forKey: LocalStore.Key.automationsHeard) as? [String: Double] ?? [:]
-        heard[t.title] = now.timeIntervalSince1970
-        d.set(heard, forKey: LocalStore.Key.automationsHeard)
+        heard(t.title)
         if t == .chargerConnected {
             let times = (d.array(forKey: LocalStore.Key.chargingTimes) as? [Double] ?? []) + [now.timeIntervalSince1970]
             d.set(Array(times.suffix(40)), forKey: LocalStore.Key.chargingTimes)
@@ -99,12 +99,21 @@ extension AppModel {
         }
     }
 
+    static let everyApp = "App Opened"
+
+    func heard(_ automation: String) {
+        var heard = LocalStore.defaults.dictionary(forKey: LocalStore.Key.automationsHeard) as? [String: Double] ?? [:]
+        heard[automation] = Date().timeIntervalSince1970
+        LocalStore.defaults.set(heard, forKey: LocalStore.Key.automationsHeard)
+    }
+
     /// When each automation last ran: the app kinds' openings and the triggers.
     var automationsHeard: [String: Date] {
         let log = Friction.log
         var out = (LocalStore.defaults.dictionary(forKey: LocalStore.Key.automationsHeard) as? [String: Double] ?? [:])
             .mapValues { Date(timeIntervalSince1970: $0) }
-        for k in AppKind.allCases { if let at = log.lastHeard(k).opened { out[k.title] = at } }
+        // One pair covers every app: a kind you haven't opened lately isn't an automation gone quiet.
+        if out[Self.everyApp] == nil { for k in AppKind.allCases { if let at = log.lastHeard(k).opened { out[k.title] = at } } }
         return out
     }
 }

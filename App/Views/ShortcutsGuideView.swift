@@ -21,7 +21,8 @@ struct ShortcutsGuideView: View {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Shortcuts can run a Productium action the moment something happens on your phone: an app opens, you get home, you tap your phone on a sticker on your desk.")
-                    Text("Every recipe here is an automation in the Shortcuts app set to **Run Immediately**, so it never asks first.")
+                    Text(Recipe.inShortcuts ? "Every recipe here is a shortcut with an automation at its top, set to run without asking."
+                         : "Every recipe here is an automation in the Shortcuts app set to **Run Immediately**, so it never asks first.")
                         .foregroundStyle(.secondary)
                 }
                 .font(.subheadline)
@@ -39,15 +40,16 @@ struct ShortcutsGuideView: View {
                     }
                 }
             } header: { Text("Start Here") } footer: {
-                Text("Set these up in order. Each kind of app needs one automation when it opens and one when it closes, so Productium can count its time and fill in your day. Everything below is optional.")
+                Text(Recipe.namesApps ? "The one to set up: it counts every app by name and fills in your day. Everything below is optional."
+                     : "Set these up in order. Each kind of app needs one automation when it opens and one when it closes, so Productium can count its time and fill in your day. Everything below is optional.\n\n\(Recipe.updateNote)")
             }
 
             Section {
-                ForEach(Recipe.scrolling.filter { r in !Recipe.essentials.contains { $0.id == r.id } }) { r in
+                ForEach(Recipe.screenTime.filter { r in !Recipe.essentials.contains { $0.id == r.id } }) { r in
                     NavigationLink { RecipeView(recipe: r) } label: { RecipeRow(recipe: r) }
                 }
             } header: { Text("More for Scrolling") } footer: {
-                Text("Opening an app of another kind ends the last one, so the more kinds you set up, the more exact the counting.")
+                if !Recipe.namesApps { Text("Opening an app of another kind ends the last one, so the more kinds you set up, the more exact the counting.") }
             }
 
             Section("Starting Work") {
@@ -94,6 +96,7 @@ struct RecipeRow: View {
 }
 
 struct RecipeView: View {
+    @Environment(\.scenePhase) private var phase
     let recipe: Recipe
     @State private var copied: String?
 
@@ -125,6 +128,7 @@ struct RecipeView: View {
                     if let n = part.note { Text(n) }
                 }
             }
+            if recipe.id == "every" { HeardApps(phase: phase) }
             if !recipe.copy.isEmpty {
                 Section("Copy") {
                     ForEach(recipe.copy, id: \.self) { text in
@@ -153,6 +157,30 @@ struct RecipeView: View {
     }
 }
 
+/// Whether the pair for every app is working: the last app each one named. Read again each time you come back.
+struct HeardApps: View {
+    let phase: ScenePhase
+
+    var body: some View {
+        let last = Friction.log.lastNamed
+        Section {
+            row("Opened", last.opened.map { ($0.app, $0.openedAt) })
+            row("Closed", last.closed.flatMap { s in s.endedAt.map { (s.app, $0) } })
+        } header: { Text("Working?") } footer: {
+            Text("Open one of the apps for a few seconds, then come back here.")
+        }
+    }
+
+    private func row(_ title: String, _ last: (app: String, at: Date)?) -> some View {
+        LabeledContent {
+            Text(last.map { "\($0.app), \($0.at.relativeDay) \($0.at.hm)" } ?? "Not yet")
+        } label: {
+            Label(title, systemImage: last == nil ? "circle.dashed" : "checkmark.circle.fill")
+                .foregroundStyle(last == nil ? Color.secondary : Color.green)
+        }
+    }
+}
+
 struct Recipe: Identifiable {
     struct Part { var title: String; var steps: [String]; var note: String? = nil }
     var id: String
@@ -165,15 +193,48 @@ struct Recipe: Identifiable {
     var copy: [String] = []
     var tip: String? = nil
 
+    /// iOS 27 has no Automation tab: a shortcut holds its own automation, as the first thing in it.
+    static var inShortcuts: Bool { if #available(iOS 27.0, *) { return true } else { return false } }
+    /// iOS 27.2's App automation names the app both when it opens and when it closes, so one pair covers every app.
+    static var namesApps: Bool { if #available(iOS 27.2, *) { return true } else { return false } }
+    static let updateNote = "On iOS 27.2 or later, two shortcuts cover every app instead. Worth updating first: Settings → General → Software Update."
+
     static func start(_ trigger: String) -> [String] {
-        ["In Shortcuts, open the **Automation** tab and tap **+** (top right). If you have no automations yet, tap **New Automation**.",
+        [inShortcuts ? "In Shortcuts, tap **+**. If it asks what the shortcut should do, tap **Edit**. Then tap **Automation** in the list of actions."
+            : "In Shortcuts, open the **Automation** tab and tap **+** (top right). If you have no automations yet, tap **New Automation**.",
          trigger]
     }
-    static let runNow = "Choose **Run Immediately**, turn **Notify When Run** off, and tap **Next**."
-    static let blank = "Tap **Create New Shortcut** (some versions call it **New Blank Automation**), then **Add Action**."
+    static let runNow = inShortcuts ? "Tap the arrow on the trigger you just added. Leave **Automation** on, and turn **Confirm Before Run** and **Notify** off."
+        : "Choose **Run Immediately**, turn **Notify When Run** off, and tap **Next**."
+    static let blank = inShortcuts ? "Tap the search bar at the bottom, for the action."
+        : "Tap **Create New Shortcut** (some versions call it **New Blank Automation**), then **Add Action**."
 
     /// The ones to set up first, in order.
-    static var essentials: [Recipe] { ["pause", "count", "messaging", "stop"].compactMap { id in scrolling.first { $0.id == id } } }
+    static var essentials: [Recipe] {
+        namesApps ? [everyApp] : ["pause", "count", "messaging", "stop"].compactMap { id in scrolling.first { $0.id == id } }
+    }
+
+    /// Settings → Screen Time: the pair for every app, or before iOS 27.2 one pair per kind.
+    static var screenTime: [Recipe] {
+        namesApps ? [everyApp] + scrolling.filter { ["gray", "grayapps"].contains($0.id) } : scrolling
+    }
+
+    static let everyApp = Recipe(
+        id: "every", title: "Count Every App", trigger: "Two shortcuts, once",
+        symbol: "hourglass", color: .purple,
+        why: "One shortcut runs when any of your apps opens, the other when it closes. iOS tells Productium which app it was, so each one is counted by name and your day fills in.",
+        parts: [
+            Part(title: "1. When an app opens", steps: start("Tap **App**. Tap the app in the trigger and tick every app you want counted. Leave it on **Is Opened**.") + [
+                runNow,
+                "Tap the search bar at the bottom, search for **App Opened** (Productium) and tap it.",
+                "In the action, tap **App**, then **Select Variable**, and pick **App** from the trigger at the top. Go back to save.",
+            ]),
+            Part(title: "2. When it closes", steps: [
+                "Touch and hold the shortcut you just made and tap **Duplicate**, then edit the copy. Your apps are already ticked.",
+                "Change the trigger to **Is Closed** only, and check its **Automation** is on.",
+                "Remove **App Opened**, add **App Closed** (Productium), and set its **App** the same way.",
+            ], note: "You can share both with a friend: in iOS 27 the automation travels with the shortcut, and they only turn it on."),
+        ])
 
     /// One "is opened" and one "is closed" automation for a kind of app (Shortcut Input never passes the
     /// app's name, so time is counted per kind).

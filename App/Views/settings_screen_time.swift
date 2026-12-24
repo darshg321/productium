@@ -5,6 +5,8 @@ import ProductiumCore
 
 struct ScreenTimeSettings: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
+    @AppStorage(LocalStore.Key.pauseOnOpen, store: LocalStore.defaults) private var pauseOnOpen = true
 
     var body: some View {
         List {
@@ -17,14 +19,26 @@ struct ScreenTimeSettings: View {
                 }
             }
             Section {
-                ForEach(Recipe.scrolling) { r in NavigationLink { RecipeView(recipe: r) } label: { RecipeRow(recipe: r) } }
+                ForEach(Recipe.screenTime) { r in NavigationLink { RecipeView(recipe: r) } label: { RecipeRow(recipe: r) } }
             } header: { Text("Automations") } footer: {
-                Text("Each kind of app gets two automations: one when its apps open, one when they close. For scrolling apps, the pause is the one that opens.")
+                if !Recipe.namesApps {
+                    Text("Each kind of app gets two automations: one when its apps open, one when they close. For scrolling apps, the pause is the one that opens.\n\n\(Recipe.updateNote)")
+                }
+            }
+            if Recipe.namesApps {
+                HeardApps(phase: phase)
+                Section {
+                    Toggle("Pause Before Scrolling", isOn: $pauseOnOpen)
+                } footer: {
+                    Text("Opening one of your scrolling apps brings up a short pause first. “Go back anyway” skips it for \(Friction.graceMinutes) minutes.")
+                }
             }
             let log = Friction.log
             Section {
-                ForEach(AppKind.allCases, id: \.self) { k in
-                    LabeledContent(k.title, value: heard(k, log))
+                if !Recipe.namesApps {
+                    ForEach(AppKind.allCases, id: \.self) { k in
+                        LabeledContent(k.title, value: heard(k, log))
+                    }
                 }
                 let triggers = model.automationsHeard
                 ForEach(PhoneTrigger.allCases, id: \.self) { t in
@@ -32,8 +46,8 @@ struct ScreenTimeSettings: View {
                         (Date().timeIntervalSince(at) >= PhoneTriggers.silentAfter ? "⚠ " : "✓ ") + "\(at.relativeDay) \(at.hm)"
                     } ?? "Not set up")
                 }
-            } header: { Text("Working?") } footer: {
-                Text("Open one of the apps for a few seconds, then come back: its kind shows when it opened and closed.")
+            } header: { Text(Recipe.namesApps ? "Other Automations" : "Working?") } footer: {
+                if !Recipe.namesApps { Text("Open one of the apps for a few seconds, then come back: its kind shows when it opened and closed.") }
             }
             if let d = log.today(Date(), calendar: model.cal) {
                 Section {
