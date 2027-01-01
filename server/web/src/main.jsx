@@ -8,6 +8,7 @@ import {
   getVisibleSceneBounds, hashElementsVersion, newElementWith, reconcileElements, viewportCoordsToSceneCoords,
 } from "@excalidraw/excalidraw";
 import { enclosed, isScribble, scribbled, shapeOf } from "./ink";
+import { budgetOf, clock, isToday, minutesLabel, totalOf } from "./day";
 import { NOTE_WIDTH, freeSpot, inkGroups, notesOf, outcomeLine, outcomes, words, wrapped } from "./notes";
 import "@excalidraw/excalidraw/index.css";
 import "./style.css";
@@ -56,6 +57,9 @@ const PICTURE_SIDE = 1600;
 const linux = !native && !/Android/.test(navigator.userAgent) && /Linux|X11/.test(navigator.userAgent);
 const INK = { pen: ["#1e1e1e", "#1971c2", "#e03131", "#2f9e44"], highlighter: ["#ffd43b", "#69db7c", "#74c0fc", "#f783ac"] };
 const WIDTHS = [1, 2, 4];
+// The phone's `Palette` names as iOS draws them.
+const COLOURS = { red: "#ff3b30", orange: "#ff9500", yellow: "#ffcc00", green: "#34c759", mint: "#00c7be", teal: "#30b0c7", cyan: "#32ade6",
+                  blue: "#007aff", indigo: "#5856d6", purple: "#af52de", pink: "#ff2d55", brown: "#a2845e", gray: "#8e8e93" };
 const PAPER = "#fdfcf7";
 // Hold the pen this still (screen px) for this long (ms) at the end of a stroke and it becomes a line or shape.
 const HOLD_SLOP = 6;
@@ -207,36 +211,101 @@ function DetailsForm({ task, call, onDone }) {
   );
 }
 
-function TodayPanel({ call, theme, onClose }) {
+function useDay(call, on) {
   const [day, setDay] = useState(null);
-  const [open, setOpen] = useState(null);
-  const [answered, setAnswered] = useState([]);
   useEffect(() => {
+    if (!on) return;
     let live = true;
     const load = async () => {
+      if (document.visibilityState === "hidden") return;
       try { const r = await call("/v1/desk/day"); if (live && r.ok) setDay(await r.json()); } catch { /* offline: keep what's shown */ }
     };
     load();
     const t = setInterval(load, 60000);
-    return () => { live = false; clearInterval(t); };
-  }, [call]);
+    document.addEventListener("visibilitychange", load);
+    return () => { live = false; clearInterval(t); document.removeEventListener("visibilitychange", load); };
+  }, [call, on]);
+  return day;
+}
+
+function Ring({ progress, children }) {
+  return (
+    <div className="ring">
+      <svg viewBox="0 0 52 52" aria-hidden="true">
+        <circle cx="26" cy="26" r="22" />
+        {progress > 0 && <circle className="arc" cx="26" cy="26" r="22" pathLength="100" strokeDasharray={`${Math.min(1, progress) * 100} 100`} />}
+      </svg>
+      {children}
+    </div>
+  );
+}
+
+// Today in the app's cards: the streak and XP, the plan (budget and queue), and what's been tracked.
+function DayCards({ day, children }) {
+  if (!day || !isToday(day)) return <>{children}<p className="muted">Open Productium on your phone to see today.</p></>;
+  const budget = day.budget && budgetOf(day.budget);
+  const total = totalOf(day.tracked || []);
+  return (
+    <>
+      <div className="card stat">
+        <span className={day.litToday ? "flame" : "flame out"} aria-hidden="true">🔥</span>
+        <div><strong className="big">{day.streak} day{day.streak === 1 ? "" : "s"}</strong><small>{day.litToday ? "Lit today" : "Not lit yet"}</small></div>
+        <div className={day.xpToday >= day.xpGoal ? "xp met" : "xp"} role="img" aria-label={`${day.xpToday} of ${day.xpGoal} XP`}>
+          <Ring progress={day.xpGoal ? day.xpToday / day.xpGoal : 0}><span><b>{day.xpToday}</b>/{day.xpGoal}</span></Ring>
+        </div>
+      </div>
+      {children}
+      <h4>Plan</h4>
+      <div className="card">
+        {budget && (
+          <div className="stat">
+            <div className="work"><Ring progress={budget.progress} /></div>
+            <div><strong>{budget.title}</strong><small className={day.budget.onPace ? "" : "behind"}>{day.budget.line}</small></div>
+          </div>
+        )}
+        {day.queue.map((q, i) => <div key={i} className="row">{q.title}<span>{minutesLabel(q.minutes)}</span></div>)}
+        {!budget && day.queue.length === 0 && <p className="muted">Nothing left today.</p>}
+        {day.anchors && <small className="anchors">{day.anchors}</small>}
+      </div>
+      {day.tracked && (
+        <>
+          <h4>Tracked</h4>
+          <div className="card">
+            <div className="stat">
+              <div>
+                <strong className="big">{minutesLabel(total)}</strong>
+                {day.running && <small>Now: {day.running.title} since {clock(day.running.start)}</small>}
+              </div>
+            </div>
+            {total > 0 && (
+              <div className="bar" aria-hidden="true">
+                {day.tracked.map((t) => <i key={t.title} style={{ flexGrow: t.minutes, background: COLOURS[t.colour] || t.colour }} />)}
+              </div>
+            )}
+            {day.tracked.map((t) => (
+              <div key={t.title} className="row"><b><i style={{ background: COLOURS[t.colour] || t.colour }} />{t.title}</b><span>{minutesLabel(t.minutes)}</span></div>
+            ))}
+            {day.untracked > 0 && <div className="row"><b><i className="open" />Untracked</b><span>{minutesLabel(day.untracked)}</span></div>}
+          </div>
+        </>
+      )}
+      <small className="muted">From your phone at {clock(day.at)}</small>
+    </>
+  );
+}
+
+function TodayPanel({ day, call, theme, onClose }) {
+  const [open, setOpen] = useState(null);
+  const [answered, setAnswered] = useState([]);
   const waiting = (day?.needsDetails || []).filter((t) => !answered.includes(t.id));
   return (
     <aside className={`today ${theme}`}>
       <header><strong>Today</strong><button onClick={onClose} aria-label="Close">×</button></header>
-      {!day ? <p className="muted">Open Productium on your phone once today.</p> : (
-        <>
-          <p className="streak">🔥 {day.streak} day{day.streak === 1 ? "" : "s"}{day.litToday ? " · lit" : ""} · {day.xpToday}/{day.xpGoal} XP</p>
-          {open ? <DetailsForm task={open} call={call} onDone={(id) => { if (id) setAnswered([...answered, id]); setOpen(null); }} /> : (
-            <>
-              {waiting.length > 0 && <h4>Needs details</h4>}
-              {waiting.map((t) => <button key={t.id} className="row" onClick={() => setOpen(t)}>{t.title}<span>{t.minutes} min</span></button>)}
-              <h4>Queue</h4>
-              {day.queue.length === 0 ? <p className="muted">Nothing left today.</p>
-                : day.queue.map((q, i) => <div key={i} className="row">{q.title}<span>{q.minutes} min</span></div>)}
-            </>
-          )}
-        </>
+      {open ? <DetailsForm task={open} call={call} onDone={(id) => { if (id) setAnswered([...answered, id]); setOpen(null); }} /> : (
+        <DayCards day={day}>
+          {waiting.length > 0 && <h4>Needs details</h4>}
+          {waiting.map((t) => <button key={t.id} className="row" onClick={() => setOpen(t)}>{t.title}<span>{minutesLabel(t.minutes)}</span></button>)}
+        </DayCards>
       )}
     </aside>
   );
@@ -244,7 +313,7 @@ function TodayPanel({ call, theme, onClose }) {
 
 // The braindump: type and press Return, or paste a picture. Everything goes into Productium by itself; the line under
 // a note says what it became.
-function Notes({ notes, results, files, theme, status, drafts, onAdd, onPicture, onEdit, onDelete, onCanvas, menu }) {
+function Notes({ notes, results, files, theme, status, drafts, onAdd, onPicture, onEdit, onDelete, onCanvas, menu, today }) {
   const [text, setText] = useState("");
   const [editing, setEditing] = useState(null);
   const picker = useRef(null);
@@ -273,6 +342,7 @@ function Notes({ notes, results, files, theme, status, drafts, onAdd, onPicture,
             <button className="add" onClick={add} disabled={!text.trim()}>Add</button>
           </div>
         </div>
+        {today}
         <ul>
           {drafts.map((d, i) => <li key={`draft-${i}`}><p>{d}</p><small>Saved on this device</small></li>)}
           {notes.map((n) => {
@@ -320,6 +390,7 @@ function Board({ session, onSignedOut }) {
   const initialData = useMemo(() => ({ appState: { theme, penMode }, libraryItems: get("library", store).then((items) => items || []) }), [store]);
   const [panel, setPanel] = useState(false);
   const [view, setView] = useState(() => localStorage.getItem(VIEW_KEY) || (tablet ? "canvas" : "notes"));
+  const day = useDay(call, panel || (view === "notes" && !native));
   const show = (next) => { localStorage.setItem(VIEW_KEY, next); setView(next); };
   const [notes, setNotes] = useState([]);
   const [drafts, setDrafts] = useState(() => { try { return JSON.parse(localStorage.getItem(DRAFTS_KEY)) || []; } catch { return []; } });
@@ -988,6 +1059,7 @@ function Board({ session, onSignedOut }) {
       {view === "notes" && (
         <Notes notes={notes} results={results} files={excalidraw?.getFiles() || {}} theme={theme} drafts={drafts} status={pill}
                onAdd={addText} onPicture={addPicture} onEdit={editNote} onDelete={deleteNote} onCanvas={() => show("canvas")}
+               today={!native && <aside className={`today beside-notes ${theme}`} aria-label="Today"><DayCards day={day} /></aside>}
                menu={offerLaptop && <button className="plain" onClick={trackLaptop}>Track This Laptop</button>} />
       )}
       {removed && (
@@ -1008,7 +1080,7 @@ function Board({ session, onSignedOut }) {
       {phone && loaded && note === null && selection.length === 0 && (
         <button className={`new-note ${theme}`} onClick={() => setNote("")} aria-label="New note">+</button>
       )}
-      {panel && <TodayPanel call={call} theme={theme} onClose={() => setPanel(false)} />}
+      {panel && <TodayPanel day={day} call={call} theme={theme} onClose={() => setPanel(false)} />}
       {tablet && loaded && <InkBar ink={ink} active={activeInk} theme={theme} beside={panel} onPick={pickInk} />}
       {tablet && <svg className="lasso" aria-hidden="true"><path ref={loopRef} /></svg>}
       {pairCode && (

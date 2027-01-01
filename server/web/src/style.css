@@ -39,15 +39,46 @@ html, body, #root { margin: 0; height: 100%; font: 15px -apple-system, BlinkMacS
 }
 
 /* v2.1 §4.2–4.3: the Today panel and the Details form. */
-.today { --island: #fff; --text: #1b1b1f; --hover: #f1f0ff; --primary: #6965db; --muted: #6b6b76;
+.today { --island: #fff; --text: #1b1b1f; --hover: #f1f0ff; --primary: #6965db; --muted: #6b6b76; --card: #f7f7f8;
   position: absolute; top: 64px; right: 12px; bottom: 120px; width: min(320px, 80vw); overflow-y: auto; z-index: 4;
   background: var(--island); color: var(--text); border-radius: 12px; padding: 12px 14px; box-shadow: 0 4px 24px rgba(0,0,0,.16);
   font: 14px/1.4 system-ui, -apple-system, sans-serif; }
-.today.dark { --island: #232329; --text: #e3e3e8; --hover: #2e2d39; --primary: #a8a5ff; --muted: #a0a0ab; }
+.today.dark { --island: #232329; --text: #e3e3e8; --hover: #2e2d39; --primary: #a8a5ff; --muted: #a0a0ab; --card: #2c2c33; }
 .today header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .today header button { background: none; border: 0; color: var(--text); font-size: 20px; cursor: pointer; }
 .today h4 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
 .today .muted { color: var(--muted); }
+.today .card { padding: 12px; border-radius: 16px; background: var(--card); }
+.today .stat { display: flex; align-items: center; gap: 12px; }
+.today .stat strong, .today .stat small { display: block; }
+.today .stat .big { font-size: 20px; }
+.today small { font-size: 12px; color: var(--muted); }
+.today small.behind { color: #ff9500; }
+.today .anchors { display: block; margin-top: 8px; }
+.today .flame { font-size: 28px; }
+.today .flame.out { filter: grayscale(1); opacity: .4; }
+.today .xp { margin-left: auto; --ring: #007aff; }
+.today .xp.met { --ring: #34c759; }
+.today .work { --ring: #fa124f; }
+.today .ring { position: relative; width: 52px; height: 52px; }
+.today .ring svg { display: block; transform: rotate(-90deg); }
+.today .ring circle { fill: none; stroke: var(--ring); stroke-width: 6; opacity: .2; }
+.today .ring .arc { opacity: 1; stroke-linecap: round; }
+.today .ring span { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 9px; line-height: 1.1; }
+.today .ring span b { font-size: 15px; color: var(--text); }
+.today .bar { display: flex; gap: 2px; height: 8px; margin: 10px 0 4px; border-radius: 4px; overflow: hidden; }
+.today .card .row { box-sizing: border-box; padding: 8px 0; }
+.today .row b { font-weight: inherit; }
+.today .row b i { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; }
+.today .row b i.open { box-sizing: border-box; border: 1px dashed var(--muted); }
+.today .card + small.muted { display: block; margin-top: 8px; }
+.today.beside-notes { --card: #fff; position: static; width: auto; margin-top: 16px; padding: 0; overflow: visible; background: none; box-shadow: none; }
+.today.beside-notes.dark { --card: #232329; }
+@media (max-width: 1039px) { .today.beside-notes .row { display: none; } }
+@media (min-width: 1040px) {
+  .notes .column:has(.beside-notes) { position: relative; max-width: 1000px; padding-right: 356px; }
+  .today.beside-notes { position: absolute; top: 68px; right: 16px; bottom: auto; width: 316px; margin: 0; }
+}
 .today .row { display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 8px 6px; border: 0; border-radius: 8px;
   background: none; color: var(--text); text-align: left; font: inherit; }
 .today button.row { cursor: pointer; }

@@ -111,6 +111,22 @@ public struct DeskDay: Codable, Hashable, Sendable {
         public var minutes: Int
     }
 
+    /// A top-level category's tracked time today.
+    public struct Tracked: Codable, Hashable, Sendable {
+        public var title: String
+        public var minutes: Int
+        /// A `Palette` colour.
+        public var colour: String
+    }
+
+    /// Today's budget as `BudgetCard` shows it.
+    public struct Budget: Codable, Hashable, Sendable {
+        public var share: Int
+        public var done: Int
+        public var line: String
+        public var onPace: Bool
+    }
+
     public var at: Double
     public var blocks: [Block]
     public var running: Running?
@@ -123,9 +139,15 @@ public struct DeskDay: Codable, Hashable, Sendable {
     public var xpToday = 0
     public var xpGoal = DailyGoal.standard
     public var needsDetails: [Task] = []
+    /// The Board's numbers: today's time by category, what's still untracked, the budget and the rest of the schedule.
+    public var tracked: [Tracked] = []
+    public var untracked = 0
+    public var budget: Budget?
+    public var anchors: String?
 
     public static func make(entries: [Entry], plan: Plan, items: [WorkItem], book: DayRuleBook, tree: CategoryTree, schoolDay: Bool,
-                            ledger: DayLedger = DayLedger(), xpGoal: Int = DailyGoal.standard, now: Date, calendar cal: Calendar) -> DeskDay {
+                            ledger: DayLedger = DayLedger(), xpGoal: Int = DailyGoal.standard, standing: DayStanding? = nil,
+                            now: Date, calendar cal: Calendar) -> DeskDay {
         let range = Days.dayInterval(now, cal)
         let fixed = Days.expand(entries, in: range, now: now, book: book, calendar: cal)
             .filter { TimeLog.isFixed($0, tree: tree, schoolDay: schoolDay) }
@@ -157,7 +179,22 @@ public struct DeskDay: Codable, Hashable, Sendable {
         day.needsDetails = items.filter { $0.isOpen && $0.needsDetails == true }.sorted { $0.due < $1.due }.prefix(30).map {
             Task(id: $0.id.uuidString, title: $0.title, detailKind: TaskDetails.Kind($0.kind).rawValue, minutes: $0.estimateMinutes)
         }
+        let slices = TimeLog.past(TimeLog.Input(entries: entries, book: book), in: range, now: now, calendar: cal)
+        day.tracked = tracked(slices, tree: tree)
+        day.untracked = TimeLog.tally(slices).open
+        day.budget = standing.map { Budget(share: $0.share, done: $0.done, line: $0.line, onPace: $0.onPace) }
+        day.anchors = DayAnchors.line(plan: plan, now: now, calendar: cal)
         return day
+    }
+
+    private static func tracked(_ slices: [LogSlice], tree: CategoryTree) -> [Tracked] {
+        var byRoot: [CategoryID: Int] = [:]
+        for (id, minutes) in TimeLog.totals(slices.filter { $0.entry != nil && $0.category != CategoryTree.unlabelled }) {
+            byRoot[tree.path(id).first?.id ?? id, default: 0] += minutes
+        }
+        return byRoot.filter { $0.value > 0 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { id, minutes in
+            Tracked(title: tree.node(id)?.name ?? "Other", minutes: minutes, colour: tree.node(id)?.colour ?? "gray")
+        }
     }
 
     /// v2.1 §4.3: an answer from the Board's Details panel, as the server hands it to the phone.

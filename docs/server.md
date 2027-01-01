@@ -14,7 +14,7 @@ card. `GET /v1/desk/cards?after=` (the phone) returns them with a cursor; cards 
 (`GET ?after=`) and applies them (`TaskDetailEstimates.apply`). A signed-in browser can make a pairing code too
 ("Add Another Device"). The Board is an installable web app: `server/web/public` (manifest, icons, `sw.js`: the page
 network first, assets cache first, the API never) is served at `/whiteboard/<name>`; the page has a Today panel
-(queue, streak, details). Every asset name carries a content hash
+(queue, streak, details), and in a browser the same numbers sit beside the notes (`DayCards`, `src/day.js`: XP, budget, tracked time). Every asset name carries a content hash
 (`build.mjs` writes the bundle's names into `index.html` and `sw.js`), because `/whiteboard/assets/*` is served immutable
 for a year and the app's web view has no service worker to refresh it. The page tells the app `ready` once loaded,
 `error:<message>` for an error and `crash:<message>` when one took it down (it then shows the message and Reload).

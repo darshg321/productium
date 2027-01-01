@@ -124,7 +124,7 @@ extension AppModel {
         let now = Date()
         try? await client.post(DeskDay.make(entries: state.entries, plan: state.plan, items: state.items, book: state.dayRules,
                                             tree: state.categories, schoolDay: isSchoolDay(now), ledger: state.ledger, xpGoal: goalToday,
-                                            now: now, calendar: cal))
+                                            standing: standing(now: now), now: now, calendar: cal))
         if let answers = try? await client.details(after: LocalStore.defaults.integer(forKey: LocalStore.Key.detailsCursor)) {
             LocalStore.defaults.set(answers.cursor, forKey: LocalStore.Key.detailsCursor)
             for a in answers.answers { if let id = UUID(uuidString: a.taskId) { setDetails(a.details, for: id) } }
